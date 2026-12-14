@@ -38,13 +38,12 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
   budget,
   onClose,
 }) => {
+  const { showDialog } = useAppDialog();
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [type, setType] = useState<'expense' | 'income'>('expense');
   const [category, setCategory] = useState('Food');
   const [isAdding, setIsAdding] = useState(false);
-  const [isEditingLimit, setIsEditingLimit] = useState(false);
-  const [limitInput, setLimitInput] = useState(String(budget.monthlyLimit));
 
   if (!visible) return null;
 
@@ -58,19 +57,26 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
   const pct = Math.min(100, Math.round((totalSpent / Math.max(1, budget.monthlyLimit)) * 100));
 
   const handleEditLimit = () => {
-    setLimitInput(String(budget.monthlyLimit));
-    setIsEditingLimit((prev) => !prev);
-  };
-
-  const handleSaveLimit = async () => {
-    const num = parseFloat(limitInput || '');
-    if (isNaN(num) || num <= 0) return;
-    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
-      ...prev,
-      budget: { ...prev.budget, monthlyLimit: num },
-    }));
-    setIsEditingLimit(false);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    showDialog({
+      title: 'Monthly Budget Limit',
+      message: 'Enter new monthly budget target ($):',
+      type: 'prompt',
+      inputPlaceholder: String(budget.monthlyLimit),
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Save',
+          onPress: async (val) => {
+            const num = parseFloat(val || '');
+            if (isNaN(num) || num <= 0) return;
+            await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+              ...prev,
+              budget: { ...prev.budget, monthlyLimit: num },
+            }));
+          },
+        },
+      ],
+    });
   };
 
   const handleAddTx = async () => {
@@ -163,22 +169,6 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
               <Text style={styles.statSmall}>Spent: ${totalSpent.toFixed(2)}</Text>
               <Text style={styles.statSmall}>Added Income: ${totalIncome.toFixed(2)}</Text>
             </View>
-
-            {isEditingLimit && (
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-                <TextInput
-                  style={[styles.fullInput, { flex: 1 }]}
-                  placeholder="Monthly limit ($)"
-                  placeholderTextColor="#94A3B8"
-                  keyboardType="numeric"
-                  value={limitInput}
-                  onChangeText={setLimitInput}
-                />
-                <TouchableOpacity style={[styles.primaryBtn, { paddingHorizontal: 18 }]} onPress={handleSaveLimit}>
-                  <Text style={styles.primaryBtnText}>Save</Text>
-                </TouchableOpacity>
-              </View>
-            )}
           </View>
 
           {isAdding && (

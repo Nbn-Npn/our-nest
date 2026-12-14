@@ -34,40 +34,47 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
   lists,
   onClose,
 }) => {
+  const { showDialog } = useAppDialog();
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [newItemText, setNewItemText] = useState('');
-  const [isCreatingList, setIsCreatingList] = useState(false);
-  const [newListTitle, setNewListTitle] = useState('');
 
   if (!visible) return null;
 
   const activeList = lists.find((l) => l.id === selectedListId) || lists[0] || null;
 
-  const handleSaveNewList = async () => {
-    if (!newListTitle.trim()) return;
-    const newId = `list-${Date.now()}`;
-    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
-      ...prev,
-      lists: [
-        {
-          id: newId,
-          title: newListTitle.trim(),
-          color: '#38BDF8',
-          items: [],
-          updatedAt: Date.now(),
-        },
-        ...prev.lists,
-      ],
-    }));
-    setSelectedListId(newId);
-    setNewListTitle('');
-    setIsCreatingList(false);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-  };
-
   const handleCreateList = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setIsCreatingList((prev) => !prev);
+    showDialog({
+      title: 'New Family List',
+      message: 'Enter a title (e.g. Hardware Store, Trip Packing):',
+      type: 'prompt',
+      inputPlaceholder: 'List name...',
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Create',
+          onPress: async (title) => {
+            if (!title || !title.trim()) return;
+            const newId = `list-${Date.now()}`;
+            await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+              ...prev,
+              lists: [
+                {
+                  id: newId,
+                  title: title.trim(),
+                  color: '#38BDF8',
+                  items: [],
+                  updatedAt: Date.now(),
+                },
+                ...prev.lists,
+              ],
+            }));
+            setSelectedListId(newId);
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          },
+        },
+      ],
+    });
   };
 
   const handleAddItem = async () => {
@@ -117,13 +124,26 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
     }));
   };
 
-  const handleDeleteList = async (list: FamilyList) => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
-      ...prev,
-      lists: prev.lists.filter((l) => l.id !== list.id),
-    }));
-    setSelectedListId(null);
+  const handleDeleteList = (list: FamilyList) => {
+    showDialog({
+      title: 'Delete List',
+      message: `Remove "${list.title}" for all family members?`,
+      type: 'danger',
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+              ...prev,
+              lists: prev.lists.filter((l) => l.id !== list.id),
+            }));
+            setSelectedListId(null);
+          },
+        },
+      ],
+    });
   };
 
   return (
@@ -166,25 +186,7 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
           </ScrollView>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
-          {isCreatingList && (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Create New List</Text>
-              <View style={styles.addRow}>
-                <TextInput
-                  style={styles.input}
-                  placeholder="List title (e.g. Hardware Store)"
-                  placeholderTextColor="#94A3B8"
-                  value={newListTitle}
-                  onChangeText={setNewListTitle}
-                  onSubmitEditing={handleSaveNewList}
-                />
-                <TouchableOpacity style={styles.addBtn} onPress={handleSaveNewList}>
-                  <Text style={styles.addBtnText}>Save</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          )}
+        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40 }}>
           {activeList ? (
             <View style={styles.card}>
               <View style={styles.cardHeaderRow}>

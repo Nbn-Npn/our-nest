@@ -64,20 +64,20 @@ export class LocationEngine {
         };
 
       case MotionState.WALKING:
-        // Responsive walking ping every 2.5s
+        // Balanced-high walking ping every 5s
         return {
-          timeIntervalMs: 2500,
-          distanceIntervalMeters: 3,
+          timeIntervalMs: 5000,
+          distanceIntervalMeters: 8,
           accuracy: Location.Accuracy.High,
         };
 
       case MotionState.STATIONARY:
       default:
-        // Active real-time ping every 3.5s for smooth map display
+        // Battery-friendly stationary ping every 12s
         return {
-          timeIntervalMs: 3500,
-          distanceIntervalMeters: 3,
-          accuracy: Location.Accuracy.High,
+          timeIntervalMs: 12000,
+          distanceIntervalMeters: 15,
+          accuracy: Location.Accuracy.Balanced,
         };
     }
   }

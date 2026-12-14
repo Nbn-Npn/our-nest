@@ -1611,103 +1611,85 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
       />
 
       {/* ============================================================ */}
-      {/* ALL-IN-ONE FAMILY HUB MODALS (Mounted ONLY when active)      */}
+      {/* ALL-IN-ONE FAMILY HUB MODALS                                 */}
       {/* ============================================================ */}
-      {hubData && activeHubTool === 'lists' && (
-        <ListsModal
-          visible={true}
-          circleId={circleId || 'circle-family-1'}
-          lists={hubData.lists}
-          onClose={() => setActiveHubTool(null)}
-        />
-      )}
-      {hubData && activeHubTool === 'calendar' && (
-        <CalendarModal
-          visible={true}
-          circleId={circleId || 'circle-family-1'}
-          events={hubData.calendar}
-          memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
-          onClose={() => setActiveHubTool(null)}
-        />
-      )}
-      {hubData && activeHubTool === 'budget' && (
-        <BudgetModal
-          visible={true}
-          circleId={circleId || 'circle-family-1'}
-          userName={userProfile.name || 'YOU'}
-          budget={hubData.budget}
-          onClose={() => setActiveHubTool(null)}
-        />
-      )}
-      {hubData && activeHubTool === 'documents' && (
-        <DocumentsModal
-          visible={true}
-          circleId={circleId || 'circle-family-1'}
-          userName={userProfile.name || 'YOU'}
-          documents={hubData.documents}
-          onClose={() => setActiveHubTool(null)}
-        />
-      )}
-      {hubData && activeHubTool === 'specialDays' && (
-        <SpecialDaysModal
-          visible={true}
-          circleId={circleId || 'circle-family-1'}
-          specialDays={hubData.specialDays}
-          onClose={() => setActiveHubTool(null)}
-        />
-      )}
-      {hubData && activeHubTool === 'meals' && (
-        <MealsModal
-          visible={true}
-          circleId={circleId || 'circle-family-1'}
-          meals={hubData.meals}
-          onClose={() => setActiveHubTool(null)}
-        />
-      )}
-      {hubData && activeHubTool === 'timetable' && (
-        <TimetableModal
-          visible={true}
-          circleId={circleId || 'circle-family-1'}
-          userName={userProfile.name || 'YOU'}
-          timetable={hubData.timetable}
-          memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
-          onClose={() => setActiveHubTool(null)}
-        />
-      )}
-      {hubData && activeHubTool === 'recipes' && (
-        <RecipesModal
-          visible={true}
-          circleId={circleId || 'circle-family-1'}
-          userName={userProfile.name || 'YOU'}
-          recipes={hubData.recipes}
-          onClose={() => setActiveHubTool(null)}
-        />
-      )}
-      {hubData && activeHubTool === 'gallery' && (
-        <GalleryModal
-          visible={true}
-          circleId={circleId || 'circle-family-1'}
-          userName={userProfile.name || 'YOU'}
-          gallery={hubData.gallery}
-          onClose={() => setActiveHubTool(null)}
-        />
-      )}
-      {hubData && activeHubTool === 'appControl' && (
-        <AppControlModal
-          visible={true}
-          circleId={circleId || 'circle-family-1'}
-          profiles={hubData.kidAppControls || []}
-          onClose={() => setActiveHubTool(null)}
-        />
-      )}
-      {hubData && activeHubTool === 'tasks' && (
-        <TasksModal
-          visible={true}
-          circleId={circleId || 'circle-family-1'}
-          tasks={hubData.tasks || []}
-          memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
-          onClose={() => setActiveHubTool(null)}
-        />
+      {hubData && (
+        <>
+          <ListsModal
+            visible={activeHubTool === 'lists'}
+            circleId={circleId || 'circle-family-1'}
+            lists={hubData.lists}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <CalendarModal
+            visible={activeHubTool === 'calendar'}
+            circleId={circleId || 'circle-family-1'}
+            events={hubData.calendar}
+            memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <BudgetModal
+            visible={activeHubTool === 'budget'}
+            circleId={circleId || 'circle-family-1'}
+            userName={userProfile.name || 'YOU'}
+            budget={hubData.budget}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <DocumentsModal
+            visible={activeHubTool === 'documents'}
+            circleId={circleId || 'circle-family-1'}
+            userName={userProfile.name || 'YOU'}
+            documents={hubData.documents}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <SpecialDaysModal
+            visible={activeHubTool === 'specialDays'}
+            circleId={circleId || 'circle-family-1'}
+            specialDays={hubData.specialDays}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <MealsModal
+            visible={activeHubTool === 'meals'}
+            circleId={circleId || 'circle-family-1'}
+            meals={hubData.meals}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <TimetableModal
+            visible={activeHubTool === 'timetable'}
+            circleId={circleId || 'circle-family-1'}
+            userName={userProfile.name || 'YOU'}
+            timetable={hubData.timetable}
+            memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <RecipesModal
+            visible={activeHubTool === 'recipes'}
+            circleId={circleId || 'circle-family-1'}
+            userName={userProfile.name || 'YOU'}
+            recipes={hubData.recipes}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <GalleryModal
+            visible={activeHubTool === 'gallery'}
+            circleId={circleId || 'circle-family-1'}
+            userName={userProfile.name || 'YOU'}
+            gallery={hubData.gallery}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <AppControlModal
+            visible={activeHubTool === 'appControl'}
+            circleId={circleId || 'circle-family-1'}
+            profiles={hubData.kidAppControls || []}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <TasksModal
+            visible={activeHubTool === 'tasks'}
+            circleId={circleId || 'circle-family-1'}
+            tasks={hubData.tasks || []}
+            memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
+            onClose={() => setActiveHubTool(null)}
+          />
+        </>
       )}
     </View>
   );

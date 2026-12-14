@@ -40,9 +40,9 @@ export class SensorRingBuffer {
   }
 
   public start100HzSampling() {
-    // 100 Hz = 10 ms interval
-    Accelerometer.setUpdateInterval(10);
-    Gyroscope.setUpdateInterval(10);
+    // 20 Hz = 50 ms interval (cuts JS bridge traffic by 80% while keeping crash g-force detection responsive)
+    Accelerometer.setUpdateInterval(50);
+    Gyroscope.setUpdateInterval(50);
 
     this.gyroSubscription = Gyroscope.addListener((data) => {
       this.latestGyro = {

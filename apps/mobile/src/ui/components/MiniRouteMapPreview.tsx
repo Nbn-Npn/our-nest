@@ -27,7 +27,7 @@ function latToTileY(lat: number, zoom: number): number {
   );
 }
 
-export const MiniRouteMapPreview: React.FC<MiniRouteMapPreviewProps> = ({
+export const MiniRouteMapPreview: React.FC<MiniRouteMapPreviewProps> = React.memo(({
   points,
   color = '#2F5FD0',
   height = 124,
@@ -36,6 +36,7 @@ export const MiniRouteMapPreview: React.FC<MiniRouteMapPreviewProps> = ({
 }) => {
   const [width, setWidth] = useState<number>(300);
   const [roadPoints, setRoadPoints] = useState<RoadCoord[]>(points || []);
+  const pointsKey = useMemo(() => JSON.stringify(points), [points]);
 
   useEffect(() => {
     setRoadPoints(points || []);
@@ -52,7 +53,7 @@ export const MiniRouteMapPreview: React.FC<MiniRouteMapPreviewProps> = ({
     return () => {
       active = false;
     };
-  }, [JSON.stringify(points), mode]);
+  }, [pointsKey, mode]);
 
   const activeCoords = roadPoints && roadPoints.length >= 2 ? roadPoints : points;
 
@@ -221,7 +222,7 @@ export const MiniRouteMapPreview: React.FC<MiniRouteMapPreviewProps> = ({
       </TouchableOpacity>
     </TouchableOpacity>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

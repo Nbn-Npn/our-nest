@@ -125,9 +125,8 @@ export const AppDialogProvider: React.FC<{ children: ReactNode }> = ({ children 
     <AppDialogContext.Provider value={{ showDialog, hideDialog }}>
       {children}
 
-      {!!dialogState && (
       <Modal
-        visible={true}
+        visible={!!dialogState}
         transparent={true}
         animationType="fade"
         statusBarTranslucent={true}
@@ -203,7 +202,6 @@ export const AppDialogProvider: React.FC<{ children: ReactNode }> = ({ children 
           </View>
         </KeyboardAvoidingView>
       </Modal>
-      )}
     </AppDialogContext.Provider>
   );
 };
