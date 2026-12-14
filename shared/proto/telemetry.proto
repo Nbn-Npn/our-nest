@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package guardian.telemetry;
+
+option go_package = "github.com/guardiannet/backend/internal/domain/proto;guardian_proto";
+
+enum MotionState {
+  STATIONARY = 0;
+  WALKING = 1;
+  DRIVING = 2;
+  HIGH_SPEED_TRANSIT = 3;
+}
+
+message DeviceLocationPing {
+  string device_id = 1;
+  string circle_id = 2;
+  uint64 timestamp_epoch_ms = 3;
+  double latitude = 4;
+  double longitude = 5;
+  float altitude_meters = 6;
+  float horizontal_accuracy_meters = 7;
+  float speed_mps = 8;
+  float heading_degrees = 9;
+  uint32 battery_percentage = 10;
+  MotionState motion_state = 11;
+  uint64 h3_res10_index = 12;
+}
+
+message TelemetryBatch {
+  repeated DeviceLocationPing pings = 1;
+  string client_version = 2;
+  uint64 sent_epoch_ms = 3;
+}
+
+message TelemetryAck {
+  bool success = 1;
+  uint64 server_epoch_ms = 2;
+  repeated string processed_ping_ids = 3;
+  repeated GeofenceEvent triggered_events = 4;
+}
+
+message GeofenceEvent {
+  string geofence_id = 1;
+  string circle_id = 2;
+  string device_id = 3;
+  enum TransitionType {
+    ENTER = 0;
+    EXIT = 1;
+    DWELL = 2;
+  }
+  TransitionType transition_type = 4;
+  uint64 timestamp_epoch_ms = 5;
+  double latitude = 6;
+  double longitude = 7;
+}

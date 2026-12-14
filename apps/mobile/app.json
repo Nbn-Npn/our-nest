@@ -1,0 +1,59 @@
+{
+  "expo": {
+    "name": "OUR NEST",
+    "slug": "our-nest",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#0F172A"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.guardiannet.app",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "location",
+          "fetch",
+          "remote-notification",
+          "voip",
+          "audio"
+        ],
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "GuardianNet requires persistent location access to monitor family safety, safe zones, and dispatch emergency SOS.",
+        "NSLocationWhenInUseUsageDescription": "GuardianNet tracks real-time location for family circle safety.",
+        "NSMotionUsageDescription": "Motion detection enables adaptive battery conservation and automotive crash detection.",
+        "NSMicrophoneUsageDescription": "Microphone is accessed only during active emergency SOS or crash alerts for live ambient audio streaming to parents."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#2F5FD0"
+      },
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyDjTKjnJbNUR21r-FkA51uLif9dWM2seLI"
+        }
+      },
+      "package": "com.guardiannet.app",
+      "versionCode": 1,
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "ACTIVITY_RECOGNITION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION",
+        "POST_NOTIFICATIONS",
+        "RECORD_AUDIO",
+        "SYSTEM_ALERT_WINDOW",
+        "USE_FULL_SCREEN_INTENT",
+        "WAKE_LOCK",
+        "RECEIVE_BOOT_COMPLETED",
+        "HIGH_SAMPLING_RATE_SENSORS"
+      ]
+    }
+  }
+}

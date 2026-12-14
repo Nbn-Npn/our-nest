@@ -1,0 +1,368 @@
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Modal,
+  TouchableOpacity,
+  ScrollView,
+  TextInput,
+  Platform,
+  StatusBar,
+} from 'react-native';
+import Svg, { Path } from 'react-native-svg';
+import * as Haptics from 'expo-haptics';
+import {
+  FamilySpecialDay,
+  WeeklyMealPlan,
+  DAYS_OF_WEEK,
+  FamilyHubService,
+} from '../../../core/FamilyHubService';
+
+interface HubModalBaseProps {
+  visible: boolean;
+  circleId: string;
+  onClose: () => void;
+}
+
+function getDaysRemaining(dateStr: string): number {
+  const target = new Date(dateStr + 'T00:00:00');
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (isNaN(target.getTime())) return 0;
+  return Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+/* ============================================================================
+ * 5. SPECIAL DAYS (COUNTDOWN TO MILESTONES)
+ * ==========================================================================*/
+export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: FamilySpecialDay[] }> = ({
+  visible,
+  circleId,
+  specialDays,
+  onClose,
+}) => {
+  const [title, setTitle] = useState('');
+  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [emoji, setEmoji] = useState('🎉');
+  const [isAdding, setIsAdding] = useState(false);
+
+  if (!visible) return null;
+
+  const emojis = ['🎉', '🎂', '🏔️', '✈️', '💍', '🎓', '🏠', '❤️'];
+
+  const handleSave = async () => {
+    if (!title.trim()) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      specialDays: [
+        ...prev.specialDays,
+        {
+          id: `sd-${Date.now()}`,
+          title: title.trim(),
+          date: date.trim() || new Date().toISOString().split('T')[0],
+          emoji,
+          category: 'Milestone',
+        },
+      ],
+    }));
+    setTitle('');
+    setIsAdding(false);
+  };
+
+  const handleDelete = async (id: string) => {
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      specialDays: prev.specialDays.filter((s) => s.id !== id),
+    }));
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
+      <View style={styles.container}>
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+              <Path d="M18 6L6 18M6 6l12 12" />
+            </Svg>
+          </TouchableOpacity>
+          <View style={styles.headerCenter}>
+            <Text style={styles.headerTitle}>Special Days</Text>
+            <Text style={styles.headerSub}>Countdown to milestones</Text>
+          </View>
+          <TouchableOpacity
+            style={[styles.iconCircleBtn, { backgroundColor: '#FEF3C7' }]}
+            onPress={() => setIsAdding(!isAdding)}
+          >
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.5}>
+              <Path d={isAdding ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
+            </Svg>
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+          {isAdding && (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Add Countdown Milestone</Text>
+              <TextInput
+                style={styles.fullInput}
+                placeholder="Milestone name (e.g. Mom's Birthday)"
+                placeholderTextColor="#94A3B8"
+                value={title}
+                onChangeText={setTitle}
+              />
+              <TextInput
+                style={styles.fullInput}
+                placeholder="Date (YYYY-MM-DD)"
+                placeholderTextColor="#94A3B8"
+                value={date}
+                onChangeText={setDate}
+              />
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {emojis.map((em) => (
+                  <TouchableOpacity
+                    key={em}
+                    style={[styles.emojiPill, emoji === em && styles.emojiPillActive]}
+                    onPress={() => setEmoji(em)}
+                  >
+                    <Text style={{ fontSize: 20 }}>{em}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+              <TouchableOpacity style={styles.primaryBtn} onPress={handleSave}>
+                <Text style={styles.primaryBtnText}>Start Countdown</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {specialDays.map((sd) => {
+            const daysLeft = getDaysRemaining(sd.date);
+            const countdownLabel =
+              daysLeft === 0
+                ? 'TODAY!'
+                : daysLeft > 0
+                ? `${daysLeft}d left`
+                : `${Math.abs(daysLeft)}d ago`;
+
+            return (
+              <View key={sd.id} style={styles.milestoneCard}>
+                <View style={styles.milestoneEmojiWrap}>
+                  <Text style={{ fontSize: 26 }}>{sd.emoji}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.milestoneTitle}>{sd.title}</Text>
+                  <Text style={styles.milestoneDate}>{sd.date}</Text>
+                </View>
+                <View style={styles.countdownBadge}>
+                  <Text style={styles.countdownText}>{countdownLabel}</Text>
+                </View>
+                <TouchableOpacity onPress={() => handleDelete(sd.id)}>
+                  <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.2}>
+                    <Path d="M18 6L6 18M6 6l12 12" />
+                  </Svg>
+                </TouchableOpacity>
+              </View>
+            );
+          })}
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+};
+
+/* ============================================================================
+ * 6. WEEKLY MEALS PLANNER MODAL
+ * ==========================================================================*/
+export const MealsModal: React.FC<HubModalBaseProps & { meals: WeeklyMealPlan }> = ({
+  visible,
+  circleId,
+  meals,
+  onClose,
+}) => {
+  const [selectedDay, setSelectedDay] = useState('Mon');
+
+  if (!visible) return null;
+
+  const dayPlan = meals[selectedDay] || { breakfast: '', lunch: '', dinner: '' };
+
+  const handleUpdateMeal = async (slot: 'breakfast' | 'lunch' | 'dinner', val: string) => {
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      meals: {
+        ...prev.meals,
+        [selectedDay]: {
+          ...(prev.meals[selectedDay] || { breakfast: '', lunch: '', dinner: '' }),
+          [slot]: val,
+        },
+      },
+    }));
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
+      <View style={styles.container}>
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+              <Path d="M18 6L6 18M6 6l12 12" />
+            </Svg>
+          </TouchableOpacity>
+          <View style={styles.headerCenter}>
+            <Text style={styles.headerTitle}>Weekly Meal Plan</Text>
+            <Text style={styles.headerSub}>Family breakfast, lunch & dinner</Text>
+          </View>
+          <View style={{ width: 38 }} />
+        </View>
+
+        <View style={styles.tabBarWrap}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabBarScroll}>
+            {DAYS_OF_WEEK.map((d) => {
+              const active = d === selectedDay;
+              return (
+                <TouchableOpacity
+                  key={d}
+                  style={[styles.dayPill, active && styles.dayPillActive]}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setSelectedDay(d);
+                  }}
+                >
+                  <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>{d}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>{selectedDay} Menu</Text>
+
+            <Text style={styles.mealLabel}>🌅 Breakfast</Text>
+            <TextInput
+              style={styles.fullInput}
+              placeholder="Enter breakfast..."
+              placeholderTextColor="#94A3B8"
+              value={dayPlan.breakfast}
+              onChangeText={(txt) => handleUpdateMeal('breakfast', txt)}
+            />
+
+            <Text style={styles.mealLabel}>☀️ Lunch</Text>
+            <TextInput
+              style={styles.fullInput}
+              placeholder="Enter lunch..."
+              placeholderTextColor="#94A3B8"
+              value={dayPlan.lunch}
+              onChangeText={(txt) => handleUpdateMeal('lunch', txt)}
+            />
+
+            <Text style={styles.mealLabel}>🌙 Dinner</Text>
+            <TextInput
+              style={styles.fullInput}
+              placeholder="Enter dinner..."
+              placeholderTextColor="#94A3B8"
+              value={dayPlan.dinner}
+              onChangeText={(txt) => handleUpdateMeal('dinner', txt)}
+            />
+          </View>
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#F3F7FF' },
+  header: {
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
+    paddingHorizontal: 18,
+    paddingBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  iconCircleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerCenter: { alignItems: 'center' },
+  headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
+  headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
+  body: { flex: 1, padding: 16 },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 16,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  cardTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 17, color: '#17203A' },
+  fullInput: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    fontFamily: 'Nunito-Bold',
+    fontSize: 14,
+    color: '#17203A',
+  },
+  emojiPill: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emojiPillActive: { backgroundColor: '#FEF3C7', borderWidth: 1.5, borderColor: '#F59E0B' },
+  primaryBtn: { backgroundColor: '#2F5FD0', borderRadius: 14, paddingVertical: 12, alignItems: 'center' },
+  primaryBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 14.5, color: '#FFFFFF' },
+  milestoneCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  milestoneEmojiWrap: {
+    width: 46,
+    height: 46,
+    borderRadius: 16,
+    backgroundColor: '#FFFBEB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  milestoneTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 15.5, color: '#17203A' },
+  milestoneDate: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
+  countdownBadge: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    marginRight: 4,
+  },
+  countdownText: { fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#B45309' },
+  tabBarWrap: { backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
+  tabBarScroll: { paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
+  dayPill: { paddingHorizontal: 16, paddingVertical: 7, borderRadius: 16, backgroundColor: '#F1F5F9' },
+  dayPillActive: { backgroundColor: '#2F5FD0' },
+  dayPillText: { fontFamily: 'Nunito-Bold', fontSize: 13, color: '#475569' },
+  dayPillTextActive: { color: '#FFFFFF', fontFamily: 'Nunito-ExtraBold' },
+  mealLabel: { fontFamily: 'Fredoka-SemiBold', fontSize: 14, color: '#17203A', marginTop: 4 },
+});

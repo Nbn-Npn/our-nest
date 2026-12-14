@@ -1,0 +1,193 @@
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id              String           @id @default(uuid())
+  email           String?          @unique
+  phone           String?          @unique
+  name            String
+  role            String           @default("Mom")
+  birthday        String?
+  avatarUrl       String?
+  avatarColor     String           @default("#2F5FD0")
+  initial         String           @default("U")
+  fcmToken        String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  createdCircles  Circle[]         @relation("CircleCreator")
+  circleMembers   CircleMember[]
+  locations       LocationPing[]
+  timelineEvents  TimelineEvent[]
+  emergencyEvents EmergencyEvent[]
+  chatMessages    ChatMessage[]
+  drivingTrips    DrivingTrip[]
+  alerts          AlertEvent[]
+}
+
+model Circle {
+  id              String           @id @default(uuid())
+  name            String
+  inviteCode      String           @unique
+  createdById     String
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  createdBy       User             @relation("CircleCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  members         CircleMember[]
+  geofences       Geofence[]
+  locations       LocationPing[]
+  timelineEvents  TimelineEvent[]
+  emergencyEvents EmergencyEvent[]
+  chatMessages    ChatMessage[]
+  drivingTrips    DrivingTrip[]
+  alerts          AlertEvent[]
+}
+
+model CircleMember {
+  id                  String       @id @default(uuid())
+  circleId            String
+  userId              String
+  role                String       @default("Mom")
+  isOrganizer         Boolean      @default(false)
+  ghostMode           Boolean      @default(false)
+  ghostDiameterMeters Int          @default(1000)
+  batteryPct          Int          @default(100)
+  isCharging          Boolean      @default(false)
+  wifiSsid            String?
+  statusText          String       @default("Active")
+  lastSeen            DateTime     @default(now())
+  createdAt           DateTime     @default(now())
+
+  circle              Circle       @relation(fields: [circleId], references: [id], onDelete: Cascade)
+  user                User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([circleId, userId])
+}
+
+model Geofence {
+  id              String           @id @default(uuid())
+  circleId        String
+  name            String
+  latitude        Float
+  longitude       Float
+  radiusMeters    Float            @default(150)
+  color           String           @default("#2F5FD0")
+  type            String           @default("SAFE") // SAFE (place to go to), DANGER (place to avoid)
+  isActive        Boolean          @default(true)
+  notifyOnEntry   Boolean          @default(true)
+  notifyOnExit    Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  circle          Circle           @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model LocationPing {
+  id              String           @id @default(uuid())
+  userId          String
+  circleId        String
+  latitude        Float
+  longitude       Float
+  altitude        Float?           @default(0)
+  accuracy        Float?           @default(5)
+  speedMps        Float?           @default(0)
+  heading         Float?           @default(0)
+  motionState     String           @default("STATIONARY")
+  batteryPct      Int?             @default(100)
+  recordedAt      DateTime         @default(now())
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  circle          Circle           @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model TimelineEvent {
+  id              String           @id @default(uuid())
+  userId          String
+  circleId        String
+  eventType       String           // ARRIVED, DEPARTED, WALKED, DROVE
+  title           String
+  locationName    String?
+  startTime       DateTime
+  endTime         DateTime?
+  distanceKm      Float?           @default(0)
+  topSpeedKmh     Float?           @default(0)
+  safetyScore     Int?             @default(100)
+  createdAt       DateTime         @default(now())
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  circle          Circle           @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model EmergencyEvent {
+  id                   String      @id @default(uuid())
+  circleId             String
+  userId               String
+  emergencyType        String      // SOS, CRASH, TAMPER
+  status               String      @default("TRIGGERED") // TRIGGERED, RESOLVED, CANCELLED
+  latitude             Float
+  longitude            Float
+  audioStreamSessionId String?
+  triggeredAt          DateTime    @default(now())
+  resolvedAt           DateTime?
+
+  user                 User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  circle               Circle      @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model ChatMessage {
+  id         String   @id @default(uuid())
+  circleId   String
+  senderId   String
+  senderName String
+  senderRole String   @default("Member")
+  text       String
+  imageUrl   String?
+  createdAt  DateTime @default(now())
+
+  circle     Circle   @relation(fields: [circleId], references: [id], onDelete: Cascade)
+  sender     User     @relation(fields: [senderId], references: [id], onDelete: Cascade)
+}
+
+model DrivingTrip {
+  id            String   @id @default(uuid())
+  userId        String
+  circleId      String
+  title         String
+  startTime     DateTime
+  endTime       DateTime?
+  durationMin   Int      @default(0)
+  distanceKm    Float    @default(0)
+  topSpeedKmh   Float    @default(0)
+  avgSpeedKmh   Float    @default(0)
+  hardBraking   Int      @default(0)
+  rapidAccel    Int      @default(0)
+  phoneUsageMin Int      @default(0)
+  safetyScore   Int      @default(100)
+  createdAt     DateTime @default(now())
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  circle        Circle   @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model AlertEvent {
+  id          String   @id @default(uuid())
+  circleId    String
+  userId      String?
+  type        String   // arrival, departure, danger, battery, sos, airplane, route, weather
+  title       String
+  subtitle    String
+  actionLabel String?
+  iconBg      String   @default("#E3EBFC")
+  iconStroke  String   @default("#2F5FD0")
+  createdAt   DateTime @default(now())
+
+  user        User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  circle      Circle   @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}

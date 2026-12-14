@@ -1,0 +1,20 @@
+{
+  "name": "guardian-net-monorepo",
+  "version": "1.0.0",
+  "description": "GuardianNet - Enterprise Family Safety & Telemetry Platform",
+  "private": true,
+  "workspaces": [
+    "apps/mobile",
+    "shared"
+  ],
+  "scripts": {
+    "mobile": "npm --prefix apps/mobile start",
+    "mobile:android": "npm --prefix apps/mobile run android",
+    "mobile:ios": "npm --prefix apps/mobile run ios",
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml down"
+  },
+  "dependencies": {
+    "expo-image-picker": "~16.0.6"
+  }
+}

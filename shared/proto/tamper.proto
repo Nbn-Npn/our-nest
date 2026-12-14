@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package guardian.tamper;
+
+option go_package = "github.com/guardiannet/backend/internal/domain/proto;guardian_proto";
+
+message TamperAlertPacket {
+  string device_id = 1;
+  string circle_id = 2;
+  uint64 timestamp_epoch_ms = 3;
+  
+  enum EvasionEvent {
+    AIRPLANE_MODE_TOGGLED = 0;
+    CELLULAR_DATA_DISABLED = 1;
+    LOCATION_PERMISSIONS_REVOKED = 2;
+    SYSTEM_SHUTDOWN_INITIATED = 3;
+    FORCE_STOP_EXECUTED = 4;
+    BATTERY_DEPLETED = 5;
+    WIFI_DISCONNECTED = 6;
+  }
+  
+  EvasionEvent event_type = 4;
+  uint32 last_battery_pct = 5;
+  double last_known_latitude = 6;
+  double last_known_longitude = 7;
+  bytes raw_32byte_payload = 8;
+}
+
+message LastGaspEmergencyPacket {
+  // 32-byte dense binary payload specification:
+  // Offset 0..15:  128-bit Device UUID
+  // Offset 16..19: 32-bit Unix Epoch seconds
+  // Offset 20..23: 32-bit Float Latitude
+  // Offset 24..27: 32-bit Float Longitude
+  // Offset 28:     8-bit Battery Percentage (0-100)
+  // Offset 29:     8-bit Evasion Event Code (0-6)
+  // Offset 30..31: 16-bit CRC16-CCITT Checksum
+  bytes binary_payload = 1;
+}
+
+message TamperDiagnosticResponse {
+  bool acknowledged = 1;
+  string dashboard_status_code = 2;
+  string formatted_parent_alert = 3;
+}

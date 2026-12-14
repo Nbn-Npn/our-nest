@@ -1,0 +1,2366 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  Linking,
+  Animated,
+  PanResponder,
+  Dimensions,
+  Share,
+  Image,
+} from 'react-native';
+import Svg, { Path, Circle, Rect } from 'react-native-svg';
+import * as Haptics from 'expo-haptics';
+import * as Battery from 'expo-battery';
+import { CircleMember, UserRole, MotionState } from '../../types';
+import { Theme } from '../theme';
+import { getMemberTravelHistory, TravelPoint } from '../../data/travelHistory';
+import { useGuardian } from '../../context/GuardianContext';
+import { GhostModeModal } from './GhostModeModal';
+import { RoutePlaybackModal } from './RoutePlaybackModal';
+import { MemberHeatmapModal } from './MemberHeatmapModal';
+import { MiniRouteMapPreview } from '../components/MiniRouteMapPreview';
+import { useAppDialog } from '../components/AppDialog';
+import { ApiService } from '../../core/api';
+import { FirebaseService, CloudTimelineEvent } from '../../core/firebase';
+import { EmergencyAudioModal } from './EmergencyAudioModal';
+import { DrivingRouteMapModal } from './DrivingRouteMapModal';
+import { DrivingReportModal } from './DrivingReportModal';
+import { TimelineHistoryModal } from './TimelineHistoryModal';
+import { TravelTrackingService } from '../../core/TravelTrackingService';
+
+interface MemberEventSegment {
+  id: string;
+  mode: 'walking' | 'driving' | 'flying';
+  fromLocation: string;
+  toLocation: string;
+  time: string;
+  color: string;
+  points: TravelPoint[];
+}
+
+interface MemberDetailModalProps {
+  visible: boolean;
+  member: CircleMember | null;
+  initialExpanded?: boolean;
+  onClose: () => void;
+  onDirections?: (member: CircleMember) => void;
+  onToggleTravelRoute?: (member: CircleMember, timeRange: string, active: boolean) => void;
+  isTravelRouteActive?: boolean;
+}
+
+const SCREEN_HEIGHT = Dimensions.get('window').height;
+// Peek height: shows name banner, status ribbon, and the quick actions row (Directions, Message, Ring, Share)
+const PEEK_SHEET_HEIGHT = Math.max(265, Math.round(SCREEN_HEIGHT * 0.33));
+const EXPANDED_SHEET_HEIGHT = Math.round(SCREEN_HEIGHT * 0.85);
+const TIME_RANGES = ['Today', 'Past 24h', 'Yesterday', 'Past 7 days'];
+
+export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
+  visible,
+  member,
+  initialExpanded = false,
+  onClose,
+  onDirections,
+  onToggleTravelRoute,
+  isTravelRouteActive = false,
+}) => {
+  if (!member) return null;
+
+  const {
+    ghostMode,
+    setGhostMode,
+    latestTrip,
+    activeTrip,
+    currentLocation,
+    currentMotionState,
+    userProfile,
+  } = useGuardian();
+  const { showDialog } = useAppDialog();
+
+  const isMe = member.user_id === 'user-me' || member.user_id === userProfile.phone || member.name === 'YOU' || member.name === userProfile.name;
+  const displayName = isMe ? (userProfile.name || 'YOU') : member.name;
+  const initial = isMe ? (userProfile.initial || userProfile.name?.charAt(0).toUpperCase() || 'S') : (member.avatar_initial || member.name?.charAt(0).toUpperCase() || 'M');
+  const avatarBg = isMe ? (userProfile.avatarColor || member.color || '#7A4CC2') : (member.color || Theme.colors.primary);
+  const avatarUrl = isMe ? (userProfile.avatar_url || member.avatar_url) : member.avatar_url;
+  const isDaughterOrTeen = String(member.role).toUpperCase() === 'TEEN' || String(member.role).toUpperCase() === 'DAUGHTER' || member.name.toLowerCase() === 'maya';
+  const statusText = isMe
+    ? 'Here · Live GPS'
+    : member.status_text || (isDaughterOrTeen ? 'At School · since 8:10' : 'At Home · since 7:30');
+  const locationName = member.location_name || (isDaughterOrTeen ? 'Lincoln High School' : 'Home Sanctuary');
+  
+  const [deviceBattery, setDeviceBattery] = useState<number | null>(null);
+  useEffect(() => {
+    let isMounted = true;
+    Battery.getBatteryLevelAsync()
+      .then((lvl) => {
+        if (lvl >= 0 && isMounted) {
+          setDeviceBattery(Math.max(1, Math.min(100, Math.round(lvl * 100))));
+        }
+      })
+      .catch(() => {});
+
+    let sub: { remove: () => void } | null = null;
+    try {
+      sub = Battery.addBatteryLevelListener(({ batteryLevel }) => {
+        if (batteryLevel >= 0 && isMounted) {
+          setDeviceBattery(Math.max(1, Math.min(100, Math.round(batteryLevel * 100))));
+        }
+      });
+    } catch {}
+
+    return () => {
+      isMounted = false;
+      if (sub) sub.remove();
+    };
+  }, []);
+
+  const rawBattery = (isMe && deviceBattery !== null) ? deviceBattery : (member.last_location?.battery_percentage ?? 88);
+  const battery = Math.max(1, Math.min(100, rawBattery));
+  const batteryColor = battery <= 15 ? '#EF4444' : battery <= 30 ? '#F59E0B' : '#10B981';
+
+  const effectiveSpeedMps = isMe
+    ? (currentLocation?.speed_mps ?? member.last_location?.speed_mps ?? 0)
+    : (member.last_location?.speed_mps ?? 0);
+  const speed = Math.round(effectiveSpeedMps * 2.23694); // m/s to mph
+
+  const effectiveMotion = isMe
+    ? (currentMotionState ?? (effectiveSpeedMps > 3.8 ? MotionState.DRIVING : effectiveSpeedMps > 0.6 ? MotionState.WALKING : MotionState.STATIONARY))
+    : (member.last_location?.motion_state ?? (effectiveSpeedMps > 3.8 ? MotionState.DRIVING : effectiveSpeedMps > 0.6 ? MotionState.WALKING : MotionState.STATIONARY));
+
+  const isDriving = effectiveMotion === MotionState.DRIVING || speed > 8.5;
+
+  let motionLabel = 'Stationary';
+  let motionIcon = '⏸️';
+  if (speed > 85 || effectiveSpeedMps > 38) {
+    motionLabel = `Flying · ${speed} mph`;
+    motionIcon = '✈️';
+  } else if (isDriving) {
+    motionLabel = `Driving · ${speed} mph`;
+    motionIcon = '🚗';
+  } else if (effectiveMotion === MotionState.WALKING || (effectiveSpeedMps >= 0.4 && speed <= 8.5)) {
+    motionLabel = speed > 0 ? `Walking · ${speed} mph` : 'Walking';
+    motionIcon = '🚶';
+  } else {
+    motionLabel = 'Stationary';
+    motionIcon = '⏸️';
+  }
+
+  // Kid detection
+  const roleStr = String(member.role || '').toUpperCase();
+  const isKid = !isMe && (
+    roleStr === 'CHILD' ||
+    roleStr === 'TEEN' ||
+    roleStr.includes('KID') ||
+    member.name.toLowerCase() === 'maya'
+  );
+
+  const [isGhostModalOpen, setIsGhostModalOpen] = useState<boolean>(false);
+  const [isHeatmapModalOpen, setIsHeatmapModalOpen] = useState<boolean>(false);
+  const [isRoutePlaybackOpen, setIsRoutePlaybackOpen] = useState<boolean>(false);
+  const [playbackEventPoints, setPlaybackEventPoints] = useState<TravelPoint[] | undefined>(undefined);
+  const [playbackEventMode, setPlaybackEventMode] = useState<'driving' | 'walking'>('driving');
+  const [isTimelineHistoryModalOpen, setIsTimelineHistoryModalOpen] = useState<boolean>(false);
+  const [planDays, setPlanDays] = useState<15 | 30>(15);
+  const [selectedDayIndex, setSelectedDayIndex] = useState<number>(0);
+
+  // Travel History State
+  const [selectedTimeRange, setSelectedTimeRange] = useState<string>('Today');
+  const [isRouteActive, setIsRouteActive] = useState<boolean>(isTravelRouteActive);
+
+  // Kid Emergency Feature States
+  const [isListening, setIsListening] = useState<boolean>(false);
+  const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
+  const [isAudioModalOpen, setIsAudioModalOpen] = useState<boolean>(false);
+  const [audioModalMode, setAudioModalMode] = useState<'listen' | 'speak'>('listen');
+
+  // Driving Route & Report Modal States
+  const [isDrivingRouteModalOpen, setIsDrivingRouteModalOpen] = useState<boolean>(false);
+  const [isDrivingReportModalOpen, setIsDrivingReportModalOpen] = useState<boolean>(false);
+
+  // Live Database Trips & Timeline Events
+  const [dbTrips, setDbTrips] = useState<any[]>([]);
+  const [cloudTimeline, setCloudTimeline] = useState<CloudTimelineEvent[]>([]);
+
+  const liveTimelineDays = useMemo(() => {
+    return TravelTrackingService.getInstance().get15DaysTimeline(displayName, planDays);
+  }, [displayName, visible, planDays]);
+  const selectedDayBundle = liveTimelineDays[selectedDayIndex] || liveTimelineDays[0];
+
+  const eventSegments: MemberEventSegment[] = useMemo(() => {
+    const timeRangeKey =
+      selectedDayIndex === 0 ? 'Today' : selectedDayIndex === 1 ? 'Yesterday' : 'Past 24h';
+    const hist = getMemberTravelHistory(member.user_id, member.name, avatarBg, timeRangeKey);
+    const pts = hist.points || [];
+    const list: MemberEventSegment[] = [];
+
+    if (pts.length >= 2) {
+      // Build route segments from consecutive stops and put most recent on top
+      for (let i = pts.length - 1; i >= 1; i--) {
+        const toPt = pts[i];
+        const fromPt = pts[i - 1];
+        const rawSpeed = parseInt(String(toPt.speed || fromPt.speed || '12').replace(/\D/g, ''), 10) || 0;
+        let mode: 'walking' | 'driving' | 'flying' = 'walking';
+        if (rawSpeed > 85) mode = 'flying';
+        else if (rawSpeed > 8 || member.name.toLowerCase().includes('sam')) mode = 'driving';
+
+        const fromLbl = (fromPt.label || 'Previous Stop').replace(/\s*\(Current\)/gi, '');
+        const toLbl = (toPt.label || locationName).replace(/\s*\(Current\)/gi, '');
+
+        if (fromLbl.toLowerCase() === toLbl.toLowerCase() && pts.length > 2) continue;
+
+        list.push({
+          id: `seg-${selectedDayIndex}-${i}`,
+          mode,
+          fromLocation: fromLbl,
+          toLocation: toLbl,
+          time: toPt.time || 'Today',
+          color: mode === 'walking' ? '#10B981' : mode === 'flying' ? '#8B5CF6' : avatarBg,
+          points: [fromPt, toPt],
+        });
+      }
+    }
+
+    if (list.length === 0) {
+      const mName = member.name.toLowerCase();
+      if (mName.includes('sam')) {
+        list.push(
+          {
+            id: `def-${selectedDayIndex}-1`,
+            mode: 'driving',
+            fromLocation: 'Central Corridor',
+            toLocation: 'Prithvi Highway',
+            time: '9:35 AM',
+            color: '#F59E0B',
+            points: [
+              { lat: 28.189, lng: 84.0545, time: '9:15 AM' },
+              { lat: 28.1812, lng: 84.0582, time: '9:35 AM' },
+            ],
+          },
+          {
+            id: `def-${selectedDayIndex}-2`,
+            mode: 'driving',
+            fromLocation: 'Corporate Office',
+            toLocation: 'North Expressway',
+            time: '8:55 AM',
+            color: '#2F5FD0',
+            points: [
+              { lat: 28.208, lng: 84.041, time: '8:30 AM' },
+              { lat: 28.1985, lng: 84.0495, time: '8:55 AM' },
+            ],
+          }
+        );
+      } else if (mName.includes('maya')) {
+        list.push(
+          {
+            id: `def-${selectedDayIndex}-1`,
+            mode: 'walking',
+            fromLocation: 'School Gate',
+            toLocation: 'Lincoln High School',
+            time: '8:25 AM',
+            color: '#10B981',
+            points: [
+              { lat: 28.1908, lng: 84.0648, time: '8:12 AM' },
+              { lat: 28.1924, lng: 84.0675, time: '8:25 AM' },
+            ],
+          },
+          {
+            id: `def-${selectedDayIndex}-2`,
+            mode: 'driving',
+            fromLocation: 'Home Sanctuary',
+            toLocation: 'Prithvi Junction',
+            time: '8:12 AM',
+            color: '#2F5FD0',
+            points: [
+              { lat: 28.1882, lng: 84.0621, time: '7:45 AM' },
+              { lat: 28.1908, lng: 84.0648, time: '8:12 AM' },
+            ],
+          }
+        );
+      } else {
+        list.push(
+          {
+            id: `def-${selectedDayIndex}-1`,
+            mode: 'walking',
+            fromLocation: 'Talchowk Market',
+            toLocation: 'Home Sanctuary',
+            time: '9:25 AM',
+            color: '#10B981',
+            points: [
+              { lat: 28.1865, lng: 84.064, time: '8:52 AM' },
+              { lat: 28.1882, lng: 84.0621, time: '9:25 AM' },
+            ],
+          },
+          {
+            id: `def-${selectedDayIndex}-2`,
+            mode: 'driving',
+            fromLocation: 'Home Sanctuary',
+            toLocation: 'Begnas Lake',
+            time: '8:52 AM',
+            color: avatarBg,
+            points: [
+              { lat: 28.1882, lng: 84.0621, time: '8:30 AM' },
+              { lat: 28.1865, lng: 84.064, time: '8:52 AM' },
+            ],
+          }
+        );
+      }
+    }
+
+    return list;
+  }, [member.user_id, member.name, avatarBg, selectedDayIndex, locationName, selectedDayBundle]);
+
+  useEffect(() => {
+    if (!visible || !member) return;
+
+    // 1. Fetch persistent database trips
+    ApiService.getUserTrips(member.user_id)
+      .then((trips) => {
+        if (Array.isArray(trips) && trips.length > 0) {
+          setDbTrips(trips);
+        }
+      })
+      .catch((e) => console.log('Trips fetch error:', e));
+
+    // 2. Real-time Firebase timeline listener
+    const targetCircleId = member.circle_id || 'SAFE-8921';
+    const unsub = FirebaseService.listenUserTimeline(targetCircleId, member.user_id, (events: CloudTimelineEvent[]) => {
+      if (events && events.length > 0) {
+        setCloudTimeline(events);
+      }
+    });
+
+    return () => {
+      unsub();
+    };
+  }, [visible, member?.user_id]);
+
+  // Driving Summary Telemetry Data (computed from active live trip, DB trip, or simulated)
+  const isMeDriving = isMe && activeTrip && activeTrip.isActive;
+  const userTripToDisplay = isMe ? (latestTrip || (dbTrips.length > 0 ? dbTrips[0] : null)) : (dbTrips.length > 0 ? dbTrips[0] : null);
+
+  const drivingSummary = {
+    tripRange: isMeDriving
+      ? 'Current Drive · Live Telematics'
+      : isDriving
+      ? 'Current Trip · Moving now'
+      : userTripToDisplay
+      ? `Recorded Trip · ${new Date(userTripToDisplay.createdAt || userTripToDisplay.startTime || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      : 'Today · 9:22 AM ~ 9:48 AM (26 min)',
+    phoneUsage: isMeDriving
+      ? activeTrip!.phoneUsageEvents
+      : userTripToDisplay?.phoneUsageMin ?? userTripToDisplay?.phoneUsageEvents ?? 0,
+    hardBraking: isMeDriving
+      ? activeTrip!.hardBrakingEvents
+      : userTripToDisplay?.hardBraking ?? userTripToDisplay?.rapidDecelEvents ?? 0,
+    rapidAccel: isMeDriving
+      ? activeTrip!.rapidAccelEvents
+      : userTripToDisplay?.rapidAccel ?? userTripToDisplay?.rapidAccelEvents ?? (member.name.toLowerCase() === 'sam' ? 1 : 0),
+    totalDistance: isMeDriving
+      ? `${((activeTrip!.distanceMeters || 0) / 1609.34).toFixed(1)} mi`
+      : userTripToDisplay
+      ? (userTripToDisplay.distanceKm ? `${(userTripToDisplay.distanceKm * 0.621371).toFixed(1)} mi` : `${((userTripToDisplay.distanceMeters ?? 4000) / 1609.34).toFixed(1)} mi`)
+      : (member.name.toLowerCase() === 'sam' ? '2.4 mi' : member.name.toLowerCase() === 'maya' ? '3.8 mi' : '1.7 mi'),
+    totalTime: isMeDriving
+      ? `${Math.max(1, Math.round((Date.now() - activeTrip!.startTime) / 60000))} min`
+      : userTripToDisplay
+      ? (userTripToDisplay.durationMin ? `${userTripToDisplay.durationMin} min` : `${Math.round((userTripToDisplay.durationSeconds ?? 540) / 60)} min`)
+      : (member.name.toLowerCase() === 'sam' ? '8 min' : member.name.toLowerCase() === 'maya' ? '14 min' : '6 min'),
+    maxSpeed: isMeDriving
+      ? `${Math.round(activeTrip!.topSpeedMps * 2.23694)} mph`
+      : userTripToDisplay
+      ? (userTripToDisplay.topSpeedKmh ? `${Math.round(userTripToDisplay.topSpeedKmh * 0.621371)} mph` : `${Math.round((userTripToDisplay.topSpeedMps ?? 13) * 2.23694)} mph`)
+      : (member.name.toLowerCase() === 'sam' ? '29 mph' : member.name.toLowerCase() === 'maya' ? '32 mph' : '24 mph'),
+    avgSpeed: isMeDriving
+      ? `${Math.round((activeTrip!.speedReadings.length > 0 ? (activeTrip!.speedReadings.reduce((a, b) => a + b, 0) / activeTrip!.speedReadings.length) : activeTrip!.topSpeedMps * 0.6) * 2.23694)} mph`
+      : userTripToDisplay
+      ? (userTripToDisplay.avgSpeedKmh ? `${Math.round(userTripToDisplay.avgSpeedKmh * 0.621371)} mph` : `${Math.round((userTripToDisplay.avgSpeedMps ?? 8.5) * 2.23694)} mph`)
+      : (member.name.toLowerCase() === 'sam' ? '19 mph' : member.name.toLowerCase() === 'maya' ? '21 mph' : '17 mph'),
+    safetyScore: isMeDriving
+      ? Math.max(60, 100 - (activeTrip!.rapidAccelEvents * 5) - (activeTrip!.hardBrakingEvents * 8))
+      : userTripToDisplay?.safetyScore ?? 94,
+  };
+
+  // Draggable Animated Sheet Height
+  const startH = initialExpanded ? EXPANDED_SHEET_HEIGHT : PEEK_SHEET_HEIGHT;
+  const sheetHeight = useRef(new Animated.Value(startH)).current;
+  const currentHeightRef = useRef<number>(startH);
+  const [isExpanded, setIsExpanded] = useState<boolean>(!!initialExpanded);
+
+  useEffect(() => {
+    setIsRouteActive(isTravelRouteActive);
+  }, [isTravelRouteActive]);
+
+  useEffect(() => {
+    if (visible) {
+      const targetH = initialExpanded ? EXPANDED_SHEET_HEIGHT : PEEK_SHEET_HEIGHT;
+      currentHeightRef.current = targetH;
+      setIsExpanded(!!initialExpanded);
+      sheetHeight.setValue(targetH);
+    } else {
+      setIsListening(false);
+      setIsSpeaking(false);
+    }
+  }, [visible, initialExpanded]);
+
+  // PanResponder for dragging the sheet bigger or smaller
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dy) > 4,
+      onMoveShouldSetPanResponderCapture: (_, gesture) => Math.abs(gesture.dy) > 4,
+      onPanResponderMove: (_, gesture) => {
+        const newH = currentHeightRef.current - gesture.dy;
+        if (newH >= PEEK_SHEET_HEIGHT * 0.7 && newH <= EXPANDED_SHEET_HEIGHT + 25) {
+          sheetHeight.setValue(newH);
+        }
+      },
+      onPanResponderRelease: (_, gesture) => {
+        if (!isExpanded) {
+          if (gesture.dy < -35) {
+            // Dragged UP from peek -> Expand full!
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            Animated.spring(sheetHeight, {
+              toValue: EXPANDED_SHEET_HEIGHT,
+              useNativeDriver: false,
+              bounciness: 4,
+            }).start(() => {
+              currentHeightRef.current = EXPANDED_SHEET_HEIGHT;
+              setIsExpanded(true);
+            });
+          } else if (gesture.dy > 50) {
+            // Dragged DOWN from peek -> Close!
+            onClose();
+          } else {
+            // Return to peek
+            Animated.spring(sheetHeight, {
+              toValue: PEEK_SHEET_HEIGHT,
+              useNativeDriver: false,
+              bounciness: 4,
+            }).start(() => {
+              currentHeightRef.current = PEEK_SHEET_HEIGHT;
+            });
+          }
+        } else {
+          // Currently expanded
+          if (gesture.dy > 50) {
+            // Dragged DOWN from expanded -> Shrink to peek!
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            Animated.spring(sheetHeight, {
+              toValue: PEEK_SHEET_HEIGHT,
+              useNativeDriver: false,
+              bounciness: 4,
+            }).start(() => {
+              currentHeightRef.current = PEEK_SHEET_HEIGHT;
+              setIsExpanded(false);
+            });
+          } else {
+            // Return to expanded
+            Animated.spring(sheetHeight, {
+              toValue: EXPANDED_SHEET_HEIGHT,
+              useNativeDriver: false,
+              bounciness: 4,
+            }).start(() => {
+              currentHeightRef.current = EXPANDED_SHEET_HEIGHT;
+            });
+          }
+        }
+      },
+    })
+  ).current;
+
+  const handleShareLocation = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      const lat = member.last_location?.latitude ?? 28.188;
+      const lng = member.last_location?.longitude ?? 84.062;
+      const mapUrl = `https://maps.google.com/?q=${lat},${lng}`;
+      await Share.share({
+        title: `${displayName}'s Location`,
+        message: `${displayName}'s current location: ${mapUrl} (${locationName}) · Shared via SafeFamily`,
+      });
+    } catch (e) {
+      console.log('Share error', e);
+    }
+  };
+
+  const toggleExpand = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const targetH = isExpanded ? PEEK_SHEET_HEIGHT : EXPANDED_SHEET_HEIGHT;
+    Animated.spring(sheetHeight, {
+      toValue: targetH,
+      useNativeDriver: false,
+      bounciness: 4,
+    }).start(() => {
+      currentHeightRef.current = targetH;
+      setIsExpanded(!isExpanded);
+    });
+  };
+
+  const handleScroll = (event: any) => {
+    const offsetY = event.nativeEvent.contentOffset.y;
+    // On scrolling up when in peek mode, smoothly spring expand to full without any jitter
+    if (!isExpanded && offsetY > 6) {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      Animated.spring(sheetHeight, {
+        toValue: EXPANDED_SHEET_HEIGHT,
+        useNativeDriver: false,
+        bounciness: 4,
+      }).start(() => {
+        currentHeightRef.current = EXPANDED_SHEET_HEIGHT;
+        setIsExpanded(true);
+      });
+    }
+  };
+
+  const travelHistory = getMemberTravelHistory(
+    member.user_id,
+    member.name,
+    avatarBg,
+    selectedTimeRange
+  );
+
+  const handleTimeRangeChange = (range: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setSelectedTimeRange(range);
+    if (isRouteActive && onToggleTravelRoute) {
+      onToggleTravelRoute(member, range, true);
+    }
+  };
+
+  const handleToggleRoute = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const nextState = !isRouteActive;
+    setIsRouteActive(nextState);
+    if (onToggleTravelRoute) {
+      onToggleTravelRoute(member, selectedTimeRange, nextState);
+    }
+  };
+
+  const handleEmergencyListen = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    setAudioModalMode('listen');
+    setIsAudioModalOpen(true);
+  };
+
+  const handleEmergencySpeak = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    setAudioModalMode('speak');
+    setIsAudioModalOpen(true);
+  };
+
+  const handleMessage = () => {
+    if (member.phone_number) {
+      Linking.openURL(`sms:${member.phone_number}?body=Hi ${displayName}, checking in with you!`);
+    } else {
+      showDialog({
+        title: 'Message Sent',
+        message: `Sent check-in notification to ${displayName}.`,
+        type: 'success',
+      });
+    }
+  };
+
+  const handleDirections = () => {
+    if (onDirections) {
+      onDirections(member);
+    } else if (member.last_location) {
+      const { latitude, longitude } = member.last_location;
+      Linking.openURL(`geo:${latitude},${longitude}?q=${latitude},${longitude}(${encodeURIComponent(displayName)})`);
+    }
+  };
+
+  const handleRingPhone = () => {
+    showDialog({
+      title: `Ring ${displayName}'s Phone`,
+      message: `Would you like to send a loud sound to ${displayName}'s device even if on silent?`,
+      type: 'warning',
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Ring Phone',
+          style: 'destructive',
+          onPress: () => {
+            showDialog({
+              title: 'Ringing Phone...',
+              message: `Playing loud alarm on ${displayName}'s phone.`,
+              type: 'info',
+            });
+          },
+        },
+      ],
+    });
+  };
+
+  if (!visible) return null;
+
+  return (
+    <View style={styles.sheetOverlay} pointerEvents="box-none">
+      {/* Draggable Modal Bottom Sheet */}
+      <Animated.View style={[styles.sheetContainer, { height: sheetHeight }]}>
+        {/* 1. Drag Handle Tab: Clean bar for dragging up/down with minimal top spacing */}
+        <View style={styles.dragHandleWrapper} {...panResponder.panHandlers}>
+          <View style={styles.dragHandle} />
+        </View>
+
+        <ScrollView
+          style={styles.scrollContent}
+          contentContainerStyle={styles.scrollContentContainer}
+          showsVerticalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={handleScroll}
+        >
+          {/* ============================================================ */}
+          {/* 1. NAME BANNER WITH CANCEL BUTTON ON RIGHT & STATUS THINGS   */}
+          {/* ============================================================ */}
+          <View style={styles.memberBannerCard}>
+            <View style={styles.memberHeaderCard}>
+              {/* Avatar with Superscript Ghost Button Badge on top-right */}
+              <View style={styles.avatarWrapper}>
+                <View style={[styles.avatarCircle, { backgroundColor: avatarBg, overflow: 'hidden' }]}>
+                  {avatarUrl ? (
+                    <Image source={{ uri: avatarUrl }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+                  ) : (
+                    <Text style={styles.avatarInitial}>{initial}</Text>
+                  )}
+                </View>
+
+                {/* Superscript badge: Ghost Mode for self, Heat Map for other circle members */}
+                {isMe ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.ghostAvatarBadge,
+                      ghostMode.enabled && styles.ghostAvatarBadgeActive,
+                    ]}
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setIsGhostModalOpen(true);
+                    }}
+                    activeOpacity={0.75}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Svg
+                      width={12}
+                      height={12}
+                      viewBox="0 0 24 24"
+                      fill={ghostMode.enabled ? '#7C3AED' : 'none'}
+                      stroke={ghostMode.enabled ? '#FFFFFF' : '#475569'}
+                      strokeWidth={2.4}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <Path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v12l3-2 3 2 2-1 2 1 3-2 3 2V10a8 8 0 0 0-8-8z" />
+                    </Svg>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    style={[styles.ghostAvatarBadge, styles.heatAvatarBadge]}
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setIsHeatmapModalOpen(true);
+                    }}
+                    activeOpacity={0.75}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Svg
+                      width={12}
+                      height={12}
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="#EA580C"
+                      strokeWidth={2.4}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <Path d="M12 2c1 3 4 4.5 4 8a4 4 0 1 1-8 0c0-1.5.5-3 1.5-4.5C9.5 7 11 8 11 8s-.5-3 1-6z" />
+                    </Svg>
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              <View style={styles.memberInfoCol}>
+                <Text style={styles.memberName} numberOfLines={1}>{displayName}</Text>
+
+                {/* Status Pill */}
+                <View style={styles.statusPill}>
+                  <Svg
+                    width={15}
+                    height={15}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="#0F7F72"
+                    strokeWidth={3}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <Path d="m5 12.5 4.5 4.5L19 7.5" />
+                  </Svg>
+                  <Text style={styles.statusPillText}>{statusText}</Text>
+                </View>
+              </View>
+
+              {/* Cancel Button right next to member detail informations */}
+              <TouchableOpacity
+                style={styles.cancelButton}
+                activeOpacity={0.75}
+                onPress={onClose}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              >
+                <Svg
+                  width={18}
+                  height={18}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#17203A"
+                  strokeWidth={2.4}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <Path d="M18 6L6 18M6 6l12 12" />
+                </Svg>
+              </TouchableOpacity>
+            </View>
+
+            {/* Status Telemetry Ribbon */}
+            <View style={styles.statusRibbonRow}>
+              <View style={styles.statusRibbonItem}>
+                <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
+                  <Rect x="2" y="7" width="16" height="10" rx="2" stroke={batteryColor} strokeWidth={2} />
+                  <Path d="M18 10h1.5a1.5 1.5 0 0 1 1.5 1.5v1a1.5 1.5 0 0 1-1.5 1.5H18" stroke={batteryColor} strokeWidth={2} />
+                  <Rect x="4" y="9" width={Math.max(1, Math.round(12 * (battery / 100)))} height="6" rx="1" fill={batteryColor} />
+                </Svg>
+                <Text style={[styles.statusRibbonText, { color: batteryColor }]}>{battery}%</Text>
+              </View>
+
+              <View style={styles.ribbonDivider} />
+
+              <View style={styles.statusRibbonItem}>
+                <Text style={{ fontSize: 13, marginRight: 3 }}>{motionIcon}</Text>
+                <Text style={styles.statusRibbonText}>{motionLabel}</Text>
+              </View>
+
+              <View style={styles.ribbonDivider} />
+
+              <View style={styles.statusRibbonItem}>
+                <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
+                  <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke="#0F7F72" strokeWidth={2} />
+                </Svg>
+                <Text style={[styles.statusRibbonText, { maxWidth: 105 }]} numberOfLines={1}>
+                  {locationName}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* ============================================================ */}
+          {/* 2. QUICK ACTIONS ROW (Directions, Message, Ring, Share)       */}
+          {/*    Placed above Emergency Safety Tools with Share button      */}
+          {/* ============================================================ */}
+          <View style={styles.actionsRow}>
+            {/* Directions */}
+            <TouchableOpacity
+              style={[styles.actionBtn, styles.actionBtnPrimary]}
+              activeOpacity={0.85}
+              onPress={handleDirections}
+            >
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                <Path
+                  d="m3 11 19-9-9 19-2-8-8-2z"
+                  fill="#FFFFFF"
+                  stroke="#FFFFFF"
+                  strokeWidth={1.5}
+                  strokeLinejoin="round"
+                />
+              </Svg>
+              <Text style={styles.actionBtnPrimaryText}>Directions</Text>
+            </TouchableOpacity>
+
+            {/* Message */}
+            <TouchableOpacity
+              style={styles.actionBtn}
+              activeOpacity={0.8}
+              onPress={handleMessage}
+            >
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                <Path
+                  d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
+                  stroke="#17203A"
+                  strokeWidth={2.2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Svg>
+              <Text style={styles.actionBtnText}>Message</Text>
+            </TouchableOpacity>
+
+            {/* Ring */}
+            <TouchableOpacity
+              style={styles.actionBtn}
+              activeOpacity={0.8}
+              onPress={handleRingPhone}
+            >
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                <Path
+                  d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"
+                  stroke="#17203A"
+                  strokeWidth={2.2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <Path d="M13.73 21a2 2 0 0 1-3.46 0" stroke="#17203A" strokeWidth={2.2} />
+              </Svg>
+              <Text style={styles.actionBtnText}>Ring</Text>
+            </TouchableOpacity>
+
+            {/* Share Location (Replaced Check In) */}
+            <TouchableOpacity
+              style={styles.actionBtn}
+              activeOpacity={0.8}
+              onPress={handleShareLocation}
+            >
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Circle cx="18" cy="5" r="3" />
+                <Circle cx="6" cy="12" r="3" />
+                <Circle cx="18" cy="19" r="3" />
+                <Path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" />
+              </Svg>
+              <Text style={[styles.actionBtnText, { color: '#2F5FD0' }]}>Share</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* ============================================================ */}
+          {/* 2. EMERGENCY BUTTONS FOR KIDS (Requested order: 2nd)          */}
+          {/* ============================================================ */}
+            {isKid && (
+              <View style={styles.emergencyContainer}>
+                <View style={styles.emergencyHeaderRow}>
+                  <View style={styles.emergencyIconShield}>
+                    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+                      <Path
+                        d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"
+                        fill="#D32F2F"
+                      />
+                    </Svg>
+                  </View>
+                  <Text style={styles.emergencySectionTitle}>Emergency Safety Tools</Text>
+                  <View style={styles.emergencyActiveBeacon} />
+                </View>
+
+                <View style={styles.emergencyButtonsRow}>
+                  {/* Emergency Listen Button */}
+                  <TouchableOpacity
+                    style={[
+                      styles.emergencyBtn,
+                      styles.emergencyListenBtn,
+                      isListening && styles.emergencyBtnActiveListen,
+                    ]}
+                    onPress={handleEmergencyListen}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[styles.emergencyBtnIconCircle, isListening && { backgroundColor: '#FFCDD2' }]}>
+                      <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                        <Path
+                          d="M3 18v-6a9 9 0 0 1 18 0v6"
+                          stroke="#C62828"
+                          strokeWidth={2.4}
+                          strokeLinecap="round"
+                        />
+                        <Path
+                          d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"
+                          fill="#C62828"
+                        />
+                      </Svg>
+                    </View>
+                    <View style={styles.emergencyBtnTextCol}>
+                      <Text style={styles.emergencyListenTitle}>Emergency Listen</Text>
+                      <Text style={styles.emergencyBtnSubtext}>Open stealth audio window</Text>
+                    </View>
+                  </TouchableOpacity>
+
+                  {/* Emergency Speak Button */}
+                  <TouchableOpacity
+                    style={[styles.emergencyBtn, styles.emergencySpeakBtn]}
+                    onPress={handleEmergencySpeak}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[styles.emergencyBtnIconCircle, { backgroundColor: '#FFE082' }]}>
+                      <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                        <Path
+                          d="m3 11 18-5v12L3 13v-2z"
+                          fill="#E65100"
+                        />
+                        <Path
+                          d="M11.6 16.8a3 3 0 1 1-5.8-1.6"
+                          stroke="#E65100"
+                          strokeWidth={2}
+                          strokeLinecap="round"
+                        />
+                      </Svg>
+                    </View>
+                    <View style={styles.emergencyBtnTextCol}>
+                      <Text style={styles.emergencySpeakTitle}>Emergency Speak</Text>
+                      <Text style={styles.emergencyBtnSubtext}>Open megaphone window</Text>
+                    </View>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            {/* ============================================================ */}
+            {/* 5. PER-EVENT ROUTE CARDS (Most Recent on Top)                */}
+            {/* ============================================================ */}
+            <View style={styles.eventsSectionHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={styles.timelineHeader}>Activity Routes</Text>
+                <TouchableOpacity
+                  style={styles.planBadgeBtn}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setPlanDays((prev) => (prev === 15 ? 30 : 15));
+                    setSelectedDayIndex(0);
+                  }}
+                  activeOpacity={0.75}
+                >
+                  <Text style={styles.planBadgeText}>{planDays}D Plan</Text>
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setIsTimelineHistoryModalOpen(true);
+                }}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.timelineHistoryPill}>See More ›</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Horizontal Day Selector (1 day at a time up to 15/30 days) */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.daysScroller}
+            >
+              {liveTimelineDays.map((bundle, idx) => {
+                const isSelected = idx === selectedDayIndex;
+                return (
+                  <TouchableOpacity
+                    key={bundle.dateKey}
+                    style={[styles.daySelectChip, isSelected && styles.daySelectChipActive]}
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setSelectedDayIndex(idx);
+                    }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.daySelectText, isSelected && styles.daySelectTextActive]}>
+                      {bundle.dateLabel}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {/* Event Route Cards (Most Recent First) */}
+            <View style={styles.eventCardsStack}>
+              {eventSegments.map((seg) => {
+                const modeBg =
+                  seg.mode === 'walking' ? '#ECFDF5' : seg.mode === 'flying' ? '#F5F3FF' : '#EFF6FF';
+                const modeStroke =
+                  seg.mode === 'walking' ? '#10B981' : seg.mode === 'flying' ? '#7C3AED' : '#2F5FD0';
+
+                return (
+                  <View key={seg.id} style={styles.eventRouteCard}>
+                    <View style={styles.eventRouteHeader}>
+                      <View style={[styles.eventModeBadge, { backgroundColor: modeBg }]}>
+                        {seg.mode === 'walking' ? (
+                          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                            <Circle cx={13} cy={4} r={2} />
+                            <Path d="M9 20l3-6 3 2 2 4M6 14l4-3 3 2 3-5M10 10l-2 4" />
+                          </Svg>
+                        ) : seg.mode === 'flying' ? (
+                          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                            <Path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z" />
+                          </Svg>
+                        ) : (
+                          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                            <Path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2 10.9 2 11 2 11.2V16c0 .6.4 1 1 1h2" />
+                            <Circle cx={7} cy={17} r={2} />
+                            <Circle cx={17} cy={17} r={2} />
+                          </Svg>
+                        )}
+                      </View>
+
+                      <View style={styles.eventFromToWrap}>
+                        <Text style={styles.eventLocText} numberOfLines={1}>
+                          {seg.fromLocation}
+                        </Text>
+                        <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
+                          <Path d="M5 12h14M13 6l6 6-6 6" />
+                        </Svg>
+                        <Text style={styles.eventLocText} numberOfLines={1}>
+                          {seg.toLocation}
+                        </Text>
+                      </View>
+
+                      <Text style={styles.eventTimeLabel}>{seg.time}</Text>
+                    </View>
+
+                    <MiniRouteMapPreview
+                      points={seg.points}
+                      color={seg.color}
+                      mode={seg.mode === 'walking' ? 'walking' : 'driving'}
+                      height={116}
+                      onPlay={() => {
+                        setPlaybackEventPoints(seg.points);
+                        setPlaybackEventMode(seg.mode === 'walking' ? 'walking' : 'driving');
+                        setIsRoutePlaybackOpen(true);
+                      }}
+                    />
+                  </View>
+                );
+              })}
+            </View>
+
+            {/* ============================================================ */}
+            {/* 4. DRIVING SUMMARY (Requested order: 3rd after travel hist)   */}
+            {/* ============================================================ */}
+            <View style={styles.drivingSummaryCard}>
+              <View style={styles.drivingSummaryHeaderRow}>
+                <View style={styles.drivingCarIconCircle}>
+                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                    <Path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2 10.9 2 11 2 11.2V16c0 .6.4 1 1 1h2" />
+                    <Circle cx="7" cy="17" r="2" />
+                    <Path d="M9 17h6" />
+                    <Circle cx="17" cy="17" r="2" />
+                  </Svg>
+                </View>
+
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.drivingSummaryTitle}>Driving Summary</Text>
+                  <Text style={styles.drivingSummarySub}>{drivingSummary.tripRange}</Text>
+                </View>
+
+                <View style={styles.drivingSafetyScorePill}>
+                  <Text style={styles.drivingSafetyScoreText}>Safe Driver</Text>
+                </View>
+              </View>
+
+              {/* Driving Events Breakdown (Phone Usage, Hard Braking, Rapid Accel) */}
+              <View style={styles.drivingEventsContainer}>
+                {/* 1. Phone Usage */}
+                <View style={styles.drivingEventItem}>
+                  <View style={[styles.eventIconWrap, { backgroundColor: '#EBF2FF' }]}>
+                    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                      <Rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
+                      <Path d="M12 18h.01" />
+                    </Svg>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventLabel}>Phone Usage</Text>
+                    <Text style={styles.eventSub}>In-motion touches</Text>
+                  </View>
+                  <View style={styles.eventCountBadge}>
+                    <Text style={styles.eventCountText}>{drivingSummary.phoneUsage}</Text>
+                  </View>
+                </View>
+
+                {/* 2. Hard Braking */}
+                <View style={styles.drivingEventItem}>
+                  <View style={[styles.eventIconWrap, { backgroundColor: '#FFE4E6' }]}>
+                    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#EF4444" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                      <Path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2 10.9 2 11 2 11.2V16c0 .6.4 1 1 1h2" />
+                      <Circle cx="7" cy="17" r="2" />
+                      <Circle cx="17" cy="17" r="2" />
+                    </Svg>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventLabel}>Hard Braking</Text>
+                    <Text style={styles.eventSub}>Decel &gt; 8.5 mph/s</Text>
+                  </View>
+                  <View style={styles.eventCountBadge}>
+                    <Text style={styles.eventCountText}>{drivingSummary.hardBraking}</Text>
+                  </View>
+                </View>
+
+                {/* 3. Rapid Acceleration */}
+                <View style={styles.drivingEventItem}>
+                  <View style={[styles.eventIconWrap, { backgroundColor: '#FEF3C7' }]}>
+                    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#F59E0B" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                      <Path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
+                    </Svg>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventLabel}>Rapid Accel</Text>
+                    <Text style={styles.eventSub}>Accel &gt; 8.5 mph/s</Text>
+                  </View>
+                  <View style={[styles.eventCountBadge, drivingSummary.rapidAccel > 0 && styles.eventCountBadgeAlert]}>
+                    <Text style={[styles.eventCountText, drivingSummary.rapidAccel > 0 && styles.eventCountTextAlert]}>
+                      {drivingSummary.rapidAccel}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              {/* 4-Stat Grid: Total Distance, Total Time, Max Speed, Average Speed */}
+              <View style={styles.drivingStatsGrid}>
+                {/* Total Distance */}
+                <View style={styles.statBox}>
+                  <View style={styles.statBoxIconRow}>
+                    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2}>
+                      <Path d="M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11z" />
+                      <Circle cx="12" cy="10" r="2.5" />
+                    </Svg>
+                    <Text style={styles.statBoxLabel}>Total Distance</Text>
+                  </View>
+                  <Text style={styles.statBoxValue}>{drivingSummary.totalDistance}</Text>
+                </View>
+
+                {/* Total Time */}
+                <View style={styles.statBox}>
+                  <View style={styles.statBoxIconRow}>
+                    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.2}>
+                      <Circle cx="12" cy="12" r="9" />
+                      <Path d="M12 7v5l3 3" />
+                    </Svg>
+                    <Text style={styles.statBoxLabel}>Total Time</Text>
+                  </View>
+                  <Text style={styles.statBoxValue}>{drivingSummary.totalTime}</Text>
+                </View>
+
+                {/* Max Speed */}
+                <View style={styles.statBox}>
+                  <View style={styles.statBoxIconRow}>
+                    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#F59E0B" strokeWidth={2.2}>
+                      <Path d="M12 2v2M12 20v2M2 12h2M20 12h2" />
+                      <Circle cx="12" cy="12" r="4" />
+                    </Svg>
+                    <Text style={styles.statBoxLabel}>Max Speed</Text>
+                  </View>
+                  <Text style={styles.statBoxValue}>{drivingSummary.maxSpeed}</Text>
+                </View>
+
+                {/* Average Speed */}
+                <View style={styles.statBox}>
+                  <View style={styles.statBoxIconRow}>
+                    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#8B5CF6" strokeWidth={2.2}>
+                      <Path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2 10.9 2 11 2 11.2V16c0 .6.4 1 1 1h2" />
+                      <Circle cx="7" cy="17" r="2" />
+                      <Circle cx="17" cy="17" r="2" />
+                    </Svg>
+                    <Text style={styles.statBoxLabel}>Average Speed</Text>
+                  </View>
+                  <Text style={styles.statBoxValue}>{drivingSummary.avgSpeed}</Text>
+                </View>
+              </View>
+
+              {/* Driving Actions Row: View Route on Map & Get Driving Report */}
+              <View style={styles.drivingActionsRow}>
+                <TouchableOpacity
+                  style={styles.viewRouteBtn}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    setIsDrivingRouteModalOpen(true);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.4}>
+                    <Path d="M9 20l-5.447-2.724A1 1 0 0 1 3 16.382V5.618a1 1 0 0 1 1.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0 0 21 18.382V7.618a1 1 0 0 0-.553-.894L15 4m0 13V4m0 0L9 7" />
+                  </Svg>
+                  <Text style={styles.viewRouteBtnText}>View Route on Map</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.drivingReportBtn}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    setIsDrivingReportModalOpen(true);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.4}>
+                    <Path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <Path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" />
+                  </Svg>
+                  <Text style={styles.drivingReportBtnText}>Get Driving Report</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+          </ScrollView>
+        </Animated.View>
+
+        {/* Ghost Mode Obfuscation Modal */}
+        <GhostModeModal
+          visible={isGhostModalOpen}
+          currentSettings={ghostMode}
+          onClose={() => setIsGhostModalOpen(false)}
+          onSave={async (newSettings) => {
+            await setGhostMode(newSettings);
+            setIsGhostModalOpen(false);
+          }}
+        />
+
+        {/* Dedicated Route Playback Fullscreen Window */}
+        <RoutePlaybackModal
+          visible={isRoutePlaybackOpen}
+          member={member}
+          timeRange={selectedDayBundle?.dateLabel || selectedTimeRange}
+          customPoints={playbackEventPoints}
+          routeMode={playbackEventMode}
+          onClose={() => {
+            setIsRoutePlaybackOpen(false);
+            setPlaybackEventPoints(undefined);
+          }}
+        />
+
+        {/* Member Location Heat Map Modal */}
+        <MemberHeatmapModal
+          visible={isHeatmapModalOpen}
+          member={member}
+          onClose={() => setIsHeatmapModalOpen(false)}
+        />
+
+        {/* Dedicated Emergency Listen & Speak Window */}
+        <EmergencyAudioModal
+          visible={isAudioModalOpen}
+          mode={audioModalMode}
+          member={member}
+          onClose={() => setIsAudioModalOpen(false)}
+        />
+
+        {/* Driving Route & Incident Map Modal (Image 1) */}
+        <DrivingRouteMapModal
+          visible={isDrivingRouteModalOpen}
+          member={member}
+          tripData={userTripToDisplay}
+          onClose={() => setIsDrivingRouteModalOpen(false)}
+        />
+
+        {/* Driving Report & Insights Modal (Image 2) */}
+        <DrivingReportModal
+          visible={isDrivingReportModalOpen}
+          member={member}
+          onClose={() => setIsDrivingReportModalOpen(false)}
+        />
+
+        {/* 15-Day Activity Timeline Modal */}
+        <TimelineHistoryModal
+          visible={isTimelineHistoryModalOpen}
+          member={member}
+          onClose={() => setIsTimelineHistoryModalOpen(false)}
+        />
+      </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  sheetOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'flex-end',
+    zIndex: 45,
+  },
+  sheetContainer: {
+    backgroundColor: '#F3F7FF',
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: -8 },
+    shadowOpacity: 0.16,
+    shadowRadius: 20,
+    elevation: 25,
+    overflow: 'hidden',
+  },
+  dragHandleWrapper: {
+    alignItems: 'center',
+    paddingTop: 8,
+    paddingBottom: 2,
+  },
+  dragHandle: {
+    width: 44,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#CBD5E1',
+  },
+  cancelButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 5,
+    elevation: 3,
+  },
+  scrollContent: {
+    flex: 1,
+    paddingHorizontal: 18,
+  },
+  scrollContentContainer: {
+    paddingTop: 4,
+    paddingBottom: 36,
+    gap: 12,
+  },
+  memberBannerCard: {
+    gap: 8,
+  },
+  memberHeaderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 2,
+    paddingBottom: 2,
+  },
+  memberActionsCol: {
+    flexDirection: 'column',
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  shareBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1.2,
+    borderColor: '#BFDBFE',
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    shadowColor: '#2F5FD0',
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  shareBtnText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 11.5,
+    color: '#2F5FD0',
+  },
+  ghostLineArtBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.2,
+    borderColor: '#E2E8F0',
+    position: 'relative',
+    shadowColor: '#17203A',
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+  ghostLineArtBtnActive: {
+    backgroundColor: '#EDE9FE',
+    borderColor: '#8B5CF6',
+  },
+  ghostMiniDot: {
+    position: 'absolute',
+    top: 2,
+    right: 2,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#8B5CF6',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  statusRibbonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  statusRibbonItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  statusRibbonText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+    color: '#17203A',
+  },
+  ribbonDivider: {
+    width: 1,
+    height: 16,
+    backgroundColor: '#E2E8F0',
+  },
+  avatarWrapper: {
+    position: 'relative',
+    width: 66,
+    height: 66,
+  },
+  ghostAvatarBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.8,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 5,
+    zIndex: 10,
+  },
+  ghostAvatarBadgeActive: {
+    backgroundColor: '#7C3AED',
+    borderColor: '#EDE9FE',
+  },
+  heatAvatarBadge: {
+    backgroundColor: '#FFF7ED',
+    borderColor: '#FDBA74',
+  },
+  avatarCircle: {
+    width: 66,
+    height: 66,
+    borderRadius: 33,
+    borderWidth: 3.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#2F5FD0',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    elevation: 7,
+  },
+  avatarInitial: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 29,
+    color: '#FFFFFF',
+  },
+  memberInfoCol: {
+    flex: 1,
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 4,
+  },
+  memberName: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 26,
+    color: '#17203A',
+    lineHeight: 30,
+  },
+
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: '#F3F7FF',
+    paddingVertical: 5,
+    paddingHorizontal: 11,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(23, 32, 58, 0.08)',
+  },
+  statusPillText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12.5,
+    color: '#17203A',
+  },
+
+  /* 2. Kid Emergency Controls */
+  emergencyContainer: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 12,
+    gap: 10,
+    borderWidth: 1.5,
+    borderColor: '#FFE0E5',
+    shadowColor: '#D32F2F',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  emergencyHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  emergencyIconShield: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#FFEBEE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emergencySectionTitle: {
+    flex: 1,
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 14,
+    color: '#C62828',
+    letterSpacing: -0.2,
+  },
+  emergencyActiveBeacon: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#D32F2F',
+  },
+  emergencyButtonsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  emergencyBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 16,
+    borderWidth: 1.4,
+    gap: 8,
+  },
+  emergencyListenBtn: {
+    backgroundColor: '#FFF0F2',
+    borderColor: '#FFCDD2',
+  },
+  emergencySpeakBtn: {
+    backgroundColor: '#FFF8E1',
+    borderColor: '#FFE082',
+  },
+  emergencyBtnActiveListen: {
+    backgroundColor: '#FFCDD2',
+    borderColor: '#D32F2F',
+  },
+  emergencyBtnActiveSpeak: {
+    backgroundColor: '#FFE082',
+    borderColor: '#E65100',
+  },
+  emergencyBtnIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#FFEBEE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emergencyBtnTextCol: {
+    flex: 1,
+  },
+  emergencyListenTitle: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 12.5,
+    color: '#C62828',
+  },
+  emergencySpeakTitle: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 12.5,
+    color: '#E65100',
+  },
+  emergencyBtnSubtext: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 10,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  emergencyLiveBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFEBEE',
+    borderWidth: 1,
+    borderColor: '#FFCDD2',
+    borderRadius: 14,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    gap: 8,
+    marginTop: 2,
+  },
+  eqBarWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  eqBar: {
+    width: 3,
+    backgroundColor: '#D32F2F',
+    borderRadius: 1.5,
+  },
+  emergencyLiveBannerText: {
+    flex: 1,
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#C62828',
+  },
+  stopLiveBtn: {
+    backgroundColor: '#D32F2F',
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  stopLiveBtnText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#FFFFFF',
+  },
+
+  /* Driving Summary Card */
+  drivingSummaryCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 14,
+    gap: 12,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  drivingSummaryHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  drivingCarIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#EBF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drivingSummaryTitle: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 16.5,
+    color: '#17203A',
+  },
+  drivingSummarySub: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  drivingSafetyScorePill: {
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  drivingSafetyScoreText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 11,
+    color: '#059669',
+  },
+
+  /* Driving Events Breakdown (3 items) */
+  drivingEventsContainer: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    padding: 8,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  drivingEventItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    gap: 10,
+  },
+  eventIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  eventLabel: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 13.5,
+    color: '#17203A',
+  },
+  eventSub: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#64748B',
+  },
+  eventCountBadge: {
+    minWidth: 26,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  eventCountText: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 13,
+    color: '#334155',
+  },
+  eventCountBadgeAlert: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+  },
+  eventCountTextAlert: {
+    color: '#B45309',
+  },
+
+  /* 4-Stat Grid */
+  drivingStatsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
+  },
+  statBox: {
+    width: '48.5%',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 4,
+  },
+  statBoxIconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  statBoxLabel: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#64748B',
+  },
+  statBoxValue: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 16,
+    color: '#17203A',
+  },
+  drivingActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+  },
+  viewRouteBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#EBF2FF',
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: '#D4E2FC',
+  },
+  viewRouteBtnText: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 12.5,
+    color: '#2F5FD0',
+  },
+  drivingReportBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#2F5FD0',
+    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    shadowColor: '#2F5FD0',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  drivingReportBtnText: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 12.5,
+    color: '#FFFFFF',
+  },
+
+  /* 3. Travel History on Map Card */
+  travelHistoryCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 13,
+    gap: 11,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  travelHistoryTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  travelHistoryIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  travelHistoryTitle: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 14.5,
+    color: '#17203A',
+  },
+  travelHistorySub: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#2F5FD0',
+    marginTop: 1,
+  },
+  routeActivePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#ECFDF5',
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  routeActiveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#10B981',
+  },
+  routeActiveText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 10,
+    color: '#065F46',
+  },
+  timeChipsRow: {
+    flexDirection: 'row',
+    gap: 6,
+    justifyContent: 'space-between',
+  },
+  timeChip: {
+    flex: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+    borderRadius: 12,
+    backgroundColor: '#F3F7FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timeChipSelected: {
+    backgroundColor: '#2F5FD0',
+  },
+  timeChipText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#64748B',
+  },
+  timeChipTextSelected: {
+    color: '#FFFFFF',
+    fontFamily: 'Nunito-ExtraBold',
+  },
+  viewRouteButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F3F7FF',
+    borderWidth: 1.5,
+    borderColor: '#2F5FD0',
+    borderRadius: 14,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  viewRouteButtonActive: {
+    backgroundColor: '#2F5FD0',
+    borderColor: '#2F5FD0',
+    shadowColor: '#2F5FD0',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  viewRouteButtonText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12.5,
+    color: '#2F5FD0',
+  },
+  viewRouteButtonTextActive: {
+    color: '#FFFFFF',
+    fontFamily: 'Nunito-ExtraBold',
+  },
+
+  /* 4. Quick Actions */
+  actionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    justifyContent: 'space-between',
+  },
+  actionBtn: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  actionBtnPrimary: {
+    backgroundColor: '#2F5FD0',
+    shadowColor: '#2F5FD0',
+    shadowOpacity: 0.28,
+  },
+  actionBtnPrimaryText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+    color: '#FFFFFF',
+  },
+  actionBtnText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+    color: '#17203A',
+  },
+
+  /* 5. Timeline */
+  timelineCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 14,
+    gap: 8,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  timelineHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  timelineHeader: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 16,
+    color: '#17203A',
+  },
+  eventsSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 2,
+    paddingHorizontal: 2,
+  },
+  planBadgeBtn: {
+    backgroundColor: '#EBF2FF',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  planBadgeText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 11,
+    color: '#2F5FD0',
+  },
+  daysScroller: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  daySelectChip: {
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  daySelectChipActive: {
+    backgroundColor: '#2F5FD0',
+    borderColor: '#2F5FD0',
+  },
+  daySelectText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12,
+    color: '#64748B',
+  },
+  daySelectTextActive: {
+    color: '#FFFFFF',
+    fontFamily: 'Nunito-ExtraBold',
+  },
+  eventCardsStack: {
+    gap: 12,
+  },
+  eventRouteCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 12,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  eventRouteHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  eventModeBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  eventFromToWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexWrap: 'nowrap',
+  },
+  eventLocText: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 13.5,
+    color: '#17203A',
+    flexShrink: 1,
+  },
+  eventTimeLabel: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#64748B',
+  },
+  timelineHistoryPill: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#2563EB',
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  timelineLiveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  timelineLiveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#10B981',
+  },
+  timelineLiveText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#059669',
+  },
+  timelineItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  timelineIconWrap: {
+    alignItems: 'center',
+  },
+  timelineIconBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timelineLine: {
+    width: 2,
+    height: 24,
+    backgroundColor: '#E2E8F0',
+    marginVertical: 2,
+  },
+  timelineContent: {
+    flex: 1,
+    paddingTop: 3,
+  },
+  timelineTime: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#2F5FD0',
+  },
+  timelineDesc: {
+    fontFamily: 'Nunito-SemiBold',
+    fontSize: 12.5,
+    color: '#17203A',
+    marginTop: 1,
+  },
+
+  /* Ghost Mode Card */
+  ghostModeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 14,
+    gap: 12,
+    marginTop: 10,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  ghostModeCardActive: {
+    backgroundColor: '#FAF5FF',
+    borderColor: '#C4B5FD',
+  },
+  ghostIconBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ghostTextCol: {
+    flex: 1,
+  },
+  ghostTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  ghostCardTitle: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 16,
+    color: '#17203A',
+  },
+  ghostStatePill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  ghostPillActive: {
+    backgroundColor: '#EDE9FE',
+  },
+  ghostPillOff: {
+    backgroundColor: '#F1F5F9',
+  },
+  ghostStatePillText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 10,
+    color: '#64748B',
+    letterSpacing: 0.4,
+  },
+  ghostCardSub: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 2,
+  },
+
+  /* Merged Route Map Preview inside Timeline */
+  timelineRouteMapCard: {
+    marginTop: 14,
+    borderRadius: 16,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    overflow: 'hidden',
+  },
+  routePreviewHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  routePreviewHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  routeIconCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  routePreviewTitle: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 13,
+    color: '#1E293B',
+  },
+  routePreviewSub: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  routePlayPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: '#2563EB',
+  },
+  routePlayPillIcon: {
+    fontSize: 10,
+    color: '#FFFFFF',
+  },
+  routePlayPillText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+    color: '#FFFFFF',
+  },
+  miniMapGraphicContainer: {
+    height: 94,
+    backgroundColor: '#E2E8F0',
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  miniMapGrid: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#EFF6FF',
+  },
+  miniMapRoadH: {
+    position: 'absolute',
+    top: 44,
+    left: 0,
+    right: 0,
+    height: 10,
+    backgroundColor: '#FFFFFF',
+  },
+  miniMapRoadV: {
+    position: 'absolute',
+    left: 120,
+    top: 0,
+    bottom: 0,
+    width: 10,
+    backgroundColor: '#FFFFFF',
+  },
+  miniMapDiagonalRoad: {
+    position: 'absolute',
+    left: 230,
+    top: 0,
+    bottom: 0,
+    width: 8,
+    backgroundColor: '#FFFFFF',
+    transform: [{ rotate: '25deg' }],
+  },
+  startPointBadge: {
+    position: 'absolute',
+    left: 10,
+    bottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  endPointBadge: {
+    position: 'absolute',
+    right: 10,
+    top: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  microDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  pointBadgeText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 10,
+    color: '#334155',
+  },
+  miniMapOverlayPill: {
+    position: 'absolute',
+    bottom: 8,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(15, 23, 42, 0.75)',
+  },
+  overlayPillText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 10.5,
+    color: '#FFFFFF',
+  },
+});

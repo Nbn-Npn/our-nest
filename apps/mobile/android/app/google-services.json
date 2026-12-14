@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "970547700503",
+    "project_id": "safefamily-safety-app",
+    "storage_bucket": "safefamily-safety-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:970547700503:android:f595790c9326f12e5e8d52",
+        "android_client_info": {
+          "package_name": "com.guardiannet.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDjTKjnJbNUR21r-FkA51uLif9dWM2seLI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

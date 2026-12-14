@@ -1,0 +1,453 @@
+import React from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Linking,
+} from 'react-native';
+import Svg, { Path, Circle, Rect } from 'react-native-svg';
+import * as Haptics from 'expo-haptics';
+import { Theme } from '../theme';
+import { useGuardian } from '../../context/GuardianContext';
+import { CloudAlert } from '../../core/firebase';
+
+export const AlertsScreen: React.FC = () => {
+  const { alerts, dismissAlert } = useGuardian();
+
+  const renderIcon = (type: CloudAlert['type'], strokeColor: string) => {
+    switch (type) {
+      case 'airplane':
+        return (
+          <Svg
+            width={24}
+            height={24}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Path d="M2 14l8-3V5.5a2 2 0 0 1 4 0V11l8 3v2l-8-1.5V19l2 1.5V22l-4-1-4 1v-1.5l2-1.5v-4.5L2 16z" />
+          </Svg>
+        );
+      case 'route':
+        return (
+          <Svg
+            width={24}
+            height={24}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Circle cx={6} cy={18} r={2.5} />
+            <Circle cx={18} cy={6} r={2.5} />
+            <Path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5" />
+          </Svg>
+        );
+      case 'arrival':
+        return (
+          <Svg
+            width={24}
+            height={24}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z" />
+            <Path d="m9 10 2 2 4-4" />
+          </Svg>
+        );
+      case 'departure':
+        return (
+          <Svg
+            width={24}
+            height={24}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z" />
+            <Path d="M8 10h8M12 6l4 4-4 4" />
+          </Svg>
+        );
+      case 'battery':
+        return (
+          <Svg
+            width={24}
+            height={24}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Rect x="2" y="7" width="16" height="10" rx="2" ry="2" />
+            <Path d="M22 11v2" />
+            <Path d="M6 10v4" stroke="#EF4444" strokeWidth={2.5} />
+          </Svg>
+        );
+      case 'sos':
+        return (
+          <Svg
+            width={24}
+            height={24}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <Path d="M12 8v4M12 16h.01" strokeWidth={2.6} />
+          </Svg>
+        );
+      case 'danger':
+        return (
+          <Svg
+            width={24}
+            height={24}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <Path d="M12 9v4M12 17h.01" strokeWidth={2.6} />
+          </Svg>
+        );
+      case 'weather':
+      default:
+        return (
+          <Svg
+            width={24}
+            height={24}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Path d="M17 17a4 4 0 0 0 .5-8A6 6 0 0 0 6 10.5 3.5 3.5 0 0 0 7 17" />
+            <Path d="m12 11-2 4h4l-2 4" />
+          </Svg>
+        );
+    }
+  };
+
+  const formatAlertTime = (timestamp?: number, fallbackTime?: string): string => {
+    if (fallbackTime) return fallbackTime;
+    if (!timestamp) return 'Just now';
+    const d = new Date(timestamp);
+    let hours = d.getHours();
+    const minutes = d.getMinutes().toString().padStart(2, '0');
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    hours = hours % 12;
+    hours = hours ? hours : 12;
+    return `${hours}:${minutes} ${ampm}`;
+  };
+
+  const handleAction = (item: CloudAlert) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (item.actionLabel?.toLowerCase().includes('call') || item.type === 'sos') {
+      Linking.openURL('tel:911');
+    } else if (item.userName) {
+      Linking.openURL(`sms:?body=Hey ${item.userName}, checking in on you with SafeFamily.`);
+    } else {
+      Linking.openURL('sms:?body=Checking in with you.');
+    }
+  };
+
+  const renderAlertCard = (item: CloudAlert) => {
+    const iconBg = item.iconBg || (
+      item.type === 'sos' ? '#FEE2E2' :
+      item.type === 'battery' ? '#FEF3C7' :
+      item.type === 'arrival' ? '#DDF1EE' :
+      item.type === 'departure' ? '#FEE2E2' :
+      item.type === 'route' ? '#E3EBFC' :
+      '#FFF0C2'
+    );
+    const iconStroke = item.iconStroke || (
+      item.type === 'sos' ? '#EF4444' :
+      item.type === 'battery' ? '#D97706' :
+      item.type === 'arrival' ? '#0F7F72' :
+      item.type === 'departure' ? '#DC2626' :
+      item.type === 'route' ? '#2F5FD0' :
+      '#17203A'
+    );
+
+    return (
+      <View key={item.id} style={styles.card}>
+        <View style={styles.cardHeaderRow}>
+          <View style={[styles.iconCircle, { backgroundColor: iconBg }]}>
+            {renderIcon(item.type, iconStroke)}
+          </View>
+
+          <View style={styles.cardContent}>
+            <Text style={styles.cardTitle}>{item.title}</Text>
+            <Text style={styles.cardSubtitle}>{item.subtitle}</Text>
+          </View>
+
+          <View style={styles.cardMetaRight}>
+            <Text style={styles.cardTime}>
+              {formatAlertTime(item.timestamp, item.time)}
+            </Text>
+            <TouchableOpacity
+              style={styles.dismissBtn}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                dismissAlert(item.id);
+              }}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="M18 6L6 18M6 6l12 12" />
+              </Svg>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {item.actionLabel && (
+          <TouchableOpacity
+            style={[
+              styles.actionButton,
+              item.type === 'sos' && { backgroundColor: '#EF4444' },
+            ]}
+            onPress={() => handleAction(item)}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.actionButtonText}>{item.actionLabel}</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    );
+  };
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+
+  const todayAlerts = alerts.filter((a) => (a.timestamp || 0) >= startOfToday);
+  const earlierAlerts = alerts.filter((a) => (a.timestamp || 0) < startOfToday);
+
+  return (
+    <View style={styles.container}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Header */}
+        <View style={styles.header}>
+          <Text style={styles.title}>Alerts</Text>
+          <Text style={styles.subtitle}>What's new with your family.</Text>
+        </View>
+
+        {/* Empty State */}
+        {alerts.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIconCircle}>
+              <Svg width={36} height={36} viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth={2.4}>
+                <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                <Path d="m9 12 2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
+              </Svg>
+            </View>
+            <Text style={styles.emptyTitle}>All is Peaceful</Text>
+            <Text style={styles.emptySubtitle}>
+              Everyone in your Circle is safe and accounted for. New safety alerts, danger zone warnings, and arrivals will appear here.
+            </Text>
+          </View>
+        ) : (
+          <>
+            {/* Today Section */}
+            {todayAlerts.length > 0 && (
+              <>
+                <Text style={styles.sectionHeader}>Today</Text>
+                <View style={styles.cardsGroup}>
+                  {todayAlerts.map(renderAlertCard)}
+                </View>
+              </>
+            )}
+
+            {/* Earlier Section */}
+            {earlierAlerts.length > 0 && (
+              <>
+                <Text style={[styles.sectionHeader, styles.yesterdayHeader]}>
+                  Earlier
+                </Text>
+                <View style={styles.cardsGroup}>
+                  {earlierAlerts.map(renderAlertCard)}
+                </View>
+              </>
+            )}
+          </>
+        )}
+      </ScrollView>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F3F7FF',
+  },
+  scrollContent: {
+    paddingTop: 124, // Accommodates floating TopNavBar
+    paddingHorizontal: 24,
+    paddingBottom: 110, // Accommodates floating BottomNavBar
+  },
+  header: {
+    marginBottom: 20,
+    paddingHorizontal: 4,
+  },
+  title: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 34,
+    lineHeight: 38,
+    color: '#17203A',
+  },
+  subtitle: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 15,
+    lineHeight: 21,
+    color: '#4A5372',
+    marginTop: 6,
+  },
+  sectionHeader: {
+    fontFamily: 'Fredoka-Medium',
+    fontSize: 16,
+    color: '#4A5372',
+    paddingHorizontal: 8,
+    marginBottom: 10,
+  },
+  yesterdayHeader: {
+    marginTop: 22,
+  },
+  cardsGroup: {
+    gap: 12,
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    padding: 16,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  iconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  cardContent: {
+    flex: 1,
+    marginLeft: 14,
+    justifyContent: 'center',
+  },
+  cardTitle: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 18,
+    lineHeight: 22,
+    color: '#17203A',
+  },
+  cardSubtitle: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 14.5,
+    lineHeight: 19.5,
+    color: '#4A5372',
+    marginTop: 2,
+  },
+  cardTime: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 13.5,
+    color: '#4A5372',
+    paddingTop: 2,
+  },
+  cardMetaRight: {
+    alignItems: 'flex-end',
+    marginLeft: 8,
+    gap: 8,
+  },
+  dismissBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  emptyCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 28,
+    alignItems: 'center',
+    marginTop: 20,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  emptyIconCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#ECFDF5',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  emptyTitle: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 22,
+    color: '#17203A',
+    marginBottom: 8,
+  },
+  emptySubtitle: {
+    fontFamily: 'Nunito-Medium',
+    fontSize: 14.5,
+    lineHeight: 22,
+    color: '#64748B',
+    textAlign: 'center',
+  },
+  actionButton: {
+    alignSelf: 'flex-start',
+    marginLeft: 62, // 48px icon + 14px gap = perfectly aligned under text
+    marginTop: 12,
+    height: 44,
+    paddingHorizontal: 20,
+    borderRadius: 22,
+    backgroundColor: '#2F5FD0',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  actionButtonText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 15,
+    color: '#FFFFFF',
+  },
+});

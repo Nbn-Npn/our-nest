@@ -1,0 +1,842 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Application: Safe Family (GuardianNet)
+//
+// 1. Collection: users
+//    Path: /users/{userId}
+//    Fields:
+//      - id: string (optional, max 128 chars)
+//      - name: string (required, 1-100 chars)
+//      - email: string (optional, valid email format, max 150 chars)
+//      - phone: string (optional, max 30 chars)
+//      - role: string (optional, max 50 chars)
+//      - birthday: string (optional, max 30 chars)
+//      - avatarUrl: string (optional, max 500 chars)
+//      - avatarColor: string (optional, max 30 chars)
+//      - initial: string (optional, max 10 chars)
+//      - fcmToken: string (optional, max 500 chars)
+//      - statusText: string (optional, max 100 chars)
+//      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 1a. Subcollection: user joined circles
+//    Path: /users/{userId}/circles/{userCircleId}
+//    Fields:
+//      - id: string (optional, max 128 chars)
+//      - circleId: string (required, 1-128 chars, immutable)
+//      - name: string (optional, max 100 chars)
+//      - role: string (optional, max 50 chars)
+//      - inviteCode: string (optional, max 30 chars)
+//      - joinedAt: timestamp or number (optional)
+//
+// 2. Collection: circles
+//    Path: /circles/{circleId}
+//    Fields:
+//      - id: string (optional, max 128 chars)
+//      - name: string (required, 1-100 chars)
+//      - inviteCode: string (optional, max 30 chars)
+//      - createdById: string (required, max 128 chars, immutable)
+//      - memberIds: list of strings (optional, max 100 items)
+//      - organizerIds: list of strings (optional, max 50 items)
+//      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 3. Subcollection: circle members
+//    Path: /circles/{circleId}/members/{memberId}
+//    Fields:
+//      - id: string (optional, max 128 chars)
+//      - circleId: string (optional, max 128 chars)
+//      - userId: string (optional, max 128 chars, immutable)
+//      - user_id: string (optional, max 128 chars, immutable)
+//      - device_id: string (optional, max 128 chars)
+//      - name: string (optional, max 100 chars)
+//      - email: string (optional, max 150 chars)
+//      - phone_number / phoneNumber: string (optional, max 30 chars)
+//      - role: string (optional, max 50 chars)
+//      - isOrganizer: bool (optional, privileged)
+//      - ghostMode: bool (optional)
+//      - ghostDiameterMeters: number (optional, 0-50000)
+//      - batteryPct: number (optional, 0-100)
+//      - isCharging: bool (optional)
+//      - wifiSsid: string (optional, max 100 chars)
+//      - statusText: string (optional, max 100 chars)
+//      - status: string (optional, max 50 chars)
+//      - avatar_url / avatarUrl: string (optional, max 500 chars)
+//      - avatar_initial / avatarInitial: string (optional, max 10 chars)
+//      - color: string (optional, max 30 chars)
+//      - location_name / locationName: string (optional, max 200 chars)
+//      - diagnostic_alert: string (optional, max 200 chars)
+//      - last_location: map (optional, max 25 keys)
+//      - lastSeen: timestamp (optional)
+//      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 4. Subcollection: geofences (safe zones)
+//    Path: /circles/{circleId}/geofences/{geofenceId}
+//    Fields:
+//      - id / geofence_id: string (optional, max 128 chars)
+//      - circleId / circle_id: string (optional, max 128 chars)
+//      - name: string (required, 1-100 chars)
+//      - latitude: number (required, -90.0 to 90.0)
+//      - longitude: number (required, -180.0 to 180.0)
+//      - radiusMeters / radius_meters: number (optional, 0-100000)
+//      - color: string (optional, max 30 chars)
+//      - isActive / is_active: bool (optional)
+//      - notifyOnEntry: bool (optional)
+//      - notifyOnExit: bool (optional)
+//      - type: string (optional, max 30 chars)
+//      - coordinates: list (optional, max 500 items)
+//      - h3_cells: list (optional, max 500 items)
+//      - center: map (optional, max 10 keys)
+//      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 5. Subcollection: live locations
+//    Path: /circles/{circleId}/locations/{memberId}
+//    Fields:
+//      - id / device_id: string (optional, max 128 chars)
+//      - circleId / circle_id: string (optional, max 128 chars)
+//      - userId / user_id: string (optional, max 128 chars)
+//      - timestamp_epoch_ms: number (optional)
+//      - latitude: number (required, -90.0 to 90.0)
+//      - longitude: number (required, -180.0 to 180.0)
+//      - altitude / altitude_meters: number (optional)
+//      - accuracy / horizontal_accuracy_meters: number (optional, >= 0)
+//      - speed / speed_mps / speedMps: number (optional, >= 0)
+//      - heading / heading_degrees: number (optional, 0-360)
+//      - battery / batteryPct / battery_percentage: number (optional, 0-100)
+//      - motionState / motion_state: string or int (optional)
+//      - h3_res10_index: string (optional, max 50 chars)
+//      - statusText: string (optional, max 100 chars)
+//      - isGhost: bool (optional)
+//      - ghostRadiusMeters: number (optional, >= 0)
+//      - recordedAt: timestamp (optional)
+//      - updatedAt: timestamp (optional)
+//
+// 6. Subcollection: emergencies
+//    Path: /circles/{circleId}/emergencies/{emergencyId}
+//    Fields:
+//      - id: string (optional, max 128 chars)
+//      - circleId: string (optional, max 128 chars)
+//      - userId: string (optional, max 128 chars)
+//      - emergencyType: string (optional, max 50 chars)
+//      - status: string (optional, max 50 chars)
+//      - latitude: number (optional, -90.0 to 90.0)
+//      - longitude: number (optional, -180.0 to 180.0)
+//      - audioStreamSessionId: string (optional, max 100 chars)
+//      - triggeredAt: timestamp (optional)
+//      - resolvedAt: timestamp (optional)
+//      - timestamp: number (optional)
+//      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 7. Subcollection: circle alerts
+//    Path: /circles/{circleId}/alerts/{alertId}
+//    Fields:
+//      - id: string (optional, max 128 chars)
+//      - circleId: string (optional, max 128 chars)
+//      - userId: string (optional, max 128 chars)
+//      - userName: string (optional, max 100 chars)
+//      - type: string (optional, max 50 chars)
+//      - title: string (required, 1-150 chars)
+//      - subtitle: string (optional, max 250 chars)
+//      - time: string (optional, max 50 chars)
+//      - timestamp: number (optional)
+//      - iconBg: string (optional, max 50 chars)
+//      - iconStroke: string (optional, max 50 chars)
+//      - actionLabel: string (optional, max 100 chars)
+//      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 8. Subcollection: circle timeline
+//    Path: /circles/{circleId}/timeline/{timelineId}
+//    Fields:
+//      - id: string (optional, max 128 chars)
+//      - circleId: string (optional, max 128 chars)
+//      - userId: string (optional, max 128 chars)
+//      - userName: string (optional, max 100 chars)
+//      - type: string (optional, max 50 chars)
+//      - title: string (required, 1-150 chars)
+//      - description: string (optional, max 500 chars)
+//      - time: string (optional, max 50 chars)
+//      - timestamp: number (optional)
+//      - latitude: number (optional, -90.0 to 90.0)
+//      - longitude: number (optional, -180.0 to 180.0)
+//      - speed: number (optional, >= 0)
+//      - placeName: string (optional, max 200 chars)
+//      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 9. Subcollection: circle chat messages
+//    Path: /circles/{circleId}/messages/{messageId}
+//    Fields:
+//      - id: string (optional, max 128 chars)
+//      - circleId: string (optional, max 128 chars)
+//      - senderId: string (optional, max 128 chars)
+//      - senderName: string (optional, max 100 chars)
+//      - senderRole: string (optional, max 50 chars)
+//      - text: string (optional, max 2000 chars)
+//      - imageUrl: string (optional, max 1000 chars, null allowed)
+//      - avatarColor: string (optional, max 30 chars)
+//      - avatarInitial: string (optional, max 10 chars)
+//      - timestamp: number (optional)
+//      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 10. Subcollection: circle driving trips
+//    Path: /circles/{circleId}/trips/{tripId}
+//    Fields:
+//      - id: string (optional, max 128 chars)
+//      - circleId: string (optional, max 128 chars)
+//      - userId: string (optional, max 128 chars)
+//      - title: string (optional, max 150 chars)
+//      - startTime: string or timestamp or number (optional, max 50 chars if string)
+//      - endTime: string or timestamp or number (optional, max 50 chars if string)
+//      - durationMin / durationSeconds: number (optional, >= 0)
+//      - distanceKm / distanceMeters: number (optional, >= 0)
+//      - topSpeedKmh / topSpeedMps: number (optional, >= 0)
+//      - avgSpeedKmh / avgSpeedMps: number (optional, >= 0)
+//      - hardBraking / hardBrakingEvents: number (optional, >= 0)
+//      - rapidAccel / rapidAccelEvents: number (optional, >= 0)
+//      - phoneUsageMin: number (optional, >= 0)
+//      - safetyScore: number (optional, 0-100)
+//      - createdAt: timestamp or string or number (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Global Helper Functions
+    // ===============================================================
+
+    // Check if client is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check ownership by matching authenticated user UID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify email format
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // Ensure immutable fields are not changed during updates
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Check if the parent circle document exists
+    function circleExists(circleId) {
+      return exists(/databases/$(database)/documents/circles/$(circleId));
+    }
+
+    // Retrieve parent circle document data safely
+    function getCircleData(circleId) {
+      return get(/databases/$(database)/documents/circles/$(circleId)).data;
+    }
+
+    // Check if user is the creator of the circle
+    function isCircleCreator(circleId) {
+      return isAuthenticated() &&
+        circleExists(circleId) &&
+        getCircleData(circleId).createdById == request.auth.uid;
+    }
+
+    // Check if user is an authenticated member of the circle (via members subcollection, creator, or memberIds list)
+    function isMemberOfCircle(circleId) {
+      return isAuthenticated() && (
+        exists(/databases/$(database)/documents/circles/$(circleId)/members/$(request.auth.uid)) ||
+        (circleExists(circleId) && (
+          getCircleData(circleId).createdById == request.auth.uid ||
+          ('memberIds' in getCircleData(circleId) &&
+           getCircleData(circleId).memberIds is list &&
+           request.auth.uid in getCircleData(circleId).memberIds)
+        ))
+      );
+    }
+
+    // ===============================================================
+    // Domain Validator Functions (CRITICAL: Used in create AND update)
+    // ===============================================================
+
+    // Domain Validator: User Profile Document
+    function isValidUser(data) {
+      let allowedKeys = [
+        'id', 'name', 'email', 'phone', 'role', 'birthday',
+        'avatarUrl', 'avatarColor', 'initial', 'fcmToken',
+        'statusText', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('email' in data) || (data.email is string && isValidEmail(data.email) && data.email.size() <= 150)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('role' in data) || (data.role is string && data.role.size() <= 50)) &&
+        (!('birthday' in data) || (data.birthday is string && data.birthday.size() <= 30)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+        (!('avatarColor' in data) || (data.avatarColor is string && data.avatarColor.size() <= 30)) &&
+        (!('initial' in data) || (data.initial is string && data.initial.size() <= 10)) &&
+        (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 500)) &&
+        (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 100)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: User Joined Circle Document (/users/{userId}/circles/{userCircleId})
+    function isValidUserCircle(data) {
+      let allowedKeys = [
+        'id', 'circleId', 'name', 'role', 'inviteCode', 'joinedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.circleId is string && data.circleId.size() > 0 && data.circleId.size() <= 128 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 100)) &&
+        (!('role' in data) || (data.role is string && data.role.size() <= 50)) &&
+        (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 30)) &&
+        (!('joinedAt' in data) || (data.joinedAt is timestamp || data.joinedAt is number));
+    }
+
+    // Domain Validator: Circle Document
+    function isValidCircle(data) {
+      let allowedKeys = [
+        'id', 'name', 'inviteCode', 'createdById',
+        'memberIds', 'organizerIds', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+        data.createdById is string && data.createdById.size() > 0 && data.createdById.size() <= 128 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 30)) &&
+        (!('memberIds' in data) || (data.memberIds is list && data.memberIds.size() <= 100)) &&
+        (!('organizerIds' in data) || (data.organizerIds is list && data.organizerIds.size() <= 50)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Circle Member Document
+    function isValidCircleMember(data) {
+      let allowedKeys = [
+        'id', 'circleId', 'userId', 'user_id', 'device_id', 'name',
+        'email', 'phone_number', 'phoneNumber', 'role', 'isOrganizer',
+        'ghostMode', 'ghostDiameterMeters', 'batteryPct', 'isCharging',
+        'wifiSsid', 'statusText', 'status', 'avatar_url', 'avatarUrl',
+        'avatar_initial', 'avatarInitial', 'color', 'location_name',
+        'locationName', 'diagnostic_alert', 'last_location', 'lastSeen',
+        'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('userId' in data) || (data.userId is string && data.userId.size() <= 128)) &&
+        (!('user_id' in data) || (data.user_id is string && data.user_id.size() <= 128)) &&
+        (!('device_id' in data) || (data.device_id is string && data.device_id.size() <= 128)) &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 100)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+        (!('phone_number' in data) || (data.phone_number is string && data.phone_number.size() <= 30)) &&
+        (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 30)) &&
+        (!('role' in data) || (data.role is string && data.role.size() <= 50)) &&
+        (!('isOrganizer' in data) || data.isOrganizer is bool) &&
+        (!('ghostMode' in data) || data.ghostMode is bool) &&
+        (!('ghostDiameterMeters' in data) || (data.ghostDiameterMeters is number && data.ghostDiameterMeters >= 0 && data.ghostDiameterMeters <= 50000)) &&
+        (!('batteryPct' in data) || (data.batteryPct is number && data.batteryPct >= 0 && data.batteryPct <= 100)) &&
+        (!('isCharging' in data) || data.isCharging is bool) &&
+        (!('wifiSsid' in data) || (data.wifiSsid is string && data.wifiSsid.size() <= 100)) &&
+        (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 100)) &&
+        (!('status' in data) || (data.status is string && data.status.size() <= 50)) &&
+        (!('avatar_url' in data) || (data.avatar_url is string && data.avatar_url.size() <= 500)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+        (!('avatar_initial' in data) || (data.avatar_initial is string && data.avatar_initial.size() <= 10)) &&
+        (!('avatarInitial' in data) || (data.avatarInitial is string && data.avatarInitial.size() <= 10)) &&
+        (!('color' in data) || (data.color is string && data.color.size() <= 30)) &&
+        (!('location_name' in data) || (data.location_name is string && data.location_name.size() <= 200)) &&
+        (!('locationName' in data) || (data.locationName is string && data.locationName.size() <= 200)) &&
+        (!('diagnostic_alert' in data) || (data.diagnostic_alert is string && data.diagnostic_alert.size() <= 200)) &&
+        (!('last_location' in data) || (data.last_location is map && data.last_location.size() <= 25)) &&
+        (!('lastSeen' in data) || data.lastSeen is timestamp) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Geofence Document
+    function isValidGeofence(data) {
+      let allowedKeys = [
+        'id', 'geofence_id', 'circleId', 'circle_id', 'name',
+        'latitude', 'longitude', 'radiusMeters', 'radius_meters',
+        'color', 'isActive', 'is_active', 'notifyOnEntry', 'notifyOnExit',
+        'type', 'coordinates', 'h3_cells', 'center', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+        data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+        data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('geofence_id' in data) || (data.geofence_id is string && data.geofence_id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('circle_id' in data) || (data.circle_id is string && data.circle_id.size() <= 128)) &&
+        (!('radiusMeters' in data) || (data.radiusMeters is number && data.radiusMeters >= 0 && data.radiusMeters <= 100000)) &&
+        (!('radius_meters' in data) || (data.radius_meters is number && data.radius_meters >= 0 && data.radius_meters <= 100000)) &&
+        (!('color' in data) || (data.color is string && data.color.size() <= 30)) &&
+        (!('isActive' in data) || data.isActive is bool) &&
+        (!('is_active' in data) || data.is_active is bool) &&
+        (!('notifyOnEntry' in data) || data.notifyOnEntry is bool) &&
+        (!('notifyOnExit' in data) || data.notifyOnExit is bool) &&
+        (!('type' in data) || (data.type is string && data.type.size() <= 30)) &&
+        (!('coordinates' in data) || (data.coordinates is list && data.coordinates.size() <= 500)) &&
+        (!('h3_cells' in data) || (data.h3_cells is list && data.h3_cells.size() <= 500)) &&
+        (!('center' in data) || (data.center is map && data.center.size() <= 10)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Location Ping Document
+    function isValidLocation(data) {
+      let allowedKeys = [
+        'id', 'device_id', 'circle_id', 'circleId', 'user_id', 'userId',
+        'timestamp_epoch_ms', 'latitude', 'longitude', 'altitude_meters',
+        'altitude', 'horizontal_accuracy_meters', 'accuracy', 'speed_mps',
+        'speedMps', 'speed', 'heading_degrees', 'heading', 'battery_percentage',
+        'batteryPct', 'battery', 'motion_state', 'motionState',
+        'h3_res10_index', 'statusText', 'isGhost', 'ghostRadiusMeters',
+        'recordedAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+        data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('device_id' in data) || (data.device_id is string && data.device_id.size() <= 128)) &&
+        (!('circle_id' in data) || (data.circle_id is string && data.circle_id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('user_id' in data) || (data.user_id is string && data.user_id.size() <= 128)) &&
+        (!('userId' in data) || (data.userId is string && data.userId.size() <= 128)) &&
+        (!('timestamp_epoch_ms' in data) || data.timestamp_epoch_ms is number) &&
+        (!('altitude_meters' in data) || data.altitude_meters is number) &&
+        (!('altitude' in data) || data.altitude is number) &&
+        (!('horizontal_accuracy_meters' in data) || (data.horizontal_accuracy_meters is number && data.horizontal_accuracy_meters >= 0)) &&
+        (!('accuracy' in data) || (data.accuracy is number && data.accuracy >= 0)) &&
+        (!('speed_mps' in data) || (data.speed_mps is number && data.speed_mps >= 0)) &&
+        (!('speedMps' in data) || (data.speedMps is number && data.speedMps >= 0)) &&
+        (!('speed' in data) || (data.speed is number && data.speed >= 0)) &&
+        (!('heading_degrees' in data) || (data.heading_degrees is number && data.heading_degrees >= 0 && data.heading_degrees <= 360)) &&
+        (!('heading' in data) || (data.heading is number && data.heading >= 0 && data.heading <= 360)) &&
+        (!('battery_percentage' in data) || (data.battery_percentage is number && data.battery_percentage >= 0 && data.battery_percentage <= 100)) &&
+        (!('batteryPct' in data) || (data.batteryPct is number && data.batteryPct >= 0 && data.batteryPct <= 100)) &&
+        (!('battery' in data) || (data.battery is number && data.battery >= 0 && data.battery <= 100)) &&
+        (!('motion_state' in data) || (data.motion_state is int || data.motion_state is string)) &&
+        (!('motionState' in data) || (data.motionState is int || data.motionState is string)) &&
+        (!('h3_res10_index' in data) || (data.h3_res10_index is string && data.h3_res10_index.size() <= 50)) &&
+        (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 100)) &&
+        (!('isGhost' in data) || data.isGhost is bool) &&
+        (!('ghostRadiusMeters' in data) || (data.ghostRadiusMeters is number && data.ghostRadiusMeters >= 0)) &&
+        (!('recordedAt' in data) || data.recordedAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Emergency Event Document
+    function isValidEmergency(data) {
+      let allowedKeys = [
+        'id', 'circleId', 'userId', 'emergencyType', 'status',
+        'latitude', 'longitude', 'audioStreamSessionId',
+        'triggeredAt', 'resolvedAt', 'timestamp', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('userId' in data) || (data.userId is string && data.userId.size() <= 128)) &&
+        (!('emergencyType' in data) || (data.emergencyType is string && data.emergencyType.size() <= 50)) &&
+        (!('status' in data) || (data.status is string && data.status.size() <= 50)) &&
+        (!('latitude' in data) || (data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0)) &&
+        (!('longitude' in data) || (data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0)) &&
+        (!('audioStreamSessionId' in data) || (data.audioStreamSessionId is string && data.audioStreamSessionId.size() <= 100)) &&
+        (!('timestamp' in data) || data.timestamp is number) &&
+        (!('triggeredAt' in data) || data.triggeredAt is timestamp) &&
+        (!('resolvedAt' in data) || data.resolvedAt is timestamp) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Circle Alert Document (/circles/{circleId}/alerts/{alertId})
+    function isValidAlert(data) {
+      let allowedKeys = [
+        'id', 'circleId', 'userId', 'userName', 'type', 'title',
+        'subtitle', 'time', 'timestamp', 'iconBg', 'iconStroke',
+        'actionLabel', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 150 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('userId' in data) || (data.userId is string && data.userId.size() <= 128)) &&
+        (!('userName' in data) || (data.userName is string && data.userName.size() <= 100)) &&
+        (!('type' in data) || (data.type is string && data.type.size() <= 50)) &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 250)) &&
+        (!('time' in data) || (data.time is string && data.time.size() <= 50)) &&
+        (!('timestamp' in data) || data.timestamp is number) &&
+        (!('iconBg' in data) || (data.iconBg is string && data.iconBg.size() <= 50)) &&
+        (!('iconStroke' in data) || (data.iconStroke is string && data.iconStroke.size() <= 50)) &&
+        (!('actionLabel' in data) || (data.actionLabel is string && data.actionLabel.size() <= 100)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Circle Timeline Document (/circles/{circleId}/timeline/{timelineId})
+    function isValidTimelineEvent(data) {
+      let allowedKeys = [
+        'id', 'circleId', 'userId', 'userName', 'type', 'title',
+        'description', 'time', 'timestamp', 'latitude', 'longitude',
+        'speed', 'placeName', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 150 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('userId' in data) || (data.userId is string && data.userId.size() <= 128)) &&
+        (!('userName' in data) || (data.userName is string && data.userName.size() <= 100)) &&
+        (!('type' in data) || (data.type is string && data.type.size() <= 50)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        (!('time' in data) || (data.time is string && data.time.size() <= 50)) &&
+        (!('timestamp' in data) || data.timestamp is number) &&
+        (!('latitude' in data) || (data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0)) &&
+        (!('longitude' in data) || (data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0)) &&
+        (!('speed' in data) || (data.speed is number && data.speed >= 0)) &&
+        (!('placeName' in data) || (data.placeName is string && data.placeName.size() <= 200)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Circle Chat Message Document (/circles/{circleId}/messages/{messageId})
+    function isValidChatMessage(data) {
+      let allowedKeys = [
+        'id', 'circleId', 'senderId', 'senderName', 'senderRole',
+        'text', 'imageUrl', 'avatarColor', 'avatarInitial',
+        'timestamp', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('senderId' in data) || (data.senderId is string && data.senderId.size() <= 128)) &&
+        (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 100)) &&
+        (!('senderRole' in data) || (data.senderRole is string && data.senderRole.size() <= 50)) &&
+        (!('text' in data) || (data.text is string && data.text.size() <= 2000)) &&
+        (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+        (!('avatarColor' in data) || (data.avatarColor is string && data.avatarColor.size() <= 30)) &&
+        (!('avatarInitial' in data) || (data.avatarInitial is string && data.avatarInitial.size() <= 10)) &&
+        (!('timestamp' in data) || data.timestamp is number) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Circle Driving Trip Document (/circles/{circleId}/trips/{tripId})
+    function isValidDrivingTrip(data) {
+      let allowedKeys = [
+        'id', 'circleId', 'userId', 'title', 'startTime', 'endTime',
+        'durationMin', 'durationSeconds', 'distanceKm', 'distanceMeters',
+        'topSpeedKmh', 'topSpeedMps', 'avgSpeedKmh', 'avgSpeedMps',
+        'hardBraking', 'hardBrakingEvents', 'rapidAccel', 'rapidAccelEvents',
+        'phoneUsageMin', 'safetyScore', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('userId' in data) || (data.userId is string && data.userId.size() <= 128)) &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 150)) &&
+        (!('startTime' in data) || (data.startTime is string && data.startTime.size() <= 50) || data.startTime is timestamp || data.startTime is number) &&
+        (!('endTime' in data) || (data.endTime is string && data.endTime.size() <= 50) || data.endTime is timestamp || data.endTime is number) &&
+        (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 0)) &&
+        (!('durationSeconds' in data) || (data.durationSeconds is number && data.durationSeconds >= 0)) &&
+        (!('distanceKm' in data) || (data.distanceKm is number && data.distanceKm >= 0)) &&
+        (!('distanceMeters' in data) || (data.distanceMeters is number && data.distanceMeters >= 0)) &&
+        (!('topSpeedKmh' in data) || (data.topSpeedKmh is number && data.topSpeedKmh >= 0)) &&
+        (!('topSpeedMps' in data) || (data.topSpeedMps is number && data.topSpeedMps >= 0)) &&
+        (!('avgSpeedKmh' in data) || (data.avgSpeedKmh is number && data.avgSpeedKmh >= 0)) &&
+        (!('avgSpeedMps' in data) || (data.avgSpeedMps is number && data.avgSpeedMps >= 0)) &&
+        (!('hardBraking' in data) || (data.hardBraking is number && data.hardBraking >= 0)) &&
+        (!('hardBrakingEvents' in data) || (data.hardBrakingEvents is number && data.hardBrakingEvents >= 0)) &&
+        (!('rapidAccel' in data) || (data.rapidAccel is number && data.rapidAccel >= 0)) &&
+        (!('rapidAccelEvents' in data) || (data.rapidAccelEvents is number && data.rapidAccelEvents >= 0)) &&
+        (!('phoneUsageMin' in data) || (data.phoneUsageMin is number && data.phoneUsageMin >= 0)) &&
+        (!('safetyScore' in data) || (data.safetyScore is number && data.safetyScore >= 0 && data.safetyScore <= 100)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 50) || data.createdAt is number) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // ===============================================================
+    // Collection 1: Users
+    // Path: /users/{userId}
+    // ===============================================================
+    match /users/{userId} {
+      // Read: Any authenticated user
+      allow read: if isAuthenticated();
+
+      // Create: Only the user themselves with valid payload
+      allow create: if isOwner(userId) &&
+        isValidUser(request.resource.data);
+
+      // Update: Only owner, validated schema, immutable ID and createdAt
+      allow update: if isOwner(userId) &&
+        isValidUser(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']);
+
+      // Delete: Only owner
+      allow delete: if isOwner(userId);
+
+      // =============================================================
+      // Subcollection 1a: User Joined Circles
+      // Path: /users/{userId}/circles/{userCircleId}
+      // =============================================================
+      match /circles/{userCircleId} {
+        // Read: Only the authenticated account owner
+        allow read: if isOwner(userId);
+
+        // Create: Only the owner with validated circle payload
+        allow create: if isOwner(userId) &&
+          isValidUserCircle(request.resource.data);
+
+        // Update: Only the owner with validated schema & immutable circleId
+        allow update: if isOwner(userId) &&
+          isValidUserCircle(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'circleId']);
+
+        // Delete: Only the owner
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // ===============================================================
+    // Collection 2: Circles
+    // Path: /circles/{circleId}
+    // ===============================================================
+    match /circles/{circleId} {
+      // Read: Authenticated members only (either in memberIds list or present in members subcollection)
+      allow read: if isAuthenticated() && (
+        ('memberIds' in resource.data && resource.data.memberIds is list && request.auth.uid in resource.data.memberIds) ||
+        exists(/databases/$(database)/documents/circles/$(circleId)/members/$(request.auth.uid))
+      );
+
+      // Create: Any authenticated user, setting themselves as createdById
+      allow create: if isAuthenticated() &&
+        request.resource.data.createdById == request.auth.uid &&
+        isValidCircle(request.resource.data);
+
+      // Update: Circle creator or designated organizers, with schema validation & immutable creator
+      allow update: if isAuthenticated() && (
+          request.auth.uid == resource.data.createdById ||
+          ('organizerIds' in resource.data && resource.data.organizerIds is list && request.auth.uid in resource.data.organizerIds)
+        ) &&
+        isValidCircle(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'createdById', 'createdAt']);
+
+      // Delete: Circle creator or designated organizers
+      allow delete: if isAuthenticated() && (
+        request.auth.uid == resource.data.createdById ||
+        ('organizerIds' in resource.data && resource.data.organizerIds is list && request.auth.uid in resource.data.organizerIds)
+      );
+
+      // =============================================================
+      // Subcollection 3: Circle Members
+      // Path: /circles/{circleId}/members/{memberId}
+      // =============================================================
+      match /members/{memberId} {
+        // Read: Verified circle members only
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: The member joining or the circle creator
+        allow create: if isAuthenticated() && (
+            request.auth.uid == memberId ||
+            isCircleCreator(circleId)
+          ) &&
+          isValidCircleMember(request.resource.data);
+
+        // Update: The member themselves or the circle creator
+        // Non-creators cannot elevate themselves to isOrganizer
+        allow update: if isAuthenticated() && (
+            request.auth.uid == memberId ||
+            isCircleCreator(circleId)
+          ) &&
+          isValidCircleMember(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt', 'circleId', 'userId', 'user_id']) &&
+          (isCircleCreator(circleId) || areImmutableFieldsUnchanged(['isOrganizer']));
+
+        // Delete: The member leaving or the circle creator removing them
+        allow delete: if isAuthenticated() && (
+          request.auth.uid == memberId ||
+          isCircleCreator(circleId)
+        );
+      }
+
+      // =============================================================
+      // Subcollection 4: Geofences (Safe Zones)
+      // Path: /circles/{circleId}/geofences/{geofenceId}
+      // =============================================================
+      match /geofences/{geofenceId} {
+        // Read: Verified circle members only
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Authenticated circle member with valid payload
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidGeofence(request.resource.data);
+
+        // Update: Authenticated circle member with valid payload & immutable fields
+        allow update: if isMemberOfCircle(circleId) &&
+          isValidGeofence(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'geofence_id', 'circleId', 'circle_id', 'createdAt']);
+
+        // Delete: Authenticated circle member
+        allow delete: if isMemberOfCircle(circleId);
+      }
+
+      // =============================================================
+      // Subcollection 5: Live Locations
+      // Path: /circles/{circleId}/locations/{memberId}
+      // =============================================================
+      match /locations/{memberId} {
+        // Read: Verified circle members only
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Authenticated circle member updating their own location
+        allow create: if isMemberOfCircle(circleId) &&
+          request.auth.uid == memberId &&
+          isValidLocation(request.resource.data);
+
+        // Update: Authenticated circle member updating their own location
+        allow update: if isMemberOfCircle(circleId) &&
+          request.auth.uid == memberId &&
+          isValidLocation(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'circleId', 'circle_id', 'userId', 'user_id', 'device_id']);
+
+        // Delete: Authenticated circle member deleting their own location
+        allow delete: if isMemberOfCircle(circleId) &&
+          request.auth.uid == memberId;
+      }
+
+      // =============================================================
+      // Subcollection 6: Emergencies
+      // Path: /circles/{circleId}/emergencies/{emergencyId}
+      // =============================================================
+      match /emergencies/{emergencyId} {
+        // Read: Verified circle members only
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Authenticated circle member triggering an emergency
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidEmergency(request.resource.data);
+
+        // Update: Authenticated circle member updating emergency status
+        allow update: if isMemberOfCircle(circleId) &&
+          isValidEmergency(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'circleId', 'createdAt']);
+
+        // Delete: Authenticated circle member
+        allow delete: if isMemberOfCircle(circleId);
+      }
+
+      // =============================================================
+      // Subcollection 7: Circle Alerts
+      // Path: /circles/{circleId}/alerts/{alertId}
+      // =============================================================
+      match /alerts/{alertId} {
+        // Read: Any circle member
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Authenticated circle member with valid payload
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidAlert(request.resource.data);
+
+        // Update: Authenticated circle member with valid payload & immutable fields
+        allow update: if isMemberOfCircle(circleId) &&
+          isValidAlert(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'circleId', 'createdAt']);
+
+        // Delete: Alert author or circle creator
+        allow delete: if isMemberOfCircle(circleId) && (
+          (!('userId' in resource.data) || request.auth.uid == resource.data.userId) ||
+          isCircleCreator(circleId)
+        );
+      }
+
+      // =============================================================
+      // Subcollection 8: Circle Timeline
+      // Path: /circles/{circleId}/timeline/{timelineId}
+      // =============================================================
+      match /timeline/{timelineId} {
+        // Read: Any circle member
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Authenticated circle member logging timeline event
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidTimelineEvent(request.resource.data);
+
+        // Update: Authenticated circle member with valid payload & immutable fields
+        allow update: if isMemberOfCircle(circleId) &&
+          isValidTimelineEvent(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'circleId', 'createdAt']);
+
+        // Delete: Event author or circle creator
+        allow delete: if isMemberOfCircle(circleId) && (
+          (!('userId' in resource.data) || request.auth.uid == resource.data.userId) ||
+          isCircleCreator(circleId)
+        );
+      }
+
+      // =============================================================
+      // Subcollection 9: Circle Chat Messages
+      // Path: /circles/{circleId}/messages/{messageId}
+      // =============================================================
+      match /messages/{messageId} {
+        // Read: Any circle member
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Authenticated circle member with valid payload
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidChatMessage(request.resource.data);
+
+        // Delete: Message author or circle creator
+        allow delete: if isMemberOfCircle(circleId) && (
+          ('senderId' in resource.data && request.auth.uid == resource.data.senderId) ||
+          isCircleCreator(circleId)
+        );
+      }
+
+      // =============================================================
+      // Subcollection 10: Circle Driving Trips
+      // Path: /circles/{circleId}/trips/{tripId}
+      // =============================================================
+      match /trips/{tripId} {
+        // Read: Any circle member
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Authenticated circle member with valid payload
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidDrivingTrip(request.resource.data);
+
+        // Update: Authenticated circle member with valid payload & immutable fields
+        allow update: if isMemberOfCircle(circleId) &&
+          isValidDrivingTrip(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'circleId', 'createdAt']);
+      }
+    }
+  }
+}
+

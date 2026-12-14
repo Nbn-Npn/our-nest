@@ -1,0 +1,795 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Modal,
+  TouchableOpacity,
+  Platform,
+  StatusBar,
+  Dimensions,
+  PanResponder,
+  Image,
+} from 'react-native';
+import { WebView } from 'react-native-webview';
+import Svg, { Path, Circle } from 'react-native-svg';
+import * as Haptics from 'expo-haptics';
+import { CircleMember } from '../../types';
+import { getMemberTravelHistory, TravelRoute, TravelPoint } from '../../data/travelHistory';
+import { LEAFLET_CSS, LEAFLET_JS } from '../components/leafletBundle';
+import { useGuardian } from '../../context/GuardianContext';
+import { RoadRoutingService, RoadCoord } from '../../core/RoadRoutingService';
+import precomputedRoadsData from '../../data/precomputedRoads.json';
+
+function convertUriToBase64(uri: string): Promise<string> {
+  return new Promise((resolve) => {
+    try {
+      const xhr = new XMLHttpRequest();
+      xhr.onload = function () {
+        const reader = new FileReader();
+        reader.onloadend = function () {
+          if (typeof reader.result === 'string') {
+            resolve(reader.result);
+          } else {
+            resolve(uri);
+          }
+        };
+        reader.onerror = () => resolve(uri);
+        reader.readAsDataURL(xhr.response);
+      };
+      xhr.onerror = () => resolve(uri);
+      xhr.open('GET', uri);
+      xhr.responseType = 'blob';
+      xhr.send();
+    } catch {
+      resolve(uri);
+    }
+  });
+}
+
+interface RoutePlaybackModalProps {
+  visible: boolean;
+  member: CircleMember | null;
+  timeRange?: string;
+  customPoints?: TravelPoint[];
+  routeMode?: 'driving' | 'walking';
+  onClose: () => void;
+}
+
+export const RoutePlaybackModal: React.FC<RoutePlaybackModalProps> = ({
+  visible,
+  member,
+  timeRange = 'Today',
+  customPoints,
+  routeMode = 'driving',
+  onClose,
+}) => {
+  if (!visible || !member) return null;
+
+  const { userProfile } = useGuardian();
+
+  const isMe = member.user_id === 'user-me' || member.user_id === userProfile.phone || member.name === 'YOU' || member.name === userProfile.name;
+  const realName = isMe ? (userProfile.name || 'Sarah') : member.name;
+  const avatarUrl = isMe ? (userProfile.avatar_url || member.avatar_url) : member.avatar_url;
+  const avatarColor = isMe ? (userProfile.avatarColor || member.color || '#7A4CC2') : (member.color || '#2F5FD0');
+  const initial = isMe ? (userProfile.initial || userProfile.name?.charAt(0).toUpperCase() || 'S') : (member.avatar_initial || member.name?.charAt(0).toUpperCase() || 'M');
+
+  const [resolvedAvatar, setResolvedAvatar] = useState<string | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    if (!avatarUrl) {
+      setResolvedAvatar(null);
+      return;
+    }
+    if (avatarUrl.startsWith('data:') || avatarUrl.startsWith('http://') || avatarUrl.startsWith('https://')) {
+      setResolvedAvatar(avatarUrl);
+      return;
+    }
+    convertUriToBase64(avatarUrl)
+      .then((b64) => {
+        if (isMounted) setResolvedAvatar(b64);
+      })
+      .catch(() => {
+        if (isMounted) setResolvedAvatar(avatarUrl);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [avatarUrl]);
+
+  const route: TravelRoute = getMemberTravelHistory(
+    member.user_id,
+    realName,
+    avatarColor,
+    timeRange
+  );
+
+  const points = (customPoints && customPoints.length >= 2) ? customPoints : (route.points || []);
+  const totalPoints = points.length;
+
+  const initialRoad: RoadCoord[] = useMemo(() => {
+    if (points.length < 2) return points.map((p) => ({ lat: p.lat, lng: p.lng }));
+    const first = points[0];
+    const last = points[points.length - 1];
+
+    if (
+      Math.abs(first.lat - 28.1882) < 0.005 &&
+      Math.abs(first.lng - 84.0621) < 0.005 &&
+      points.some((p) => Math.abs(p.lat - 28.1865) < 0.003 && Math.abs(p.lng - 84.064) < 0.003)
+    ) {
+      return (precomputedRoadsData.sarahRoad as [number, number][]).map(([lat, lng]) => ({ lat, lng }));
+    }
+    if (Math.abs(first.lat - 28.1882) < 0.005 && Math.abs(last.lat - 28.1924) < 0.005) {
+      return (precomputedRoadsData.mayaRoad as [number, number][]).map(([lat, lng]) => ({ lat, lng }));
+    }
+    if (Math.abs(first.lat - 28.208) < 0.005 && Math.abs(last.lat - 28.1812) < 0.005) {
+      return (precomputedRoadsData.samRoad as [number, number][]).map(([lat, lng]) => ({ lat, lng }));
+    }
+    return points.map((p) => ({ lat: p.lat, lng: p.lng }));
+  }, [points]);
+
+  const [roadCoords, setRoadCoords] = useState<RoadCoord[]>(initialRoad);
+
+  useEffect(() => {
+    setRoadCoords(initialRoad);
+    let isMounted = true;
+    if (points.length >= 2) {
+      RoadRoutingService.getRoadMatchedRoute(
+        points.map((p) => ({ lat: p.lat, lng: p.lng })),
+        routeMode
+      )
+        .then((coords) => {
+          if (isMounted && coords && coords.length > 1) {
+            setRoadCoords(coords);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [points, initialRoad]);
+
+  const [isPlaying, setIsPlaying] = useState<boolean>(true);
+  const [playbackSpeed, setPlaybackSpeed] = useState<1 | 2 | 4>(1);
+  const [progress, setProgress] = useState<number>(0); // 0 to 1
+  const [trackWidth, setTrackWidth] = useState<number>(260);
+
+  const webViewRef = useRef<WebView | null>(null);
+  const playTimerRef = useRef<any>(null);
+  const progressRef = useRef<number>(0);
+
+  progressRef.current = progress;
+
+  // Compute current interpolated point along the real road path
+  const activePath = roadCoords.length > 0 ? roadCoords : points.map((p) => ({ lat: p.lat, lng: p.lng }));
+  const totalPathPoints = activePath.length;
+
+  const currentFloatIndex = progress * Math.max(0, totalPathPoints - 1);
+  const baseIndex = Math.min(Math.floor(currentFloatIndex), totalPathPoints - 1);
+  const nextIndex = Math.min(baseIndex + 1, totalPathPoints - 1);
+  const fraction = currentFloatIndex - baseIndex;
+
+  const ptA = activePath[baseIndex] || { lat: 28.188, lng: 84.062 };
+  const ptB = activePath[nextIndex] || ptA;
+
+  const currentLat = ptA.lat + (ptB.lat - ptA.lat) * fraction;
+  const currentLng = ptA.lng + (ptB.lng - ptA.lng) * fraction;
+
+  // Milestone status, label, and timestamp from original waypoints
+  const milestoneFloatIndex = progress * Math.max(0, totalPoints - 1);
+  const milestoneBase = Math.min(Math.floor(milestoneFloatIndex), totalPoints - 1);
+  const milestoneNext = Math.min(milestoneBase + 1, totalPoints - 1);
+  const milestoneFrac = milestoneFloatIndex - milestoneBase;
+
+  const mPtA = points[milestoneBase] || { lat: currentLat, lng: currentLng, time: '7:45 AM', speed: '0 mph', label: 'In Transit' };
+  const mPtB = points[milestoneNext] || mPtA;
+
+  const currentTime = milestoneFrac > 0.5 && mPtB.time ? mPtB.time : mPtA.time;
+  const currentSpeed = milestoneFrac > 0.5 && mPtB.speed ? mPtB.speed : mPtA.speed || '14 mph';
+  const currentLabel = mPtB.label || mPtA.label || 'In Transit';
+
+  // Inject position update into WebView
+  useEffect(() => {
+    if (webViewRef.current && totalPathPoints > 0) {
+      const js = `if (window.setPlaybackMarker) { window.setPlaybackMarker(${currentLat}, ${currentLng}, "${currentLabel}"); } true;`;
+      webViewRef.current.injectJavaScript(js);
+    }
+  }, [currentLat, currentLng, currentLabel, totalPathPoints]);
+
+  // Inject road coordinates update into WebView whenever resolved
+  useEffect(() => {
+    if (webViewRef.current && roadCoords.length > 1) {
+      const js = `if (window.setRoadRoute) { window.setRoadRoute(${JSON.stringify(roadCoords)}); } true;`;
+      webViewRef.current.injectJavaScript(js);
+    }
+  }, [roadCoords]);
+
+  // Auto-play timer
+  useEffect(() => {
+    if (isPlaying) {
+      const stepDuration = 100; // ms
+      const totalPlaybackTime = 12000 / playbackSpeed; // 12 seconds for full route at 1x
+      const increment = stepDuration / totalPlaybackTime;
+
+      playTimerRef.current = setInterval(() => {
+        setProgress((prev) => {
+          if (prev >= 1) {
+            setIsPlaying(false);
+            return 1;
+          }
+          return Math.min(1, prev + increment);
+        });
+      }, stepDuration);
+    } else {
+      if (playTimerRef.current) clearInterval(playTimerRef.current);
+    }
+
+    return () => {
+      if (playTimerRef.current) clearInterval(playTimerRef.current);
+    };
+  }, [isPlaying, playbackSpeed]);
+
+  const handleTogglePlay = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (progress >= 1) {
+      setProgress(0);
+      setIsPlaying(true);
+    } else {
+      setIsPlaying(!isPlaying);
+    }
+  };
+
+  const handleCycleSpeed = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setPlaybackSpeed((prev) => (prev === 1 ? 2 : prev === 2 ? 4 : 1));
+  };
+
+  const handleSeek = (locX: number) => {
+    const width = trackWidth || 260;
+    const ratio = Math.max(0, Math.min(1, locX / width));
+    setProgress(ratio);
+  };
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (evt) => {
+        handleSeek(evt.nativeEvent.locationX);
+      },
+      onPanResponderMove: (evt) => {
+        handleSeek(evt.nativeEvent.locationX);
+      },
+    })
+  ).current;
+
+  // HTML content for Leaflet map with route and playback marker
+  const routePointsPayload = JSON.stringify(points);
+  const htmlContent = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <style>
+    ${LEAFLET_CSS}
+  </style>
+  <script>
+    ${LEAFLET_JS}
+  </script>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    html, body, #map { width:100%; height:100%; background:#e2e8f0; }
+    .playback-avatar-marker {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .avatar-bubble {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: ${avatarColor};
+      border: 3px solid #FFFFFF;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #FFFFFF;
+      font-family: sans-serif;
+      font-weight: 800;
+      font-size: 18px;
+      position: relative;
+      overflow: hidden;
+    }
+    .avatar-bubble img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 50%;
+    }
+    .pulse-halo {
+      position: absolute;
+      top: -8px; left: -8px; right: -8px; bottom: -8px;
+      border-radius: 50%;
+      background: ${avatarColor};
+      opacity: 0.35;
+      animation: pulse 1.6s infinite ease-out;
+      z-index: -1;
+    }
+    @keyframes pulse {
+      0% { transform: scale(0.9); opacity: 0.5; }
+      100% { transform: scale(1.6); opacity: 0; }
+    }
+    .avatar-pointer {
+      width: 0; height: 0;
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-top: 8px solid ${avatarColor};
+      margin-top: -2px;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script>
+    var points = ${routePointsPayload};
+    var initialLat = points[0] ? points[0].lat : 28.188;
+    var initialLng = points[0] ? points[0].lng : 84.062;
+
+    var map = L.map('map', { zoomControl: false }).setView([initialLat, initialLng], 15);
+
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OSM'
+    }).addTo(map);
+
+    var roadPoints = ${JSON.stringify(activePath)};
+    var latlngs = roadPoints.map(function(p) { return [p.lat, p.lng]; });
+
+    // Polyline shadow & main line
+    var shadowRoute = L.polyline(latlngs, {
+      color: '#FFFFFF',
+      weight: 8,
+      opacity: 0.9,
+      lineCap: 'round',
+      lineJoin: 'round'
+    }).addTo(map);
+
+    var mainRoute = L.polyline(latlngs, {
+      color: '${avatarColor}',
+      weight: 5,
+      opacity: 0.95,
+      lineCap: 'round',
+      lineJoin: 'round'
+    }).addTo(map);
+
+    // Dashed directional line
+    var dashRoute = L.polyline(latlngs, {
+      color: '#FFFFFF',
+      weight: 2,
+      dashArray: '6, 10',
+      opacity: 0.8
+    }).addTo(map);
+
+    window.setRoadRoute = function(newCoords) {
+      if (!map || !newCoords || newCoords.length < 2) return;
+      var newLatLngs = newCoords.map(function(p) { return [p.lat, p.lng]; });
+      if (shadowRoute) shadowRoute.setLatLngs(newLatLngs);
+      if (mainRoute) mainRoute.setLatLngs(newLatLngs);
+      if (dashRoute) dashRoute.setLatLngs(newLatLngs);
+      try {
+        map.fitBounds(mainRoute.getBounds(), {
+          paddingTopLeft: [60, 40],
+          paddingBottomRight: [60, 200],
+          maxZoom: 16
+        });
+      } catch(e) {}
+    };
+
+    // Waypoint dots
+    points.forEach(function(pt, idx) {
+      var isStart = idx === 0;
+      var isEnd = idx === points.length - 1;
+      var bg = isStart ? '#10B981' : isEnd ? '${avatarColor}' : '#64748B';
+      var dotHtml = '<div style="width:14px; height:14px; border-radius:50%; background:' + bg + '; border:2.5px solid #FFFFFF; box-shadow:0 2px 6px rgba(0,0,0,0.3);"></div>';
+      var dotIcon = L.divIcon({ className: '', html: dotHtml, iconSize: [14, 14], iconAnchor: [7, 7] });
+      L.marker([pt.lat, pt.lng], { icon: dotIcon }).addTo(map);
+    });
+
+    try {
+      map.fitBounds(mainRoute.getBounds(), {
+        paddingTopLeft: [60, 40],
+        paddingBottomRight: [60, 200],
+        maxZoom: 16
+      });
+    } catch(e) {}
+
+    // Moving playback marker
+    var avatarSrc = ${JSON.stringify(resolvedAvatar || avatarUrl || '')};
+    var avatarInner = avatarSrc
+      ? '<img src="' + avatarSrc + '" onerror="this.style.display=\\'none\\'; if(this.nextElementSibling) this.nextElementSibling.style.display=\\'flex\\';" /><span style="display:none;">${initial}</span>'
+      : '<span>${initial}</span>';
+
+    var playbackMarkerHtml = '<div class="playback-avatar-marker">' +
+      '<div class="pulse-halo"></div>' +
+      '<div class="avatar-bubble">' + avatarInner + '</div>' +
+      '<div class="avatar-pointer"></div>' +
+    '</div>';
+
+    var playbackIcon = L.divIcon({
+      className: '',
+      html: playbackMarkerHtml,
+      iconSize: [50, 60],
+      iconAnchor: [25, 52]
+    });
+
+    var activeMarker = L.marker([initialLat, initialLng], { icon: playbackIcon, zIndexOffset: 1000 }).addTo(map);
+
+    window.setPlaybackMarker = function(lat, lng, label) {
+      if (!activeMarker) return;
+      activeMarker.setLatLng([lat, lng]);
+    };
+  </script>
+</body>
+</html>
+  `;
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      transparent={false}
+      statusBarTranslucent={true}
+      onRequestClose={onClose}
+    >
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+      <View style={styles.container}>
+        {/* Fullscreen Map Canvas */}
+        <View style={styles.mapWrapper}>
+          <WebView
+            ref={webViewRef}
+            originWhitelist={['*']}
+            source={{ html: htmlContent, baseUrl: 'https://tile.openstreetmap.org' }}
+            style={styles.webView}
+            javaScriptEnabled={true}
+            domStorageEnabled={true}
+          />
+        </View>
+
+        {/* Top Header Bar */}
+        <View style={styles.topHeader}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={onClose}
+            activeOpacity={0.75}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+              <Path d="m15 18-6-6 6-6" />
+            </Svg>
+          </TouchableOpacity>
+
+          <View style={styles.headerTitleCol}>
+            <Text style={styles.headerTitle}>{realName}'s Route</Text>
+            <Text style={styles.headerSubtitle}>
+              {timeRange} · {route.distanceKm} · {route.duration}
+            </Text>
+          </View>
+
+          <View style={[styles.avatarBadge, { backgroundColor: avatarColor, overflow: 'hidden' }]}>
+            {avatarUrl ? (
+              <Image source={{ uri: avatarUrl }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+            ) : (
+              <Text style={styles.avatarBadgeText}>{initial}</Text>
+            )}
+          </View>
+        </View>
+
+        {/* Bottom Playback HUD & Controller */}
+        <View style={styles.bottomHudContainer}>
+          {/* Live Telemetry Pill */}
+          <View style={styles.liveTelemetryCard}>
+            <View style={styles.telemetryLeftCol}>
+              <View style={styles.telemetryTimeRow}>
+                <View style={[styles.statusDot, { backgroundColor: isPlaying ? '#10B981' : '#F59E0B' }]} />
+                <Text style={styles.telemetryTimeText}>{currentTime}</Text>
+                <View style={styles.speedBadge}>
+                  <Text style={styles.speedBadgeText}>{currentSpeed}</Text>
+                </View>
+              </View>
+              <Text style={styles.telemetryLabelText} numberOfLines={1}>
+                {currentLabel}
+              </Text>
+            </View>
+
+            <TouchableOpacity style={styles.speedToggleBtn} onPress={handleCycleSpeed} activeOpacity={0.8}>
+              <Text style={styles.speedToggleText}>{playbackSpeed}x</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Scrubber Progress Bar */}
+          <View style={styles.scrubberContainer}>
+            <Text style={styles.timeBoundText}>{points[0]?.time || 'Start'}</Text>
+            <View
+              style={styles.scrubberTrackArea}
+              onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
+              {...panResponder.panHandlers}
+            >
+              <View style={styles.scrubberBg}>
+                <View style={[styles.scrubberFill, { width: `${progress * 100}%`, backgroundColor: avatarColor }]} />
+              </View>
+              <View
+                style={[
+                  styles.scrubberThumb,
+                  { left: `${progress * 100}%`, borderColor: avatarColor },
+                ]}
+              />
+            </View>
+            <Text style={styles.timeBoundText}>{points[totalPoints - 1]?.time || 'End'}</Text>
+          </View>
+
+          {/* Controls Row */}
+          <View style={styles.controlsRow}>
+            <TouchableOpacity
+              style={styles.skipBtn}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setProgress(0);
+              }}
+              activeOpacity={0.7}
+            >
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="m11 19-9-7 9-7v14z" fill="#64748B" />
+                <Path d="M22 19l-9-7 9-7v14z" fill="#64748B" />
+              </Svg>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.playPauseBtn, { backgroundColor: avatarColor }]}
+              onPress={handleTogglePlay}
+              activeOpacity={0.85}
+            >
+              {isPlaying ? (
+                <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
+                  <Path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="#FFFFFF" />
+                </Svg>
+              ) : (
+                <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
+                  <Path d="M5 3l14 9-14 9V3z" fill="#FFFFFF" />
+                </Svg>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.skipBtn}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setProgress(1);
+                setIsPlaying(false);
+              }}
+              activeOpacity={0.7}
+            >
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="m13 5 9 7-9 7V5z" fill="#64748B" />
+                <Path d="M2 5l9 7-9 7V5z" fill="#64748B" />
+              </Svg>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  mapWrapper: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  webView: {
+    flex: 1,
+  },
+  topHeader: {
+    position: 'absolute',
+    top: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 12 : 54,
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#FFFFFF',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 22,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+    elevation: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  backButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitleCol: {
+    flex: 1,
+  },
+  headerTitle: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 18,
+    color: '#17203A',
+  },
+  headerSubtitle: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  avatarBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarBadgeText: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 15,
+    color: '#FFFFFF',
+  },
+
+  /* Bottom HUD */
+  bottomHudContainer: {
+    position: 'absolute',
+    bottom: 24,
+    left: 16,
+    right: 16,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 26,
+    padding: 16,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+    elevation: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 14,
+  },
+  liveTelemetryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  telemetryLeftCol: {
+    flex: 1,
+  },
+  telemetryTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  telemetryTimeText: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 15,
+    color: '#17203A',
+  },
+  speedBadge: {
+    backgroundColor: '#E0F2FE',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  speedBadgeText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 11,
+    color: '#0284C7',
+  },
+  telemetryLabelText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12.5,
+    color: '#475569',
+    marginTop: 3,
+  },
+  speedToggleBtn: {
+    backgroundColor: '#EDE9FE',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  speedToggleText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 12.5,
+    color: '#7C3AED',
+  },
+
+  /* Scrubber */
+  scrubberContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  timeBoundText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 10.5,
+    color: '#94A3B8',
+  },
+  scrubberTrackArea: {
+    flex: 1,
+    height: 32,
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  scrubberBg: {
+    height: 6,
+    backgroundColor: '#E2E8F0',
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  scrubberFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  scrubberThumb: {
+    position: 'absolute',
+    top: 6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 3,
+    marginLeft: -10,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3,
+    elevation: 3,
+  },
+
+  /* Controls */
+  controlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 28,
+  },
+  skipBtn: {
+    padding: 8,
+  },
+  playPauseBtn: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#2F5FD0',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+});

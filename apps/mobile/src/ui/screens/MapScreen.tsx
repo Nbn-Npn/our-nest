@@ -1,0 +1,467 @@
+import React, { useRef, useState, useEffect } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, Animated } from 'react-native';
+import Svg, { Path, Circle } from 'react-native-svg';
+import * as Haptics from 'expo-haptics';
+import { useGuardian } from '../../context/GuardianContext';
+import { CircleMember, GeofenceZone } from '../../types';
+import { OpenStreetMapCanvas, OpenStreetMapRef } from '../components/OpenStreetMapCanvas';
+import { SendHelpModal } from './SendHelpModal';
+import { MemberDetailModal } from './MemberDetailModal';
+import { AddPlaceModal } from './AddPlaceModal';
+import { getMemberTravelHistory } from '../../data/travelHistory';
+import { useAppDialog } from '../components/AppDialog';
+
+interface MapScreenProps {
+  onMemberSelectChange?: (isOpen: boolean) => void;
+  pendingZoneEdit?: GeofenceZone | null;
+  pendingAddPlace?: boolean;
+  onClearPendingZone?: () => void;
+}
+
+const ScrollingMarqueeText: React.FC<{
+  text: string;
+  style: any;
+}> = ({ text, style }) => {
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [textWidth, setTextWidth] = useState(0);
+  const scrollX = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (containerWidth > 0 && textWidth > containerWidth) {
+      const overflow = textWidth - containerWidth + 8;
+      const duration = overflow * 45; // Smooth readable speed
+
+      const anim = Animated.loop(
+        Animated.sequence([
+          Animated.delay(1200), // Pause before starting
+          Animated.timing(scrollX, {
+            toValue: -overflow,
+            duration: duration,
+            useNativeDriver: true,
+          }),
+          Animated.delay(1200), // Pause at end
+          Animated.timing(scrollX, {
+            toValue: 0,
+            duration: duration,
+            useNativeDriver: true,
+          }),
+        ])
+      );
+      anim.start();
+      return () => anim.stop();
+    } else {
+      scrollX.setValue(0);
+    }
+  }, [containerWidth, textWidth, text]);
+
+  return (
+    <View
+      style={{ flex: 1, overflow: 'hidden' }}
+      onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
+    >
+      <Animated.Text
+        numberOfLines={1}
+        onLayout={(e) => setTextWidth(e.nativeEvent.layout.width)}
+        style={[
+          style,
+          textWidth > containerWidth && {
+            transform: [{ translateX: scrollX }],
+            width: undefined,
+          },
+        ]}
+      >
+        {text}
+      </Animated.Text>
+    </View>
+  );
+};
+
+export const MapScreen: React.FC<MapScreenProps> = ({
+  onMemberSelectChange,
+  pendingZoneEdit,
+  pendingAddPlace,
+  onClearPendingZone,
+}) => {
+  const {
+    circleId,
+    currentLocation,
+    triggerSOS,
+    cancelSOS,
+    isSOSActive,
+    members,
+    geofences,
+    userProfile,
+    addGeofence,
+    updateGeofence,
+    deleteGeofence,
+    ghostMode,
+  } = useGuardian();
+  const { showDialog } = useAppDialog();
+  const osmRef = useRef<OpenStreetMapRef | null>(null);
+  const [isSendHelpOpen, setIsSendHelpOpen] = useState(false);
+  const [selectedMember, setSelectedMember] = useState<CircleMember | null>(null);
+  const [isTravelRouteActive, setIsTravelRouteActive] = useState<boolean>(false);
+  const [longPressLocation, setLongPressLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const longPressLocationRef = useRef<{ latitude: number; longitude: number } | null>(null);
+  const [editingZone, setEditingZone] = useState<GeofenceZone | null>(null);
+  const [isAddPlaceFromCircle, setIsAddPlaceFromCircle] = useState<boolean>(false);
+
+  const userLat = currentLocation?.latitude ?? 28.1882;
+  const userLng = currentLocation?.longitude ?? 84.0621;
+
+  // Handle incoming zone edit request from Circle Screen
+  useEffect(() => {
+    if (pendingZoneEdit) {
+      setEditingZone(pendingZoneEdit);
+      setIsAddPlaceFromCircle(false);
+      const zLat = pendingZoneEdit.center?.latitude ?? pendingZoneEdit.coordinates?.[0]?.latitude ?? userLat;
+      const zLng = pendingZoneEdit.center?.longitude ?? pendingZoneEdit.coordinates?.[0]?.longitude ?? userLng;
+      const loc = { latitude: zLat, longitude: zLng };
+      setLongPressLocation(loc);
+      longPressLocationRef.current = loc;
+      osmRef.current?.flyTo(zLat, zLng, 16);
+      osmRef.current?.setZonePreview(zLat, zLng, pendingZoneEdit.radius_meters || 150, pendingZoneEdit.color || '#10B981');
+    }
+  }, [pendingZoneEdit]);
+
+  // Handle incoming add place request from Circle Screen
+  useEffect(() => {
+    if (pendingAddPlace) {
+      setEditingZone(null);
+      setIsAddPlaceFromCircle(true);
+      const loc = { latitude: userLat, longitude: userLng };
+      setLongPressLocation(loc);
+      longPressLocationRef.current = loc;
+      osmRef.current?.flyTo(userLat, userLng, 16);
+      osmRef.current?.setZonePreview(userLat, userLng, 150, '#10B981');
+    }
+  }, [pendingAddPlace]);
+
+  // Notify parent to hide bottom nav bar when member detail or zone setup is open
+  useEffect(() => {
+    onMemberSelectChange?.(Boolean(selectedMember || longPressLocation || editingZone));
+  }, [selectedMember, longPressLocation, editingZone]);
+
+  const hasCenteredUserOnStartup = useRef(false);
+  useEffect(() => {
+    if (currentLocation && !hasCenteredUserOnStartup.current) {
+      hasCenteredUserOnStartup.current = true;
+      osmRef.current?.flyTo(currentLocation.latitude, currentLocation.longitude, 16);
+    }
+  }, [currentLocation]);
+
+  const handleLocateMe = () => {
+    if (currentLocation) {
+      osmRef.current?.flyTo(currentLocation.latitude, currentLocation.longitude, 16);
+    }
+  };
+
+  const handleSelectMember = (member: CircleMember) => {
+    setSelectedMember(member);
+    onMemberSelectChange?.(true);
+    setIsTravelRouteActive(false);
+    osmRef.current?.clearTravelRoute();
+    const lat = member.last_location?.latitude ?? (currentLocation?.latitude ?? 28.188);
+    const lng = member.last_location?.longitude ?? (currentLocation?.longitude ?? 84.062);
+    osmRef.current?.focusMember(lat, lng);
+  };
+
+  const handleToggleTravelRoute = (member: CircleMember, timeRange: string, active: boolean) => {
+    setIsTravelRouteActive(active);
+    if (active) {
+      const history = getMemberTravelHistory(
+        member.user_id,
+        member.name,
+        member.color || '#2F5FD0',
+        timeRange
+      );
+      osmRef.current?.showTravelRoute(history);
+    } else {
+      osmRef.current?.clearTravelRoute();
+      const lat = member.last_location?.latitude ?? (currentLocation?.latitude ?? 28.188);
+      const lng = member.last_location?.longitude ?? (currentLocation?.longitude ?? 84.062);
+      osmRef.current?.focusMember(lat, lng);
+    }
+  };
+
+  const handleCloseMemberModal = () => {
+    setSelectedMember(null);
+    onMemberSelectChange?.(false);
+    setIsTravelRouteActive(false);
+    osmRef.current?.clearTravelRoute();
+  };
+
+  const handleToggleLayer = () => {
+    osmRef.current?.toggleTileLayer();
+  };
+
+  const handleSendHelpSOS = async () => {
+    await triggerSOS();
+  };
+
+  const handleCancelSOS = async () => {
+    await cancelSOS();
+    setIsSendHelpOpen(false);
+  };
+
+  // Add Place / Zone handlers
+  const handleMapLongPress = (lat: number, lng: number) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const loc = { latitude: lat, longitude: lng };
+    setEditingZone(null);
+    setIsAddPlaceFromCircle(false);
+    longPressLocationRef.current = loc;
+    setLongPressLocation(loc);
+    osmRef.current?.setZonePreview(lat, lng, 150);
+  };
+
+  const handleRadiusChange = (radiusMeters: number, color?: string) => {
+    const loc = longPressLocationRef.current || longPressLocation;
+    if (loc) {
+      osmRef.current?.setZonePreview(loc.latitude, loc.longitude, radiusMeters, color);
+    }
+  };
+
+  const handleCloseAddPlace = () => {
+    osmRef.current?.clearZonePreview();
+    longPressLocationRef.current = null;
+    setLongPressLocation(null);
+    setEditingZone(null);
+    setIsAddPlaceFromCircle(false);
+    onClearPendingZone?.();
+  };
+
+  const handleSavePlace = async (zoneData: { name: string; radius: number; color: string; lat: number; lng: number; type: 'SAFE' | 'DANGER'; icon?: string }) => {
+    osmRef.current?.clearZonePreview();
+
+    if (editingZone) {
+      await updateGeofence({
+        ...editingZone,
+        name: zoneData.name,
+        radius_meters: zoneData.radius,
+        color: zoneData.color,
+        icon: zoneData.icon || (zoneData.type === 'DANGER' ? '⚠️' : '🏠'),
+        type: zoneData.type,
+      });
+    } else {
+      const newZone: GeofenceZone = {
+        geofence_id: `geo-${Date.now()}`,
+        circle_id: circleId || 'circle-family-1',
+        name: zoneData.name,
+        type: zoneData.type || 'SAFE',
+        is_active: true,
+        radius_meters: zoneData.radius,
+        center: { latitude: zoneData.lat, longitude: zoneData.lng },
+        coordinates: [{ latitude: zoneData.lat, longitude: zoneData.lng }],
+        h3_cells: [],
+        color: zoneData.color,
+        icon: zoneData.icon || (zoneData.type === 'DANGER' ? '⚠️' : '🏠'),
+      };
+      await addGeofence(newZone);
+    }
+
+    osmRef.current?.flyTo(zoneData.lat, zoneData.lng, 16);
+    longPressLocationRef.current = null;
+    setLongPressLocation(null);
+    setEditingZone(null);
+    setIsAddPlaceFromCircle(false);
+    onClearPendingZone?.();
+  };
+
+  const handleDeleteZone = async (zoneId: string) => {
+    try {
+      await deleteGeofence(zoneId);
+      osmRef.current?.clearZonePreview();
+      setEditingZone(null);
+      setIsAddPlaceFromCircle(false);
+      onClearPendingZone?.();
+      showDialog({
+        title: 'Place Deleted',
+        message: 'The safe zone has been removed from your Circle.',
+        type: 'info',
+      });
+    } catch (err) {
+      console.error('Failed to delete zone:', err);
+    }
+  };
+
+  return (
+    <View style={styles.container}>
+      {/* Clean Interactive Map */}
+      <OpenStreetMapCanvas
+        ref={osmRef}
+        members={members}
+        geofences={geofences}
+        currentLocation={currentLocation}
+        userProfile={userProfile}
+        ghostMode={ghostMode}
+        onSelectMember={handleSelectMember}
+        onMapLongPress={handleMapLongPress}
+      />
+
+      {/* Member Detail Window */}
+      <MemberDetailModal
+        visible={!!selectedMember}
+        member={selectedMember}
+        onClose={handleCloseMemberModal}
+        onToggleTravelRoute={handleToggleTravelRoute}
+        isTravelRouteActive={isTravelRouteActive}
+        onDirections={(member) => {
+          handleCloseMemberModal();
+          if (member.last_location) {
+            osmRef.current?.flyTo(member.last_location.latitude, member.last_location.longitude, 16);
+          }
+        }}
+      />
+
+      {/* Add / Edit Place / Zone Modal (Interactive Live Diameter on Map) */}
+      <AddPlaceModal
+        visible={!!longPressLocation || !!editingZone}
+        location={longPressLocation}
+        initialZone={editingZone}
+        startInEditMode={isAddPlaceFromCircle}
+        onClose={handleCloseAddPlace}
+        onSave={handleSavePlace}
+        onRadiusChange={handleRadiusChange}
+        onDelete={handleDeleteZone}
+      />
+
+      {/* 1. SOS Button on Bottom Left */}
+      {!selectedMember && !longPressLocation && !editingZone && (
+        <TouchableOpacity
+          style={[styles.sosButton, isSOSActive && styles.sosButtonActive]}
+          activeOpacity={0.8}
+          onPress={() => setIsSendHelpOpen(true)}
+        >
+          <Text style={styles.sosText}>{isSOSActive ? '!' : 'SOS'}</Text>
+        </TouchableOpacity>
+      )}
+
+      {/* Send Help / SOS Main Fullscreen Modal */}
+      <SendHelpModal
+        visible={isSendHelpOpen || isSOSActive}
+        isSOSActive={isSOSActive}
+        onClose={() => setIsSendHelpOpen(false)}
+        onSendHelp={handleSendHelpSOS}
+        onCancelSOS={handleCancelSOS}
+      />
+
+      {/* 2. Floating Controls on Right at previous bottom location (Layer button above Current Location button) */}
+      {!longPressLocation && !editingZone && (
+        <View
+          style={[
+            styles.floatingControls,
+            selectedMember && { bottom: 245 },
+          ]}
+          pointerEvents="box-none"
+        >
+          {/* Layer Button */}
+          <TouchableOpacity
+            style={styles.floatingButton}
+            activeOpacity={0.8}
+            onPress={handleToggleLayer}
+          >
+            <Svg
+              width={24}
+              height={24}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="#17203A"
+              strokeWidth={2.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <Path d="m12 3 9 5-9 5-9-5z" />
+              <Path d="m3 13 9 5 9-5" />
+            </Svg>
+          </TouchableOpacity>
+
+          {/* Current Location Button */}
+          <TouchableOpacity
+            style={styles.floatingButton}
+            activeOpacity={0.8}
+            onPress={handleLocateMe}
+          >
+            <Svg
+              width={24}
+              height={24}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="#17203A"
+              strokeWidth={2.2}
+              strokeLinecap="round"
+            >
+              <Circle cx={12} cy={12} r={6} />
+              <Circle cx={12} cy={12} r={1.5} fill="#17203A" />
+              <Path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+            </Svg>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#0F172A',
+  },
+
+  /* SOS button on bottom left */
+  sosButton: {
+    position: 'absolute',
+    left: 16,
+    bottom: 96,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#C73A27', // rgb(199, 58, 39)
+    borderWidth: 2.4,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    // Exact user CSS box-shadow: rgba(199, 58, 39, 0.4) 0px 6px 16px 0px
+    shadowColor: '#C73A27',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 16,
+    elevation: 8,
+    zIndex: 40,
+  },
+  sosButtonActive: {
+    backgroundColor: '#991B1B',
+    borderColor: '#FEE2E2',
+  },
+  sosText: {
+    color: '#FFFFFF',
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 18,
+    letterSpacing: 0.5,
+  },
+
+  /* Floating controls on right (Layer button & Current Location) at previous bottom location */
+  floatingControls: {
+    position: 'absolute',
+    right: 16,
+    bottom: 96,
+    flexDirection: 'column',
+    gap: 12,
+    alignItems: 'center',
+    zIndex: 40,
+  },
+  floatingButton: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    // Exact user CSS box-shadow: rgba(23, 32, 58, 0.18) 0px 4px 14px 0px
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+    elevation: 6,
+  },
+});

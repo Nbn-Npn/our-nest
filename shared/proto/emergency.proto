@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package guardian.emergency;
+
+option go_package = "github.com/guardiannet/backend/internal/domain/proto;guardian_proto";
+
+enum EmergencyType {
+  SOS_BUTTON = 0;
+  VEHICLE_CRASH = 1;
+  PARENT_FORCED_OVERRIDE = 2;
+  GEOFENCE_EXCLUSION_BREACH = 3;
+  FALL_DETECTED = 4;
+}
+
+enum SOSStatus {
+  TRIGGERED = 0;
+  COUNTDOWN = 1;
+  DISPATCHED = 2;
+  RESOLVED = 3;
+  CANCELLED = 4;
+}
+
+message SOSEvent {
+  string event_id = 1;
+  string device_id = 2;
+  string circle_id = 3;
+  EmergencyType emergency_type = 4;
+  SOSStatus status = 5;
+  uint64 timestamp_epoch_ms = 6;
+  double latitude = 7;
+  double longitude = 8;
+  float speed_mps = 9;
+  uint32 battery_pct = 10;
+  string audio_stream_session_id = 11;
+  VehicleCrashPayload crash_data = 12;
+}
+
+message VehicleCrashPayload {
+  float peak_g_force = 1;
+  float delta_velocity_mps = 2;
+  float rotational_energy = 3;
+  float zero_crossing_rate = 4;
+  float acoustic_impulse_db = 5;
+  float crash_probability = 6;
+  uint64 sensor_sample_count = 7;
+}
+
+message WebRTCSignalingMessage {
+  string session_id = 1;
+  string sender_device_id = 2;
+  string target_device_id = 3;
+  string circle_id = 4;
+  enum SignalType {
+    OFFER = 0;
+    ANSWER = 1;
+    ICE_CANDIDATE = 2;
+    TERMINATE = 3;
+  }
+  SignalType signal_type = 5;
+  string sdp = 6;
+  string candidate_json = 7;
+}
+
+message ForcedOverrideRequest {
+  string requester_user_id = 1;
+  string target_device_id = 2;
+  string circle_id = 3;
+  bool enable_speakerphone = 4;
+  bool max_volume = 5;
+  uint64 timestamp_epoch_ms = 6;
+}
