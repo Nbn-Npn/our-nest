@@ -31,6 +31,8 @@ import { DrivingRouteMapModal } from './DrivingRouteMapModal';
 import { DrivingReportModal } from './DrivingReportModal';
 import { TimelineHistoryModal } from './TimelineHistoryModal';
 import { TravelTrackingService } from '../../core/TravelTrackingService';
+import { FamilyHubService, KidAppControlProfile } from '../../core/FamilyHubService';
+import { AppControlModal } from './hub/AppControlAndTasksModals';
 
 interface MemberEventSegment {
   id: string;
@@ -159,6 +161,26 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
 
   const [isGhostModalOpen, setIsGhostModalOpen] = useState<boolean>(false);
   const [isHeatmapModalOpen, setIsHeatmapModalOpen] = useState<boolean>(false);
+  const [isAppControlModalOpen, setIsAppControlModalOpen] = useState<boolean>(false);
+  const [kidAppProfiles, setKidAppProfiles] = useState<KidAppControlProfile[]>([]);
+
+  useEffect(() => {
+    if (!visible || !isKid) return;
+    const cid = member?.circle_id || 'circle-family-1';
+    let mounted = true;
+    FamilyHubService.getInstance().getHubData(cid).then((d) => {
+      if (mounted) setKidAppProfiles(d.kidAppControls || []);
+    });
+    const unsub = FamilyHubService.getInstance().subscribe((updatedCid, nextData) => {
+      if (mounted && updatedCid === cid) {
+        setKidAppProfiles(nextData.kidAppControls || []);
+      }
+    });
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, [visible, isKid, member?.circle_id]);
   const [isRoutePlaybackOpen, setIsRoutePlaybackOpen] = useState<boolean>(false);
   const [playbackEventPoints, setPlaybackEventPoints] = useState<TravelPoint[] | undefined>(undefined);
   const [playbackEventMode, setPlaybackEventMode] = useState<'driving' | 'walking'>('driving');
@@ -906,6 +928,42 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
                     </View>
                   </TouchableOpacity>
                 </View>
+
+                {/* Kids App Control & Screen Time Quick Access */}
+                <TouchableOpacity
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    backgroundColor: '#F5F3FF',
+                    borderRadius: 14,
+                    paddingVertical: 10,
+                    paddingHorizontal: 12,
+                    borderWidth: 1,
+                    borderColor: '#DDD6FE',
+                  }}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setIsAppControlModalOpen(true);
+                  }}
+                  activeOpacity={0.82}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                      <Rect x="5" y="2" width="14" height="20" rx="3" />
+                      <Path d="M12 18h.01M9 9l2 2 4-4" />
+                    </Svg>
+                    <View>
+                      <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 13.5, color: '#5B21B6' }}>
+                        App Control & Screen Time
+                      </Text>
+                      <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11, color: '#7C3AED' }}>
+                        Manage allowed apps & daily usage limits
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 13, color: '#7C3AED' }}>Manage ›</Text>
+                </TouchableOpacity>
               </View>
             )}
 
@@ -1223,6 +1281,15 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
           visible={isHeatmapModalOpen}
           member={member}
           onClose={() => setIsHeatmapModalOpen(false)}
+        />
+
+        {/* Kids App Control & Usage Modal */}
+        <AppControlModal
+          visible={isAppControlModalOpen}
+          circleId={member?.circle_id || 'circle-family-1'}
+          profiles={kidAppProfiles}
+          initialKidName={member?.name}
+          onClose={() => setIsAppControlModalOpen(false)}
         />
 
         {/* Dedicated Emergency Listen & Speak Window */}

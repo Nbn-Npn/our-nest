@@ -115,8 +115,6 @@ const MainNavigation: React.FC = () => {
               setSelectedCircleMember(member);
               setIsMemberDetailOpen(true);
             }}
-            onNavigateMap={() => setActiveTab('map')}
-            onOpenMessages={() => setIsInboxOpen(true)}
             onEditZoneOnMap={(zone) => {
               setPendingZoneEdit(zone);
               setActiveTab('map');

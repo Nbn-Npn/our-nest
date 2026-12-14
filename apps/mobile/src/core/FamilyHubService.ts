@@ -94,6 +94,34 @@ export interface FamilyGalleryItem {
   createdAt: number;
 }
 
+export interface FamilyTaskItem {
+  id: string;
+  title: string;
+  assignedTo: string;
+  dueTime: string;
+  done: boolean;
+  priority: 'normal' | 'urgent';
+  createdAt: number;
+}
+
+export interface KidAppRule {
+  id: string;
+  name: string;
+  category: 'Social' | 'Video' | 'Games' | 'Education' | 'Browser';
+  emoji: string;
+  usedMinutesToday: number;
+  dailyLimitMinutes: number; // 0 = unlimited
+  isAllowed: boolean;
+}
+
+export interface KidAppControlProfile {
+  kidName: string;
+  dailyScreenLimitMinutes: number;
+  bedtimeLockEnabled: boolean;
+  bedtimeWindow: string;
+  apps: KidAppRule[];
+}
+
 export interface CircleHubData {
   lists: FamilyList[];
   calendar: FamilyCalendarEvent[];
@@ -104,6 +132,8 @@ export interface CircleHubData {
   timetable: FamilyTimetableEntry[];
   recipes: FamilyRecipe[];
   gallery: FamilyGalleryItem[];
+  tasks: FamilyTaskItem[];
+  kidAppControls: KidAppControlProfile[];
 }
 
 export const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -221,6 +251,42 @@ function createInitialHubData(): CircleHubData {
     ],
     recipes: [],
     gallery: [],
+    tasks: [
+      {
+        id: 'task-1',
+        title: 'Pack science lab notebook for tomorrow',
+        assignedTo: 'Maya',
+        dueTime: 'Today · 7:30 PM',
+        done: false,
+        priority: 'urgent',
+        createdAt: Date.now(),
+      },
+      {
+        id: 'task-2',
+        title: 'Check tire pressure before weekend trip',
+        assignedTo: 'Sam',
+        dueTime: 'Tomorrow · 9:00 AM',
+        done: false,
+        priority: 'normal',
+        createdAt: Date.now() - 3600000,
+      },
+    ],
+    kidAppControls: [
+      {
+        kidName: 'Maya',
+        dailyScreenLimitMinutes: 150,
+        bedtimeLockEnabled: true,
+        bedtimeWindow: '9:30 PM – 6:30 AM',
+        apps: [
+          { id: 'app-1', name: 'YouTube', category: 'Video', emoji: '▶️', usedMinutesToday: 44, dailyLimitMinutes: 45, isAllowed: true },
+          { id: 'app-2', name: 'Instagram', category: 'Social', emoji: '📸', usedMinutesToday: 28, dailyLimitMinutes: 30, isAllowed: true },
+          { id: 'app-3', name: 'Roblox', category: 'Games', emoji: '🎮', usedMinutesToday: 19, dailyLimitMinutes: 30, isAllowed: true },
+          { id: 'app-4', name: 'TikTok', category: 'Social', emoji: '🎵', usedMinutesToday: 0, dailyLimitMinutes: 15, isAllowed: false },
+          { id: 'app-5', name: 'Khan Academy', category: 'Education', emoji: '📚', usedMinutesToday: 35, dailyLimitMinutes: 0, isAllowed: true },
+          { id: 'app-6', name: 'Chrome Browser', category: 'Browser', emoji: '🌐', usedMinutesToday: 14, dailyLimitMinutes: 60, isAllowed: true },
+        ],
+      },
+    ],
   };
 }
 

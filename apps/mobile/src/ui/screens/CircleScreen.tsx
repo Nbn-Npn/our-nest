@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
   Share,
   Switch,
   Image,
+  Dimensions,
 } from 'react-native';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
@@ -24,6 +25,7 @@ import { ListsModal, CalendarModal } from './hub/ListsAndCalendarModals';
 import { BudgetModal, DocumentsModal } from './hub/BudgetAndDocsModals';
 import { SpecialDaysModal, MealsModal } from './hub/SpecialDaysAndMealsModals';
 import { TimetableModal, RecipesModal, GalleryModal } from './hub/TimetableRecipesGalleryModals';
+import { AppControlModal, TasksModal } from './hub/AppControlAndTasksModals';
 
 export interface ConnectedDevice {
   id: string;
@@ -85,16 +87,12 @@ const PRESET_DIAMETERS = [
 
 interface CircleScreenProps {
   onSelectMember?: (member: CircleMember) => void;
-  onNavigateMap?: () => void;
-  onOpenMessages?: () => void;
   onEditZoneOnMap?: (zone: GeofenceZone) => void;
   onAddPlaceOnMap?: () => void;
 }
 
 export const CircleScreen: React.FC<CircleScreenProps> = ({
   onSelectMember,
-  onNavigateMap,
-  onOpenMessages,
   onEditZoneOnMap,
   onAddPlaceOnMap,
 }) => {
@@ -104,7 +102,6 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
     updateCircleName,
     deleteCurrentCircle,
     members,
-    messages,
     geofences,
     toggleGeofence,
     deleteGeofence,
@@ -120,13 +117,14 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
   } = useGuardian();
 
   const { showDialog } = useAppDialog();
-  const scrollViewRef = useRef<ScrollView | null>(null);
-  const [familySectionY, setFamilySectionY] = useState<number>(620);
+  const bannerScrollRef = useRef<ScrollView | null>(null);
+  const [bannerIndex, setBannerIndex] = useState(0);
+  const bannerWidth = Dimensions.get('window').width - 32;
 
   // All-in-One Family Hub State
   const [hubData, setHubData] = useState<CircleHubData | null>(null);
   const [activeHubTool, setActiveHubTool] = useState<
-    null | 'lists' | 'calendar' | 'budget' | 'documents' | 'specialDays' | 'meals' | 'timetable' | 'recipes' | 'gallery'
+    null | 'lists' | 'calendar' | 'budget' | 'documents' | 'specialDays' | 'meals' | 'timetable' | 'recipes' | 'gallery' | 'appControl' | 'tasks'
   >(null);
 
   useEffect(() => {
@@ -394,10 +392,93 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
     );
   };
 
+  // Dynamic sideways-scrolling Tasks & Reminders aggregated from Tasks, Lists & Calendar
+  const dynamicReminders = useMemo(() => {
+    const slides: {
+      id: string;
+      badge: string;
+      title: string;
+      subtitle: string;
+      bg: string;
+      accent: string;
+      target: 'tasks' | 'lists' | 'calendar';
+    }[] = [];
+
+    // 1. Directly assigned tasks
+    (hubData?.tasks || [])
+      .filter((t) => !t.done)
+      .forEach((t) => {
+        slides.push({
+          id: `rem-task-${t.id}`,
+          badge: t.priority === 'urgent' ? 'URGENT TASK' : 'TASK',
+          title: t.title,
+          subtitle: `Assigned to ${t.assignedTo} · ${t.dueTime}`,
+          bg: t.priority === 'urgent' ? '#FEF2F2' : '#EFF6FF',
+          accent: t.priority === 'urgent' ? '#EF4444' : '#2F5FD0',
+          target: 'tasks',
+        });
+      });
+
+    // 2. Pending items from Lists
+    (hubData?.lists || []).forEach((lst) => {
+      const pending = lst.items.filter((i) => !i.done);
+      if (pending.length > 0) {
+        slides.push({
+          id: `rem-list-${lst.id}`,
+          badge: 'LIST REMINDER',
+          title: `${lst.title}: ${pending[0].text}`,
+          subtitle: `${pending.length} pending item${pending.length > 1 ? 's' : ''} in checklist`,
+          bg: '#E0F2FE',
+          accent: '#0284C7',
+          target: 'lists',
+        });
+      }
+    });
+
+    // 3. Upcoming events from Calendar
+    (hubData?.calendar || []).slice(0, 3).forEach((evt) => {
+      slides.push({
+        id: `rem-cal-${evt.id}`,
+        badge: 'CALENDAR',
+        title: evt.title,
+        subtitle: `${evt.date} · ${evt.time} · ${evt.memberName}`,
+        bg: '#ECFDF5',
+        accent: '#059669',
+        target: 'calendar',
+      });
+    });
+
+    if (slides.length === 0) {
+      slides.push({
+        id: 'rem-empty',
+        badge: 'ALL CAUGHT UP',
+        title: 'No pending tasks or reminders',
+        subtitle: 'Tap here to assign a new family task',
+        bg: '#EFF6FF',
+        accent: '#2F5FD0',
+        target: 'tasks',
+      });
+    }
+
+    return slides;
+  }, [hubData]);
+
+  // Auto-advance dynamic sideways banner every 4.5s
+  useEffect(() => {
+    if (dynamicReminders.length <= 1) return;
+    const timer = setInterval(() => {
+      setBannerIndex((prev) => {
+        const next = (prev + 1) % dynamicReminders.length;
+        bannerScrollRef.current?.scrollTo({ x: next * bannerWidth, animated: true });
+        return next;
+      });
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [dynamicReminders.length, bannerWidth]);
+
   return (
     <View style={styles.container}>
       <ScrollView
-        ref={scrollViewRef}
         style={{ flex: 1 }}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -432,10 +513,61 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
         </View>
 
         {/* ============================================================ */}
-        {/* 0. ALL-IN-ONE FAMILY HUB GRID (12 Tools & Menus)             */}
+        {/* 0. DYNAMIC SIDEWAYS TASKS & REMINDERS BANNER CAROUSEL        */}
         {/* ============================================================ */}
-        <View style={styles.hubBannerBar}>
-          <View style={styles.hubBannerFill} />
+        <View style={styles.bannerWrap}>
+          <ScrollView
+            ref={bannerScrollRef}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            onMomentumScrollEnd={(e) => {
+              const idx = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, bannerWidth));
+              setBannerIndex(idx);
+            }}
+          >
+            {dynamicReminders.map((slide) => (
+              <TouchableOpacity
+                key={slide.id}
+                style={[styles.bannerSlide, { width: bannerWidth, backgroundColor: slide.bg, borderColor: `${slide.accent}35` }]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setActiveHubTool(slide.target);
+                }}
+                activeOpacity={0.86}
+              >
+                <View style={styles.bannerTopRow}>
+                  <View style={[styles.bannerBadge, { backgroundColor: slide.accent }]}>
+                    <Text style={styles.bannerBadgeText}>{slide.badge}</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.bannerAddPill}
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setActiveHubTool('tasks');
+                    }}
+                  >
+                    <Text style={[styles.bannerAddText, { color: slide.accent }]}>+ Task</Text>
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.bannerTitle} numberOfLines={1}>{slide.title}</Text>
+                <Text style={styles.bannerSub} numberOfLines={1}>{slide.subtitle}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+
+          {/* Pagination Dots */}
+          <View style={styles.bannerDotsRow}>
+            {dynamicReminders.map((s, idx) => (
+              <View
+                key={s.id}
+                style={[
+                  styles.bannerDot,
+                  idx === bannerIndex && styles.bannerDotActive,
+                ]}
+              />
+            ))}
+          </View>
         </View>
 
         <View style={styles.hubGrid}>
@@ -558,48 +690,16 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
               ),
             },
             {
-              key: 'map',
-              title: 'Map',
-              subtitle: 'Live family locations',
-              iconBg: '#FCE7F3',
-              stroke: '#DB2777',
-              onPress: () => onNavigateMap?.(),
+              key: 'appControl',
+              title: 'App Control',
+              subtitle: `${hubData?.kidAppControls?.[0]?.apps.filter((a) => !a.isAllowed).length ?? 0} blocked · Screen time`,
+              iconBg: '#EDE9FE',
+              stroke: '#7C3AED',
+              onPress: () => setActiveHubTool('appControl'),
               icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#DB2777" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11z" />
-                  <Circle cx="12" cy="10" r="2.5" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'messages',
-              title: 'Messages',
-              subtitle:
-                (messages?.length ?? 0) > 0
-                  ? `${messages.length} family messages`
-                  : 'No unread messages',
-              iconBg: '#F3E8FF',
-              stroke: '#9333EA',
-              onPress: () => onOpenMessages?.(),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#9333EA" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-                  <Path d="M8 10h8M8 14h5" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'family',
-              title: 'My family',
-              subtitle: `${peopleMembers.length + 1} members`,
-              iconBg: '#E0F2FE',
-              stroke: '#0284C7',
-              onPress: () => scrollViewRef.current?.scrollTo({ y: familySectionY, animated: true }),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0284C7" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                  <Circle cx="9" cy="7" r="4" />
-                  <Path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Rect x="5" y="2" width="14" height="20" rx="3" />
+                  <Path d="M12 18h.01M9 9l2 2 4-4" />
                 </Svg>
               ),
             },
@@ -648,10 +748,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
         {/* ============================================================ */}
         {/* 1. PLACES & SAFE ZONES SECTION                               */}
         {/* ============================================================ */}
-        <View
-          style={styles.sectionHeaderRow}
-          onLayout={(e) => setFamilySectionY(e.nativeEvent.layout.y)}
-        >
+        <View style={styles.sectionHeaderRow}>
           <View style={styles.sectionTitleWrap}>
             <Text style={styles.sectionTitle}>Places & Zones</Text>
             <View style={styles.countBadge}>
@@ -1579,6 +1676,19 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
             gallery={hubData.gallery}
             onClose={() => setActiveHubTool(null)}
           />
+          <AppControlModal
+            visible={activeHubTool === 'appControl'}
+            circleId={circleId || 'circle-family-1'}
+            profiles={hubData.kidAppControls || []}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <TasksModal
+            visible={activeHubTool === 'tasks'}
+            circleId={circleId || 'circle-family-1'}
+            tasks={hubData.tasks || []}
+            memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
+            onClose={() => setActiveHubTool(null)}
+          />
         </>
       )}
     </View>
@@ -2171,17 +2281,73 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: '#EF4444',
   },
-  hubBannerBar: {
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#E2E8F0',
-    overflow: 'hidden',
+  bannerWrap: {
+    gap: 8,
     marginBottom: 2,
   },
-  hubBannerFill: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#38BDF8',
+  bannerSlide: {
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1.2,
+    gap: 4,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  bannerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+  },
+  bannerBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  bannerBadgeText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 10,
+    color: '#FFFFFF',
+    letterSpacing: 0.4,
+  },
+  bannerAddPill: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  bannerAddText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 11,
+  },
+  bannerTitle: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 15.5,
+    color: '#17203A',
+  },
+  bannerSub: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12,
+    color: '#475569',
+  },
+  bannerDotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  bannerDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#CBD5E1',
+  },
+  bannerDotActive: {
+    width: 16,
+    backgroundColor: '#2F5FD0',
   },
   hubGrid: {
     flexDirection: 'row',
