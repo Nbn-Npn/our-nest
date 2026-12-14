@@ -187,6 +187,11 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
   const [isTimelineHistoryModalOpen, setIsTimelineHistoryModalOpen] = useState<boolean>(false);
   const [planDays, setPlanDays] = useState<15 | 30>(15);
   const [selectedDayIndex, setSelectedDayIndex] = useState<number>(0);
+  const [visibleRoutesLimit, setVisibleRoutesLimit] = useState<number>(10);
+
+  useEffect(() => {
+    setVisibleRoutesLimit(10);
+  }, [selectedDayIndex, member?.user_id]);
 
   // Travel History State
   const [selectedTimeRange, setSelectedTimeRange] = useState<string>('Today');
@@ -1023,9 +1028,9 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
               })}
             </ScrollView>
 
-            {/* Event Route Cards (Most Recent First) */}
+            {/* Event Route Cards (Most Recent First, max 10 initially for fast loading) */}
             <View style={styles.eventCardsStack}>
-              {eventSegments.map((seg) => {
+              {eventSegments.slice(0, visibleRoutesLimit).map((seg) => {
                 const modeBg =
                   seg.mode === 'walking' ? '#ECFDF5' : seg.mode === 'flying' ? '#F5F3FF' : '#EFF6FF';
                 const modeStroke =
@@ -1082,6 +1087,21 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
                   </View>
                 );
               })}
+
+              {eventSegments.length > visibleRoutesLimit && (
+                <TouchableOpacity
+                  style={styles.seeMoreRoutesBtn}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setVisibleRoutesLimit((prev) => prev + 10);
+                  }}
+                  activeOpacity={0.82}
+                >
+                  <Text style={styles.seeMoreRoutesText}>
+                    See More ({eventSegments.length - visibleRoutesLimit} more)
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* ============================================================ */}
@@ -2139,6 +2159,20 @@ const styles = StyleSheet.create({
     fontFamily: 'Nunito-Bold',
     fontSize: 11,
     color: '#64748B',
+  },
+  seeMoreRoutesBtn: {
+    backgroundColor: '#EFF6FF',
+    borderRadius: 16,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  seeMoreRoutesText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 13.5,
+    color: '#2F5FD0',
   },
   timelineHistoryPill: {
     fontFamily: 'Nunito-Bold',
