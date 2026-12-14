@@ -1253,8 +1253,9 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
         </Animated.View>
 
         {/* Ghost Mode Obfuscation Modal */}
+        {isGhostModalOpen && (
         <GhostModeModal
-          visible={isGhostModalOpen}
+          visible={true}
           currentSettings={ghostMode}
           onClose={() => setIsGhostModalOpen(false)}
           onSave={async (newSettings) => {
@@ -1262,10 +1263,12 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
             setIsGhostModalOpen(false);
           }}
         />
+        )}
 
         {/* Dedicated Route Playback Fullscreen Window */}
+        {isRoutePlaybackOpen && (
         <RoutePlaybackModal
-          visible={isRoutePlaybackOpen}
+          visible={true}
           member={member}
           timeRange={selectedDayBundle?.dateLabel || selectedTimeRange}
           customPoints={playbackEventPoints}
@@ -1275,52 +1278,65 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
             setPlaybackEventPoints(undefined);
           }}
         />
+        )}
 
         {/* Member Location Heat Map Modal */}
+        {isHeatmapModalOpen && (
         <MemberHeatmapModal
-          visible={isHeatmapModalOpen}
+          visible={true}
           member={member}
           onClose={() => setIsHeatmapModalOpen(false)}
         />
+        )}
 
         {/* Kids App Control & Usage Modal */}
+        {isAppControlModalOpen && (
         <AppControlModal
-          visible={isAppControlModalOpen}
+          visible={true}
           circleId={member?.circle_id || 'circle-family-1'}
           profiles={kidAppProfiles}
           initialKidName={member?.name}
           onClose={() => setIsAppControlModalOpen(false)}
         />
+        )}
 
         {/* Dedicated Emergency Listen & Speak Window */}
+        {isAudioModalOpen && (
         <EmergencyAudioModal
-          visible={isAudioModalOpen}
+          visible={true}
           mode={audioModalMode}
           member={member}
           onClose={() => setIsAudioModalOpen(false)}
         />
+        )}
 
         {/* Driving Route & Incident Map Modal (Image 1) */}
+        {isDrivingRouteModalOpen && (
         <DrivingRouteMapModal
-          visible={isDrivingRouteModalOpen}
+          visible={true}
           member={member}
           tripData={userTripToDisplay}
           onClose={() => setIsDrivingRouteModalOpen(false)}
         />
+        )}
 
         {/* Driving Report & Insights Modal (Image 2) */}
+        {isDrivingReportModalOpen && (
         <DrivingReportModal
-          visible={isDrivingReportModalOpen}
+          visible={true}
           member={member}
           onClose={() => setIsDrivingReportModalOpen(false)}
         />
+        )}
 
         {/* 15-Day Activity Timeline Modal */}
+        {isTimelineHistoryModalOpen && (
         <TimelineHistoryModal
-          visible={isTimelineHistoryModalOpen}
+          visible={true}
           member={member}
           onClose={() => setIsTimelineHistoryModalOpen(false)}
         />
+        )}
       </View>
   );
 };

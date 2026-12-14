@@ -147,8 +147,9 @@ const MainNavigation: React.FC = () => {
       )}
 
       {/* Circle Switcher Modal (Triggered by pressing Our Family ^ in TopNavBar) */}
+      {isCircleSelectorOpen && (
       <CircleSelectorModal
-        visible={isCircleSelectorOpen}
+        visible={true}
         onClose={() => setIsCircleSelectorOpen(false)}
         currentCircle={circleName || 'Our Family'}
         circles={userCircles.map((c) => ({
@@ -228,10 +229,12 @@ const MainNavigation: React.FC = () => {
           });
         }}
       />
+      )}
 
       {/* Member Detail Window (When opened from Circle page list: person or pet - Opens directly expanded) */}
+      {!!selectedCircleMember && (
       <MemberDetailModal
-        visible={!!selectedCircleMember}
+        visible={true}
         member={selectedCircleMember}
         initialExpanded={true}
         onClose={() => {
@@ -244,32 +247,39 @@ const MainNavigation: React.FC = () => {
           setActiveTab('map');
         }}
       />
+      )}
 
       {/* User Profile / Family Modal */}
+      {isProfileOpen && (
       <ProfileModal
-        visible={isProfileOpen}
+        visible={true}
         onClose={() => setIsProfileOpen(false)}
         userName={userProfile.name}
         userRole={userProfile.role}
         memberCount={4}
         onReplayOnboarding={() => setShowOnboarding(true)}
       />
+      )}
 
       {/* Inbox & Notifications Modal */}
+      {isInboxOpen && (
       <InboxModal
-        visible={isInboxOpen}
+        visible={true}
         onClose={() => setIsInboxOpen(false)}
       />
+      )}
 
       {/* First-Time User Onboarding & Auth Flow */}
+      {showOnboarding && (
       <OnboardingFlow
-        visible={showOnboarding}
+        visible={true}
         onComplete={async () => {
           await AsyncStorage.setItem('safefamily_onboarded_v1', 'true');
           setShowOnboarding(false);
           setActiveTab('map');
         }}
       />
+      )}
     </SafeAreaView>
   );
 };
