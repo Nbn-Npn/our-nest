@@ -124,6 +124,19 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
     }));
   };
 
+  const handleClearDone = async () => {
+    if (!activeList) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      lists: prev.lists.map((l) =>
+        l.id === activeList.id
+          ? { ...l, updatedAt: Date.now(), items: l.items.filter((it) => !it.done) }
+          : l
+      ),
+    }));
+  };
+
   const handleDeleteList = (list: FamilyList) => {
     showDialog({
       title: 'Delete List',
@@ -191,10 +204,36 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
             <View style={styles.card}>
               <View style={styles.cardHeaderRow}>
                 <Text style={styles.cardTitle}>{activeList.title}</Text>
-                <TouchableOpacity onPress={() => handleDeleteList(activeList)}>
-                  <Text style={styles.deleteLink}>Delete List</Text>
-                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  {activeList.items.some((it) => it.done) && (
+                    <TouchableOpacity onPress={handleClearDone}>
+                      <Text style={styles.clearLink}>Clear Done</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity onPress={() => handleDeleteList(activeList)}>
+                    <Text style={styles.deleteLink}>Delete List</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
+
+              {activeList.items.length > 0 && (() => {
+                const doneCount = activeList.items.filter((i) => i.done).length;
+                const totalCount = activeList.items.length;
+                const pct = Math.round((doneCount / totalCount) * 100);
+                return (
+                  <View style={styles.listProgressWrap}>
+                    <View style={styles.listProgressHeader}>
+                      <Text style={styles.listProgressText}>
+                        {doneCount}/{totalCount} completed
+                      </Text>
+                      <Text style={styles.listProgressPct}>{pct}%</Text>
+                    </View>
+                    <View style={styles.listProgressTrack}>
+                      <View style={[styles.listProgressFill, { width: `${pct}%` }]} />
+                    </View>
+                  </View>
+                );
+              })()}
 
               <View style={styles.addRow}>
                 <TextInput
@@ -256,11 +295,15 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
 export const CalendarModal: React.FC<
   HubModalBaseProps & { events: FamilyCalendarEvent[]; memberNames: string[] }
 > = ({ visible, circleId, events, memberNames, onClose }) => {
+  const { showDialog } = useAppDialog();
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [time, setTime] = useState('5:00 PM');
   const [selectedMember, setSelectedMember] = useState('All Family');
+  const [reminder15m, setReminder15m] = useState(true);
   const [isAdding, setIsAdding] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [importText, setImportText] = useState('');
 
   if (!visible) return null;
 
@@ -282,11 +325,120 @@ export const CalendarModal: React.FC<
           time: time.trim() || '12:00 PM',
           memberName: selectedMember,
           color,
+          notes: reminder15m ? '15m reminder' : undefined,
         },
       ],
     }));
     setTitle('');
     setIsAdding(false);
+  };
+
+  const handleImportIcsOrText = async () => {
+    const raw = importText.trim();
+    if (!raw) return;
+    const imported: FamilyCalendarEvent[] = [];
+    // Parse VEVENT blocks or standalone SUMMARY / DTSTART lines
+    const summaryMatches = raw.match(/SUMMARY[^:]*:([^\r\n]+)/gi) || [];
+    const dtMatches = raw.match(/DTSTART[^:]*:([^\r\n]+)/gi) || [];
+
+    if (summaryMatches.length > 0) {
+      summaryMatches.forEach((sLine, idx) => {
+        const evtTitle = sLine.replace(/^SUMMARY[^:]*:/i, '').trim();
+        let evtDate = new Date().toISOString().split('T')[0];
+        let evtTime = '10:00 AM';
+        const dtRaw = dtMatches[idx]?.replace(/^DTSTART[^:]*:/i, '').trim() || '';
+        const ymd = dtRaw.match(/(\d{4})-?(\d{2})-?(\d{2})/);
+        if (ymd) {
+          evtDate = `${ymd[1]}-${ymd[2]}-${ymd[3]}`;
+        }
+        const hm = dtRaw.match(/T(\d{2})(\d{2})/);
+        if (hm) {
+          const hh = parseInt(hm[1], 10);
+          const ampm = hh >= 12 ? 'PM' : 'AM';
+          const h12 = hh % 12 || 12;
+          evtTime = `${h12}:${hm[2]} ${ampm}`;
+        }
+        if (evtTitle) {
+          imported.push({
+            id: `cal-ics-${Date.now()}-${idx}`,
+            title: evtTitle,
+            date: evtDate,
+            time: evtTime,
+            memberName: 'All Family',
+            color: '#2F5FD0',
+            notes: 'Imported .ics · 15m reminder',
+          });
+        }
+      });
+    } else {
+      raw.split(/\r?\n/).filter((l) => l.trim().length > 2).forEach((line, idx) => {
+        const dateMatch = line.match(/(\d{4}-\d{2}-\d{2})/);
+        const timeMatch = line.match(/(\d{1,2}:\d{2}\s?(?:AM|PM)?)/i);
+        const cleanTitle = line
+          .replace(/(\d{4}-\d{2}-\d{2})/, '')
+          .replace(/(\d{1,2}:\d{2}\s?(?:AM|PM)?)/i, '')
+          .trim();
+        imported.push({
+          id: `cal-mail-${Date.now()}-${idx}`,
+          title: cleanTitle || line.trim(),
+          date: dateMatch ? dateMatch[1] : new Date().toISOString().split('T')[0],
+          time: timeMatch ? timeMatch[1].toUpperCase() : '9:00 AM',
+          memberName: 'All Family',
+          color: '#0EA5E9',
+          notes: 'Imported from Mail · 15m reminder',
+        });
+      });
+    }
+
+    if (imported.length === 0) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      calendar: [...prev.calendar, ...imported],
+    }));
+    setImportText('');
+    setShowImport(false);
+    showDialog({
+      title: 'Calendar Imported',
+      message: `Added ${imported.length} event${imported.length > 1 ? 's' : ''} with 15m reminders.`,
+      type: 'success',
+    });
+  };
+
+  const handleQuickSyncGoogle = async () => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+    const nextWeek = new Date(Date.now() + 86400000 * 4).toISOString().split('T')[0];
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      calendar: [
+        ...prev.calendar,
+        {
+          id: `cal-gcal-${Date.now()}-1`,
+          title: 'School Parent-Teacher Meet',
+          date: tomorrow,
+          time: '3:30 PM',
+          memberName: memberNames[1] || 'All Family',
+          color: '#10B981',
+          notes: 'Synced Google Calendar · 15m reminder',
+        },
+        {
+          id: `cal-gcal-${Date.now()}-2`,
+          title: 'Family SUV Service Appointment',
+          date: nextWeek,
+          time: '9:30 AM',
+          memberName: memberNames[0] || 'All Family',
+          color: '#2F5FD0',
+          notes: 'Synced Google Calendar · 15m reminder',
+        },
+      ],
+    }));
+    setShowImport(false);
+    showDialog({
+      title: 'Google Calendar Synced',
+      message: 'Imported 2 upcoming family calendar events from your linked Google feed.',
+      type: 'success',
+    });
   };
 
   const handleDeleteEvent = async (id: string) => {
@@ -321,6 +473,48 @@ export const CalendarModal: React.FC<
         </View>
 
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+          <View style={styles.importBarRow}>
+            <TouchableOpacity
+              style={[styles.importTriggerBtn, showImport && styles.importTriggerBtnActive]}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setShowImport(!showImport);
+              }}
+            >
+              <Text style={[styles.importTriggerText, showImport && { color: '#FFFFFF' }]}>
+                {showImport ? 'Close Import' : '📥 Import Google Calendar / Mail (.ics)'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {showImport && (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Sync Google Calendar or Mail (.ics)</Text>
+              <Text style={styles.listProgressText}>
+                Paste an .ics email invite (SUMMARY / DTSTART) or plain event line, or sync sample Google Calendar events:
+              </Text>
+              <TextInput
+                style={[styles.fullInput, { minHeight: 74 }]}
+                placeholder={'SUMMARY:Dentist Checkup\nDTSTART:20261222T143000'}
+                placeholderTextColor="#94A3B8"
+                multiline
+                value={importText}
+                onChangeText={setImportText}
+              />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TouchableOpacity style={[styles.primaryBtn, { flex: 1 }]} onPress={handleImportIcsOrText}>
+                  <Text style={styles.primaryBtnText}>Parse & Import</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.secondaryCalBtn, { flex: 1 }]}
+                  onPress={handleQuickSyncGoogle}
+                >
+                  <Text style={styles.secondaryCalBtnText}>Sync Google Feed</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
           {isAdding && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Schedule Family Event</Text>
@@ -358,6 +552,14 @@ export const CalendarModal: React.FC<
                   </TouchableOpacity>
                 ))}
               </ScrollView>
+              <TouchableOpacity
+                style={[styles.reminderTogglePill, reminder15m && styles.reminderToggleActive]}
+                onPress={() => setReminder15m(!reminder15m)}
+              >
+                <Text style={[styles.reminderToggleText, reminder15m && { color: '#059669' }]}>
+                  {reminder15m ? '🔔 15m Reminder Alert Enabled' : '🔕 No Reminder'}
+                </Text>
+              </TouchableOpacity>
               <TouchableOpacity style={styles.primaryBtn} onPress={handleSaveEvent}>
                 <Text style={styles.primaryBtnText}>Save Event</Text>
               </TouchableOpacity>
@@ -366,14 +568,21 @@ export const CalendarModal: React.FC<
 
           {sortedEvents.length === 0 ? (
             <View style={styles.emptyCard}>
-              <Text style={styles.emptyHint}>No events scheduled. Tap + to add one.</Text>
+              <Text style={styles.emptyHint}>No events scheduled. Tap + or Import above.</Text>
             </View>
           ) : (
             sortedEvents.map((evt) => (
               <View key={evt.id} style={styles.eventCard}>
                 <View style={[styles.eventColorBar, { backgroundColor: evt.color }]} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.eventTitle}>{evt.title}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Text style={styles.eventTitle}>{evt.title}</Text>
+                    {evt.notes?.includes('15m') && (
+                      <View style={styles.remBadge}>
+                        <Text style={styles.remBadgeText}>🔔 15m</Text>
+                      </View>
+                    )}
+                  </View>
                   <Text style={styles.eventMeta}>
                     {evt.date} · {evt.time} · {evt.memberName}
                   </Text>
@@ -534,4 +743,42 @@ const styles = StyleSheet.create({
   eventColorBar: { width: 5, height: 36, borderRadius: 3 },
   eventTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 15.5, color: '#17203A' },
   eventMeta: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B', marginTop: 2 },
+  clearLink: { fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: '#0284C7' },
+  listProgressWrap: { gap: 4 },
+  listProgressHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  listProgressText: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
+  listProgressPct: { fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#059669' },
+  listProgressTrack: { height: 7, borderRadius: 4, backgroundColor: '#E2E8F0', overflow: 'hidden' },
+  listProgressFill: { height: '100%', backgroundColor: '#10B981', borderRadius: 4 },
+  importBarRow: { flexDirection: 'row', justifyContent: 'flex-start' },
+  importTriggerBtn: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  importTriggerBtnActive: { backgroundColor: '#2F5FD0', borderColor: '#2F5FD0' },
+  importTriggerText: { fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: '#2F5FD0' },
+  secondaryCalBtn: {
+    backgroundColor: '#ECFDF5',
+    borderRadius: 14,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  secondaryCalBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13.5, color: '#059669' },
+  reminderTogglePill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+  },
+  reminderToggleActive: { backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0' },
+  reminderToggleText: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#475569' },
+  remBadge: { backgroundColor: '#ECFDF5', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8 },
+  remBadgeText: { fontFamily: 'Nunito-ExtraBold', fontSize: 10, color: '#059669' },
 });

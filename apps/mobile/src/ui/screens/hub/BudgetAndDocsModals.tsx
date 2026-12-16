@@ -10,6 +10,7 @@ import {
   Platform,
   StatusBar,
   Image,
+  Share,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
@@ -43,6 +44,7 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
   const [amount, setAmount] = useState('');
   const [type, setType] = useState<'expense' | 'income'>('expense');
   const [category, setCategory] = useState('Food');
+  const [txFilter, setTxFilter] = useState<'all' | 'expense' | 'income'>('all');
   const [isAdding, setIsAdding] = useState(false);
 
   if (!visible) return null;
@@ -55,6 +57,21 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
     .reduce((acc, t) => acc + t.amount, 0);
   const remaining = Math.max(0, budget.monthlyLimit + totalIncome - totalSpent);
   const pct = Math.min(100, Math.round((totalSpent / Math.max(1, budget.monthlyLimit)) * 100));
+
+  const categoryMap: Record<string, number> = {};
+  budget.transactions
+    .filter((t) => t.type === 'expense')
+    .forEach((t) => {
+      const cat = t.category || 'Other';
+      categoryMap[cat] = (categoryMap[cat] || 0) + t.amount;
+    });
+  const topCategories = Object.entries(categoryMap)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4);
+
+  const visibleTransactions = budget.transactions.filter(
+    (tx) => txFilter === 'all' || tx.type === txFilter
+  );
 
   const handleEditLimit = () => {
     showDialog({
@@ -169,6 +186,43 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
               <Text style={styles.statSmall}>Spent: ${totalSpent.toFixed(2)}</Text>
               <Text style={styles.statSmall}>Added Income: ${totalIncome.toFixed(2)}</Text>
             </View>
+
+            {topCategories.length > 0 && (
+              <View style={styles.catBreakWrap}>
+                <Text style={styles.catBreakTitle}>Top Spending Categories</Text>
+                {topCategories.map(([catName, catAmt]) => {
+                  const sharePct = Math.min(100, Math.round((catAmt / Math.max(1, totalSpent)) * 100));
+                  return (
+                    <View key={catName} style={styles.catRow}>
+                      <View style={styles.catLabelRow}>
+                        <Text style={styles.catNameText}>{catName}</Text>
+                        <Text style={styles.catAmtText}>${catAmt.toFixed(0)} ({sharePct}%)</Text>
+                      </View>
+                      <View style={styles.catTrack}>
+                        <View style={[styles.catFill, { width: `${sharePct}%` }]} />
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+
+          {/* Filter Pills */}
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {([
+              { id: 'all', label: 'All Entries' },
+              { id: 'expense', label: 'Expenses' },
+              { id: 'income', label: 'Income' },
+            ] as const).map((f) => (
+              <TouchableOpacity
+                key={f.id}
+                style={[styles.chip, txFilter === f.id && styles.chipActive]}
+                onPress={() => setTxFilter(f.id)}
+              >
+                <Text style={[styles.chipText, txFilter === f.id && styles.chipTextActive]}>{f.label}</Text>
+              </TouchableOpacity>
+            ))}
           </View>
 
           {isAdding && (
@@ -217,7 +271,7 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
             </View>
           )}
 
-          {budget.transactions.map((tx) => (
+          {visibleTransactions.map((tx) => (
             <View key={tx.id} style={styles.rowCard}>
               <View style={[styles.txDot, { backgroundColor: tx.type === 'expense' ? '#FEE2E2' : '#ECFDF5' }]}>
                 <Text style={{ fontSize: 14, color: tx.type === 'expense' ? '#EF4444' : '#10B981', fontFamily: 'Fredoka-Bold' }}>
@@ -259,8 +313,31 @@ export const DocumentsModal: React.FC<HubModalBaseProps & { documents: FamilyDoc
   const [category, setCategory] = useState<FamilyDocument['category']>('ID');
   const [imageUri, setImageUri] = useState<string | undefined>(undefined);
   const [isAdding, setIsAdding] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [catFilter, setCatFilter] = useState<'All' | FamilyDocument['category']>('All');
 
   if (!visible) return null;
+
+  const filteredDocs = documents.filter((doc) => {
+    const matchesCat = catFilter === 'All' || doc.category === catFilter;
+    const q = searchQuery.trim().toLowerCase();
+    const matchesQuery =
+      !q ||
+      doc.title.toLowerCase().includes(q) ||
+      doc.notes.toLowerCase().includes(q) ||
+      doc.category.toLowerCase().includes(q);
+    return matchesCat && matchesQuery;
+  });
+
+  const handleShareDoc = async (doc: FamilyDocument) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      await Share.share({
+        title: doc.title,
+        message: `${doc.title} (${doc.category})\n${doc.notes ? doc.notes + '\n' : ''}Shared from OUR NEST Vault`,
+      });
+    } catch {}
+  };
 
   const handlePickPhoto = async () => {
     try {
@@ -330,6 +407,25 @@ export const DocumentsModal: React.FC<HubModalBaseProps & { documents: FamilyDoc
         </View>
 
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+          <TextInput
+            style={styles.fullInput}
+            placeholder="Search documents by title, policy or notes..."
+            placeholderTextColor="#94A3B8"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+          />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {(['All', 'ID', 'Medical', 'Insurance', 'School', 'Other'] as const).map((cat) => (
+              <TouchableOpacity
+                key={cat}
+                style={[styles.chip, catFilter === cat && styles.chipActive]}
+                onPress={() => setCatFilter(cat)}
+              >
+                <Text style={[styles.chipText, catFilter === cat && styles.chipTextActive]}>{cat}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+
           {isAdding && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Store Important Document</Text>
@@ -370,22 +466,29 @@ export const DocumentsModal: React.FC<HubModalBaseProps & { documents: FamilyDoc
             </View>
           )}
 
-          {documents.length === 0 ? (
+          {filteredDocs.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyHint}>
-                Store passports, medical cards, insurance & school docs safely for your family.
+                {documents.length === 0
+                  ? 'Store passports, medical cards, insurance & school docs safely for your family.'
+                  : 'No documents match your filter.'}
               </Text>
             </View>
           ) : (
-            documents.map((doc) => (
+            filteredDocs.map((doc) => (
               <View key={doc.id} style={styles.card}>
                 <View style={styles.cardHeaderRow}>
                   <View style={styles.docCatPill}>
                     <Text style={styles.docCatText}>{doc.category}</Text>
                   </View>
-                  <TouchableOpacity onPress={() => handleDeleteDoc(doc.id)}>
-                    <Text style={styles.deleteLink}>Remove</Text>
-                  </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                    <TouchableOpacity onPress={() => handleShareDoc(doc)}>
+                      <Text style={styles.shareLink}>Share</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => handleDeleteDoc(doc.id)}>
+                      <Text style={styles.deleteLink}>Remove</Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
                 <Text style={styles.rowTitle}>{doc.title}</Text>
                 {!!doc.notes && <Text style={styles.rowSub}>{doc.notes}</Text>}
@@ -498,6 +601,15 @@ const styles = StyleSheet.create({
   },
   emptyHint: { fontFamily: 'Nunito-Bold', fontSize: 13.5, color: '#64748B', textAlign: 'center' },
   deleteLink: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#EF4444' },
+  shareLink: { fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: '#2F5FD0' },
+  catBreakWrap: { marginTop: 4, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9', gap: 8 },
+  catBreakTitle: { fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#475569' },
+  catRow: { gap: 4 },
+  catLabelRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  catNameText: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#17203A' },
+  catAmtText: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
+  catTrack: { height: 6, borderRadius: 3, backgroundColor: '#F1F5F9', overflow: 'hidden' },
+  catFill: { height: '100%', backgroundColor: '#2F5FD0', borderRadius: 3 },
   docCatPill: { backgroundColor: '#E0E7FF', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10 },
   docCatText: { fontFamily: 'Nunito-ExtraBold', fontSize: 11, color: '#4338CA' },
   metaFooter: { fontFamily: 'Nunito-Bold', fontSize: 11, color: '#94A3B8' },

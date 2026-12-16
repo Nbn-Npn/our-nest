@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useRef, ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useState, useRef, useMemo, ReactNode } from 'react';
 import { Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -726,9 +726,26 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       ).catch(() => {});
     };
 
+    let lastUiPingLat = 0;
+    let lastUiPingLng = 0;
+    let lastUiPingTime = 0;
+
     const locEngine = LocationEngine.getInstance();
     locEngine.init(deviceId, circleId, (ping) => {
-      setCurrentLocation(ping);
+      const now = ping.timestamp_epoch_ms || Date.now();
+      MotionManager.getInstance().updateGpsSample(ping.speed_mps || 0, ping.altitude_meters || 0);
+
+      // Throttle React context state updates to prevent UI re-render storms while stationary
+      const movedFromUi =
+        lastUiPingLat !== 0
+          ? getHaversineDistance(lastUiPingLat, lastUiPingLng, ping.latitude, ping.longitude)
+          : 999;
+      if (movedFromUi >= 8 || now - lastUiPingTime >= 5000) {
+        lastUiPingLat = ping.latitude;
+        lastUiPingLng = ping.longitude;
+        lastUiPingTime = now;
+        setCurrentLocation(ping);
+      }
       telemetry.sendLocationPing(ping);
 
       // TravelTrackingService handles breadcrumbs, driving telematics with route points, offline queueing
@@ -739,7 +756,6 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       // Real-Time Driving Telematics Engine
       const speedMps = ping.speed_mps || 0;
       const isVehicleSpeed = speedMps > 4.5; // > ~10 mph (16 km/h)
-      const now = ping.timestamp_epoch_ms || Date.now();
 
       if (isVehicleSpeed) {
         if (!liveTripRef.current.isActive) {
@@ -1408,62 +1424,89 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     AntiTamperManager.getInstance().triggerLastGaspDispatch(code);
   };
 
+  const contextValue = useMemo(
+    () => ({
+      deviceId,
+      circleId,
+      circleName,
+      userCircles,
+      switchCircle,
+      createCircle,
+      joinCircle,
+      updateCircleName,
+      deleteCurrentCircle,
+      alerts,
+      dismissAlert,
+      publishAlert,
+      messages,
+      sendMessage,
+      logTimelineEvent,
+      userRole,
+      currentMotionState,
+      currentLocation,
+      telemetryLatencyMs,
+      latestTrip,
+      activeTrip,
+      simulateDrivingTest,
+      userProfile,
+      updateUserProfile,
+      settings,
+      updateSettings,
+      locationPermission,
+      requestLocationPermission,
+      openAppSettings,
+      ghostMode,
+      setGhostMode,
+      members,
+      geofences,
+      addGeofence,
+      updateGeofence,
+      toggleGeofence,
+      deleteGeofence,
+      isCrashAlarmActive,
+      crashFeatures,
+      isSOSActive,
+      isAmbientAudioStreaming,
+      activeTamperAlert,
+      triggerSOS,
+      cancelSOS,
+      cancelCrashAlarm,
+      confirmCrashSOS,
+      triggerParentVoiceOverride,
+      startAmbientAudio,
+      stopAmbientAudio,
+      simulateMotionChange,
+      simulateTamperEvent,
+    }),
+    [
+      deviceId,
+      circleId,
+      circleName,
+      userCircles,
+      alerts,
+      messages,
+      userRole,
+      currentMotionState,
+      currentLocation,
+      telemetryLatencyMs,
+      latestTrip,
+      activeTrip,
+      userProfile,
+      settings,
+      locationPermission,
+      ghostMode,
+      members,
+      geofences,
+      isCrashAlarmActive,
+      crashFeatures,
+      isSOSActive,
+      isAmbientAudioStreaming,
+      activeTamperAlert,
+    ]
+  );
+
   return (
-    <GuardianContext.Provider
-      value={{
-        deviceId,
-        circleId,
-        circleName,
-        userCircles,
-        switchCircle,
-        createCircle,
-        joinCircle,
-        updateCircleName,
-        deleteCurrentCircle,
-        alerts,
-        dismissAlert,
-        publishAlert,
-        messages,
-        sendMessage,
-        logTimelineEvent,
-        userRole,
-        currentMotionState,
-        currentLocation,
-        telemetryLatencyMs,
-        latestTrip,
-        activeTrip,
-        simulateDrivingTest,
-        userProfile,
-        updateUserProfile,
-        settings,
-        updateSettings,
-        locationPermission,
-        requestLocationPermission,
-        openAppSettings,
-        ghostMode,
-        setGhostMode,
-        members,
-        geofences,
-        addGeofence,
-        updateGeofence,
-        toggleGeofence,
-        deleteGeofence,
-        isCrashAlarmActive,
-        crashFeatures,
-        isSOSActive,
-        isAmbientAudioStreaming,
-        activeTamperAlert,
-        triggerSOS,
-        cancelSOS,
-        cancelCrashAlarm,
-        confirmCrashSOS,
-        triggerParentVoiceOverride,
-        startAmbientAudio,
-        stopAmbientAudio,
-        simulateMotionChange,
-        simulateTamperEvent,
-      }}
-    >
+    <GuardianContext.Provider value={contextValue}>
       {children}
     </GuardianContext.Provider>
   );

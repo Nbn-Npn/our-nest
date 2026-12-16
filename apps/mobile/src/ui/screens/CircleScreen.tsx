@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,16 +11,21 @@ import {
   Platform,
   Share,
   Switch,
-  Image,
-  Dimensions,
 } from 'react-native';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useGuardian } from '../../context/GuardianContext';
-import { GeofenceZone, CircleMember, UserRole, MotionState, getFamilyRoleTitle } from '../../types';
+import { GeofenceZone, CircleMember, UserRole, MotionState } from '../../types';
 import { useAppDialog } from '../components/AppDialog';
+import { DynamicTaskBanner } from '../components/DynamicTaskBanner';
 import { DeviceDetailModal } from './DeviceDetailModal';
 import { FamilyHubService, CircleHubData } from '../../core/FamilyHubService';
+import {
+  CirclePeopleModal,
+  CirclePlacesModal,
+  CircleDevicesModal,
+  CirclePetsModal,
+} from './hub/CircleCoreModals';
 import { ListsModal, CalendarModal } from './hub/ListsAndCalendarModals';
 import { BudgetModal, DocumentsModal } from './hub/BudgetAndDocsModals';
 import { SpecialDaysModal, MealsModal } from './hub/SpecialDaysAndMealsModals';
@@ -113,18 +118,29 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
     updateSettings,
     triggerParentVoiceOverride,
     startAmbientAudio,
-    simulateTamperEvent,
   } = useGuardian();
 
   const { showDialog } = useAppDialog();
-  const bannerScrollRef = useRef<ScrollView | null>(null);
-  const [bannerIndex, setBannerIndex] = useState(0);
-  const bannerWidth = Dimensions.get('window').width - 32;
 
   // All-in-One Family Hub State
   const [hubData, setHubData] = useState<CircleHubData | null>(null);
   const [activeHubTool, setActiveHubTool] = useState<
-    null | 'lists' | 'calendar' | 'budget' | 'documents' | 'specialDays' | 'meals' | 'timetable' | 'recipes' | 'gallery' | 'appControl' | 'tasks'
+    | null
+    | 'people'
+    | 'places'
+    | 'devices'
+    | 'pets'
+    | 'lists'
+    | 'calendar'
+    | 'budget'
+    | 'documents'
+    | 'specialDays'
+    | 'meals'
+    | 'timetable'
+    | 'recipes'
+    | 'gallery'
+    | 'appControl'
+    | 'tasks'
   >(null);
 
   useEffect(() => {
@@ -365,116 +381,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
   // Separate people from pets
   const peopleMembers = members.filter((m) => m.role !== UserRole.PET_TRACKER && !m.name.toLowerCase().includes('biscuit'));
   const petMembers = members.filter((m) => m.role === UserRole.PET_TRACKER || m.name.toLowerCase().includes('biscuit'));
-
-  const getPlaceIcon = (name: string, color: string) => {
-    const n = name.toLowerCase();
-    if (n.includes('home') || n.includes('sanctuary')) {
-      return (
-        <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-          <Path d="M3 11 12 4l9 7" />
-          <Path d="M5 10v10h14V10" />
-        </Svg>
-      );
-    }
-    if (n.includes('school') || n.includes('college') || n.includes('academy')) {
-      return (
-        <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-          <Path d="M3 10 12 5l9 5-9 5z" />
-          <Path d="M7 12.5V17c2.5 2 7.5 2 10 0v-4.5" />
-        </Svg>
-      );
-    }
-    return (
-      <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-        <Path d="M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11z" />
-        <Circle cx="12" cy="10" r="2.5" />
-      </Svg>
-    );
-  };
-
-  // Dynamic sideways-scrolling Tasks & Reminders aggregated from Tasks, Lists & Calendar
-  const dynamicReminders = useMemo(() => {
-    const slides: {
-      id: string;
-      badge: string;
-      title: string;
-      subtitle: string;
-      bg: string;
-      accent: string;
-      target: 'tasks' | 'lists' | 'calendar';
-    }[] = [];
-
-    // 1. Directly assigned tasks
-    (hubData?.tasks || [])
-      .filter((t) => !t.done)
-      .forEach((t) => {
-        slides.push({
-          id: `rem-task-${t.id}`,
-          badge: t.priority === 'urgent' ? 'URGENT TASK' : 'TASK',
-          title: t.title,
-          subtitle: `Assigned to ${t.assignedTo} · ${t.dueTime}`,
-          bg: t.priority === 'urgent' ? '#FEF2F2' : '#EFF6FF',
-          accent: t.priority === 'urgent' ? '#EF4444' : '#2F5FD0',
-          target: 'tasks',
-        });
-      });
-
-    // 2. Pending items from Lists
-    (hubData?.lists || []).forEach((lst) => {
-      const pending = lst.items.filter((i) => !i.done);
-      if (pending.length > 0) {
-        slides.push({
-          id: `rem-list-${lst.id}`,
-          badge: 'LIST REMINDER',
-          title: `${lst.title}: ${pending[0].text}`,
-          subtitle: `${pending.length} pending item${pending.length > 1 ? 's' : ''} in checklist`,
-          bg: '#E0F2FE',
-          accent: '#0284C7',
-          target: 'lists',
-        });
-      }
-    });
-
-    // 3. Upcoming events from Calendar
-    (hubData?.calendar || []).slice(0, 3).forEach((evt) => {
-      slides.push({
-        id: `rem-cal-${evt.id}`,
-        badge: 'CALENDAR',
-        title: evt.title,
-        subtitle: `${evt.date} · ${evt.time} · ${evt.memberName}`,
-        bg: '#ECFDF5',
-        accent: '#059669',
-        target: 'calendar',
-      });
-    });
-
-    if (slides.length === 0) {
-      slides.push({
-        id: 'rem-empty',
-        badge: 'ALL CAUGHT UP',
-        title: 'No pending tasks or reminders',
-        subtitle: 'Tap here to assign a new family task',
-        bg: '#EFF6FF',
-        accent: '#2F5FD0',
-        target: 'tasks',
-      });
-    }
-
-    return slides;
-  }, [hubData]);
-
-  // Auto-advance dynamic sideways banner every 4.5s
-  useEffect(() => {
-    if (dynamicReminders.length <= 1) return;
-    const timer = setInterval(() => {
-      setBannerIndex((prev) => {
-        const next = (prev + 1) % dynamicReminders.length;
-        bannerScrollRef.current?.scrollTo({ x: next * bannerWidth, animated: true });
-        return next;
-      });
-    }, 4500);
-    return () => clearInterval(timer);
-  }, [dynamicReminders.length, bannerWidth]);
+  const activePlacesCount = geofences.filter((g) => g.is_active !== false).length;
 
   return (
     <View style={styles.container}>
@@ -490,9 +397,6 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>{circleName || 'Our Family'}</Text>
-            <Text style={styles.subtitle}>
-              Family organizer, schedules, shared hub & live safety safeguards.
-            </Text>
           </View>
 
           <TouchableOpacity
@@ -513,61 +417,72 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
         </View>
 
         {/* ============================================================ */}
-        {/* 0. DYNAMIC SIDEWAYS TASKS & REMINDERS BANNER CAROUSEL        */}
+        {/* 0. LARGER DYNAMIC SIDEWAYS TASKS & REMINDERS BANNER          */}
         {/* ============================================================ */}
-        <View style={styles.bannerWrap}>
-          <ScrollView
-            ref={bannerScrollRef}
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            onMomentumScrollEnd={(e) => {
-              const idx = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, bannerWidth));
-              setBannerIndex(idx);
-            }}
-          >
-            {dynamicReminders.map((slide) => (
-              <TouchableOpacity
-                key={slide.id}
-                style={[styles.bannerSlide, { width: bannerWidth, backgroundColor: slide.bg, borderColor: `${slide.accent}35` }]}
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setActiveHubTool(slide.target);
-                }}
-                activeOpacity={0.86}
-              >
-                <View style={styles.bannerTopRow}>
-                  <View style={[styles.bannerBadge, { backgroundColor: slide.accent }]}>
-                    <Text style={styles.bannerBadgeText}>{slide.badge}</Text>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.bannerAddPill}
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      setActiveHubTool('tasks');
-                    }}
-                  >
-                    <Text style={[styles.bannerAddText, { color: slide.accent }]}>+ Task</Text>
-                  </TouchableOpacity>
-                </View>
-                <Text style={styles.bannerTitle} numberOfLines={1}>{slide.title}</Text>
-                <Text style={styles.bannerSub} numberOfLines={1}>{slide.subtitle}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+        <DynamicTaskBanner
+          hubData={hubData}
+          onOpenTool={(tool) => setActiveHubTool(tool)}
+        />
 
-          {/* Pagination Dots */}
-          <View style={styles.bannerDotsRow}>
-            {dynamicReminders.map((s, idx) => (
-              <View
-                key={s.id}
-                style={[
-                  styles.bannerDot,
-                  idx === bannerIndex && styles.bannerDotActive,
-                ]}
-              />
-            ))}
-          </View>
+        {/* ============================================================ */}
+        {/* 1. FEATURED PRIORITY BLOCKS: PEOPLE & PLACES                 */}
+        {/* ============================================================ */}
+        <View style={styles.featuredRow}>
+          <TouchableOpacity
+            style={[styles.featuredCard, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setActiveHubTool('people');
+            }}
+            activeOpacity={0.84}
+          >
+            <View style={styles.featuredTopRow}>
+              <View style={[styles.featuredBadge, { backgroundColor: '#2F5FD0' }]}>
+                <Text style={styles.featuredBadgeText}>CORE</Text>
+              </View>
+              <View style={[styles.featuredIconCircle, { backgroundColor: '#DBEAFE' }]}>
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <Circle cx="9" cy="7" r="4" />
+                  <Path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                  <Path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                </Svg>
+              </View>
+            </View>
+            <View>
+              <Text style={styles.featuredTitle}>People</Text>
+              <Text style={[styles.featuredSub, { color: '#1E40AF' }]}>
+                {peopleMembers.length + 1} circle members
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.featuredCard, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setActiveHubTool('places');
+            }}
+            activeOpacity={0.84}
+          >
+            <View style={styles.featuredTopRow}>
+              <View style={[styles.featuredBadge, { backgroundColor: '#059669' }]}>
+                <Text style={styles.featuredBadgeText}>ZONES</Text>
+              </View>
+              <View style={[styles.featuredIconCircle, { backgroundColor: '#D1FAE5' }]}>
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11z" />
+                  <Circle cx="12" cy="10" r="2.5" />
+                </Svg>
+              </View>
+            </View>
+            <View>
+              <Text style={styles.featuredTitle}>Places</Text>
+              <Text style={[styles.featuredSub, { color: '#065F46' }]}>
+                {activePlacesCount} of {geofences.length} active
+              </Text>
+            </View>
+          </TouchableOpacity>
         </View>
 
         <View style={styles.hubGrid}>
@@ -720,6 +635,36 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
                 </Svg>
               ),
             },
+            {
+              key: 'devices',
+              title: 'Devices',
+              subtitle: `${devices.length} connected`,
+              iconBg: '#E0E7FF',
+              stroke: '#4F46E5',
+              onPress: () => setActiveHubTool('devices'),
+              icon: (
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#4F46E5" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Rect x="7" y="6" width="10" height="12" rx="3" />
+                  <Path d="M9 2h6v4H9zM9 18h6v4H9z" />
+                </Svg>
+              ),
+            },
+            {
+              key: 'pets',
+              title: 'Pets',
+              subtitle: `${petMembers.length} GPS collar${petMembers.length === 1 ? '' : 's'}`,
+              iconBg: '#D1FAE5',
+              stroke: '#059669',
+              onPress: () => setActiveHubTool('pets'),
+              icon: (
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Circle cx="11" cy="4" r="2" />
+                  <Circle cx="18" cy="8" r="2" />
+                  <Circle cx="20" cy="16" r="2" />
+                  <Path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z" />
+                </Svg>
+              ),
+            },
           ].map((tile) => (
             <TouchableOpacity
               key={tile.key}
@@ -743,449 +688,6 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
               </View>
             </TouchableOpacity>
           ))}
-        </View>
-
-        {/* ============================================================ */}
-        {/* 1. PLACES & SAFE ZONES SECTION                               */}
-        {/* ============================================================ */}
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionTitleWrap}>
-            <Text style={styles.sectionTitle}>Places & Zones</Text>
-            <View style={styles.countBadge}>
-              <Text style={styles.countBadgeText}>{geofences.length}</Text>
-            </View>
-          </View>
-          <TouchableOpacity onPress={handleAddPlace} activeOpacity={0.7} style={styles.sectionAddBtn}>
-            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.5}>
-              <Path d="M12 5v14M5 12h14" />
-            </Svg>
-            <Text style={styles.sectionAddBtnText}>Add Place</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.cardGroup}>
-          {geofences.map((zone) => {
-            const color = zone.color || '#2F5FD0';
-            const isActive = zone.is_active !== false;
-
-            return (
-              <View key={zone.geofence_id} style={styles.placeItemRow}>
-                <View style={[styles.placeIconCircle, { backgroundColor: `${color}18` }]}>
-                  {getPlaceIcon(zone.name, color)}
-                </View>
-
-                {/* Clean Zone Name only */}
-                <TouchableOpacity
-                  style={styles.placeInfoCol}
-                  onPress={() => handleOpenEditZone(zone)}
-                  activeOpacity={0.7}
-                >
-                  <View style={styles.nameWithDot}>
-                    <Text style={styles.placeNameText}>{zone.name}</Text>
-                    <View style={[styles.dotBadge, { backgroundColor: color }]} />
-                  </View>
-                  <Text style={styles.placeSubText}>
-                    {isActive ? `${zone.radius_meters || 150}m radius · Alerts Active` : 'Zone Hidden on Map'}
-                  </Text>
-                </TouchableOpacity>
-
-                {/* Edit Button */}
-                <TouchableOpacity
-                  style={styles.editIconBtn}
-                  onPress={() => handleOpenEditZone(zone)}
-                  activeOpacity={0.7}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="#475569" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                    <Path d="M12 20h9" />
-                    <Path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-                  </Svg>
-                </TouchableOpacity>
-
-                {/* Active Toggle Switch */}
-                <TouchableOpacity
-                  style={[
-                    styles.togglePill,
-                    isActive ? styles.togglePillActive : styles.togglePillInactive,
-                  ]}
-                  onPress={() => handleTogglePlace(zone.geofence_id)}
-                  activeOpacity={0.8}
-                >
-                  <View
-                    style={[
-                      styles.toggleKnob,
-                      isActive ? styles.toggleKnobActive : styles.toggleKnobInactive,
-                    ]}
-                  />
-                </TouchableOpacity>
-              </View>
-            );
-          })}
-        </View>
-
-        {/* ============================================================ */}
-        {/* 2. PEOPLE (FAMILY MEMBERS) SECTION                           */}
-        {/* ============================================================ */}
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionTitleWrap}>
-            <Text style={styles.sectionTitle}>People</Text>
-            <View style={styles.countBadge}>
-              <Text style={styles.countBadgeText}>{peopleMembers.length + 1}</Text>
-            </View>
-          </View>
-          <TouchableOpacity onPress={handleInvite} activeOpacity={0.7} style={styles.sectionAddBtn}>
-            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.5}>
-              <Path d="M12 5v14M5 12h14" />
-            </Svg>
-            <Text style={styles.sectionAddBtnText}>Invite</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.cardGroup}>
-          {/* User Self Card */}
-          <TouchableOpacity
-            style={styles.memberItemRow}
-            onPress={() => onSelectMember?.(currentUserAsMember)}
-            activeOpacity={0.75}
-          >
-            <View style={[styles.memberAvatar, { backgroundColor: userProfile.avatarColor, overflow: 'hidden' }]}>
-              {userProfile.avatar_url ? (
-                <Image source={{ uri: userProfile.avatar_url }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-              ) : (
-                <Text style={styles.memberAvatarText}>{userProfile.initial}</Text>
-              )}
-            </View>
-
-            <View style={styles.memberInfoCol}>
-              <View style={styles.nameWithDot}>
-                <Text style={styles.memberNameText}>YOU</Text>
-                <View style={styles.roleTag}>
-                  <Text style={styles.roleTagText}>{userProfile.role || 'Mom'}</Text>
-                </View>
-              </View>
-              <Text style={styles.memberSubText}>Here · Live GPS Active</Text>
-            </View>
-
-            <View style={styles.liveBadgePill}>
-              <View style={styles.liveDot} />
-              <Text style={styles.liveBadgeText}>ONLINE</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* Other People Members */}
-          {peopleMembers.map((member) => {
-            const battery = member.last_location?.battery_percentage ?? 88;
-            const roleStr = String(member.role || '').toLowerCase();
-            const isKid = roleStr.includes('son') || roleStr.includes('daughter') || roleStr.includes('child') || roleStr.includes('teen') || member.name.toLowerCase() === 'maya';
-
-            return (
-              <TouchableOpacity
-                key={member.user_id}
-                style={styles.memberItemRow}
-                onPress={() => onSelectMember?.(member)}
-                activeOpacity={0.75}
-              >
-                <View style={[styles.memberAvatar, { backgroundColor: member.color || '#2F5FD0' }]}>
-                  <Text style={styles.memberAvatarText}>{member.avatar_initial || member.name[0]}</Text>
-                </View>
-
-                <View style={styles.memberInfoCol}>
-                  <View style={styles.nameWithDot}>
-                    <Text style={styles.memberNameText}>{member.name}</Text>
-                    <View style={styles.roleTag}>
-                      <Text style={styles.roleTagText}>{getFamilyRoleTitle(member.role)}</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.memberSubText} numberOfLines={1}>
-                    {member.status_text || member.location_name || 'Active'} · {battery}% 🔋
-                  </Text>
-                </View>
-
-                {/* Emergency Controls for Teens/Kids */}
-                {isKid ? (
-                  <View style={styles.memberActionBtns}>
-                    <TouchableOpacity
-                      style={styles.microEmergencyBtn}
-                      onPress={(e) => {
-                        e.stopPropagation?.();
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                        startAmbientAudio(member.user_id);
-                        showDialog({
-                          title: 'Ambient Audio',
-                          message: `Connecting to stealth audio feed on ${member.name}'s phone...`,
-                          type: 'info',
-                        });
-                      }}
-                      activeOpacity={0.7}
-                    >
-                      <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.4}>
-                        <Path d="M3 18v-6a9 9 0 0 1 18 0v6" />
-                        <Path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
-                      </Svg>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={[styles.microEmergencyBtn, { backgroundColor: '#FEF3C7' }]}
-                      onPress={(e) => {
-                        e.stopPropagation?.();
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                        triggerParentVoiceOverride(member.user_id);
-                        showDialog({
-                          title: 'Voice Override',
-                          message: `Dispatched forced loudspeaker call to ${member.name}.`,
-                          type: 'warning',
-                        });
-                      }}
-                      activeOpacity={0.7}
-                    >
-                      <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.4}>
-                        <Path d="m3 11 18-5v12L3 13v-2z" />
-                        <Path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
-                      </Svg>
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <View style={styles.liveBadgePill}>
-                    <View style={styles.liveDot} />
-                    <Text style={styles.liveBadgeText}>ONLINE</Text>
-                  </View>
-                )}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {/* ============================================================ */}
-        {/* 3. PETS SECTION                                              */}
-        {/* ============================================================ */}
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionTitleWrap}>
-            <Text style={styles.sectionTitle}>Pets</Text>
-            <View style={styles.countBadge}>
-              <Text style={styles.countBadgeText}>{petMembers.length}</Text>
-            </View>
-          </View>
-          <TouchableOpacity
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              showDialog({
-                title: 'Add Pet Tracker',
-                message: 'Enter pet name to pair a GPS collar or tracker tag:',
-                type: 'prompt',
-                inputPlaceholder: 'e.g. Luna, Rocky',
-                buttons: [
-                  { text: 'Cancel', style: 'cancel' },
-                  {
-                    text: 'Pair Collar',
-                    onPress: (name) => {
-                      if (!name || !name.trim()) return;
-                      showDialog({
-                        title: 'Pet Collar Paired',
-                        message: `Successfully linked ${name.trim()}'s collar tag to your family map.`,
-                        type: 'success',
-                      });
-                    },
-                  },
-                ],
-              });
-            }}
-            activeOpacity={0.7}
-            style={styles.sectionAddBtn}
-          >
-            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth={2.5}>
-              <Path d="M12 5v14M5 12h14" />
-            </Svg>
-            <Text style={[styles.sectionAddBtnText, { color: '#10B981' }]}>Add Pet</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.cardGroup}>
-          {petMembers.map((pet) => (
-            <TouchableOpacity
-              key={pet.user_id}
-              style={styles.memberItemRow}
-              onPress={() => onSelectMember?.(pet)}
-              activeOpacity={0.75}
-            >
-              <View style={[styles.memberAvatar, { backgroundColor: '#10B981' }]}>
-                <Text style={{ fontSize: 24 }}>🐾</Text>
-              </View>
-
-              <View style={styles.memberInfoCol}>
-                <View style={styles.nameWithDot}>
-                  <Text style={styles.memberNameText}>{pet.name}</Text>
-                  <View style={[styles.roleTag, { backgroundColor: '#ECFDF5' }]}>
-                    <Text style={[styles.roleTagText, { color: '#059669' }]}>GPS Collar</Text>
-                  </View>
-                </View>
-                <Text style={styles.memberSubText}>
-                  {pet.status_text || 'In Backyard'} · 98% 🔋
-                </Text>
-              </View>
-
-              <View style={[styles.liveBadgePill, { backgroundColor: '#ECFDF5' }]}>
-                <View style={[styles.liveDot, { backgroundColor: '#10B981' }]} />
-                <Text style={[styles.liveBadgeText, { color: '#059669' }]}>SAFE</Text>
-              </View>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* ============================================================ */}
-        {/* 4. CONNECTED DEVICES SECTION (Watches, Car OBD, Tags)        */}
-        {/* ============================================================ */}
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionTitleWrap}>
-            <Text style={styles.sectionTitle}>Connected Devices</Text>
-            <View style={styles.countBadge}>
-              <Text style={styles.countBadgeText}>{devices.length}</Text>
-            </View>
-          </View>
-          <TouchableOpacity
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setIsPairModalOpen(true);
-            }}
-            activeOpacity={0.7}
-            style={styles.sectionAddBtn}
-          >
-            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.5}>
-              <Path d="M12 5v14M5 12h14" />
-            </Svg>
-            <Text style={styles.sectionAddBtnText}>Add Device</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.cardGroup}>
-          {devices.map((device) => {
-            const getDeviceIcon = () => {
-              if (device.type === 'WATCH') {
-                return (
-                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2}>
-                    <Rect x="7" y="6" width="10" height="12" rx="3" />
-                    <Path d="M9 2h6v4H9zM9 18h6v4H9z" />
-                  </Svg>
-                );
-              }
-              if (device.type === 'OBD') {
-                return (
-                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.2}>
-                    <Path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2 10.9 2 11 2 11.2V16c0 .6.4 1 1 1h2" />
-                    <Circle cx="7" cy="17" r="2" />
-                    <Circle cx="17" cy="17" r="2" />
-                  </Svg>
-                );
-              }
-              return (
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#F59E0B" strokeWidth={2.2}>
-                  <Circle cx="12" cy="12" r="8" />
-                  <Circle cx="12" cy="12" r="3" />
-                </Svg>
-              );
-            };
-
-            return (
-              <TouchableOpacity
-                key={device.id}
-                style={styles.memberItemRow}
-                onPress={() => setSelectedDevice(device)}
-                activeOpacity={0.75}
-              >
-                <View style={styles.deviceIconCircle}>
-                  {getDeviceIcon()}
-                </View>
-
-                <View style={styles.memberInfoCol}>
-                  <View style={styles.nameWithDot}>
-                    <Text style={styles.memberNameText}>{device.name}</Text>
-                  </View>
-                  <Text style={styles.memberSubText}>
-                    Assigned to {device.assignedTo} · {device.battery}% 🔋 · {device.lastSync}
-                  </Text>
-                </View>
-
-                <TouchableOpacity
-                  style={styles.deviceUnpairBtn}
-                  onPress={(e) => {
-                    e.stopPropagation?.();
-                    handleRemoveDevice(device.id, device.name);
-                  }}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2}>
-                    <Path d="M18 6L6 18M6 6l12 12" />
-                  </Svg>
-                </TouchableOpacity>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {/* ============================================================ */}
-        {/* 5. SAFETY FEATURES & DIAGNOSTIC SHIELDS                      */}
-        {/* ============================================================ */}
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Safety Features & Diagnostics</Text>
-        </View>
-
-        <View style={styles.cardGroup}>
-          {/* Crash Detection */}
-          <View style={styles.safetyFeatureRow}>
-            <View style={[styles.safetyIconCircle, { backgroundColor: '#EFF6FF' }]}>
-              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2}>
-                <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-              </Svg>
-            </View>
-            <View style={styles.safetyInfoCol}>
-              <Text style={styles.safetyTitle}>Vehicular Crash Detection</Text>
-              <Text style={styles.safetySub}>100 Hz IMU ring buffer & g-force classifier</Text>
-            </View>
-            <View style={styles.permissionBadge}>
-              <Text style={styles.permissionBadgeText}>ACTIVE</Text>
-            </View>
-          </View>
-
-          {/* Emergency Audio Override */}
-          <View style={styles.safetyFeatureRow}>
-            <View style={[styles.safetyIconCircle, { backgroundColor: '#FFFBEB' }]}>
-              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.2}>
-                <Path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
-              </Svg>
-            </View>
-            <View style={styles.safetyInfoCol}>
-              <Text style={styles.safetyTitle}>Loudspeaker Voice Override</Text>
-              <Text style={styles.safetySub}>Bypasses silent mode & DND during SOS</Text>
-            </View>
-            <View style={styles.permissionBadge}>
-              <Text style={styles.permissionBadgeText}>READY</Text>
-            </View>
-          </View>
-
-          {/* Anti-Tamper & Evasion Shield */}
-          <View style={styles.safetyFeatureRow}>
-            <View style={[styles.safetyIconCircle, { backgroundColor: '#FDF2F8' }]}>
-              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#DB2777" strokeWidth={2.2}>
-                <Path d="M12 2a10 10 0 1 0 10 10H12V2z" />
-              </Svg>
-            </View>
-            <View style={styles.safetyInfoCol}>
-              <Text style={styles.safetyTitle}>Anti-Tamper & Last-Gasp Shield</Text>
-              <Text style={styles.safetySub}>Dispatches 32-byte emergency beacon before shutdown</Text>
-            </View>
-            <TouchableOpacity
-              style={styles.testBtn}
-              onPress={() => {
-                simulateTamperEvent(0);
-                showDialog({
-                  title: 'Shield Tested',
-                  message: 'Last-Gasp anti-tamper packet successfully broadcasted to family mesh.',
-                  type: 'success',
-                });
-              }}
-            >
-              <Text style={styles.testBtnText}>Test</Text>
-            </TouchableOpacity>
-          </View>
         </View>
       </ScrollView>
 
@@ -1691,6 +1193,60 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
           />
         </>
       )}
+
+      {/* ============================================================ */}
+      {/* CORE CIRCLE MODALS: PEOPLE, PLACES, DEVICES, PETS            */}
+      {/* ============================================================ */}
+      <CirclePeopleModal
+        visible={activeHubTool === 'people'}
+        selfMember={currentUserAsMember}
+        selfAvatarUrl={userProfile.avatar_url}
+        selfInitial={userProfile.initial}
+        selfColor={userProfile.avatarColor}
+        selfRole={userProfile.role || 'Mom'}
+        peopleMembers={peopleMembers}
+        onClose={() => setActiveHubTool(null)}
+        onSelectMember={(m) => onSelectMember?.(m)}
+        onStartAudio={(userId, name) => {
+          startAmbientAudio(userId);
+          showDialog({
+            title: 'Ambient Audio',
+            message: `Connecting to stealth audio feed on ${name}'s phone...`,
+            type: 'info',
+          });
+        }}
+        onVoiceOverride={(userId, name) => {
+          triggerParentVoiceOverride(userId);
+          showDialog({
+            title: 'Voice Override',
+            message: `Dispatched forced loudspeaker call to ${name}.`,
+            type: 'warning',
+          });
+        }}
+      />
+      <CirclePlacesModal
+        visible={activeHubTool === 'places'}
+        geofences={geofences}
+        onClose={() => setActiveHubTool(null)}
+        onAddPlace={handleAddPlace}
+        onEditZone={handleOpenEditZone}
+        onToggleZone={handleTogglePlace}
+        onDeleteZone={handleDeletePlace}
+      />
+      <CircleDevicesModal
+        visible={activeHubTool === 'devices'}
+        devices={devices}
+        onClose={() => setActiveHubTool(null)}
+        onSelectDevice={(dev) => setSelectedDevice(dev)}
+        onPairPress={() => setIsPairModalOpen(true)}
+        onRemoveDevice={handleRemoveDevice}
+      />
+      <CirclePetsModal
+        visible={activeHubTool === 'pets'}
+        petMembers={petMembers}
+        onClose={() => setActiveHubTool(null)}
+        onSelectPet={(pet) => onSelectMember?.(pet)}
+      />
     </View>
   );
 };
@@ -2348,6 +1904,57 @@ const styles = StyleSheet.create({
   bannerDotActive: {
     width: 16,
     backgroundColor: '#2F5FD0',
+  },
+  featuredRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  featuredCard: {
+    flex: 1,
+    borderRadius: 20,
+    padding: 14,
+    minHeight: 112,
+    justifyContent: 'space-between',
+    borderWidth: 1.5,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.07,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  featuredTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  featuredBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  featuredBadgeText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 9.5,
+    color: '#FFFFFF',
+    letterSpacing: 0.5,
+  },
+  featuredIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  featuredTitle: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 17.5,
+    color: '#17203A',
+  },
+  featuredSub: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 12,
+    marginTop: 2,
   },
   hubGrid: {
     flexDirection: 'row',

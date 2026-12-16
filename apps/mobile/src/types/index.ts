@@ -3,7 +3,12 @@ export enum MotionState {
   WALKING = 1,
   DRIVING = 2,
   HIGH_SPEED_TRANSIT = 3,
+  RUNNING = 4,
+  METRO = 5,
+  FLYING = 6,
 }
+
+export type ActivityMode = 'walking' | 'running' | 'driving' | 'metro' | 'flying';
 
 export interface DeviceLocationPing {
   device_id: string;

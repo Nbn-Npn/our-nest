@@ -76,6 +76,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     requestLocationPermission,
     openAppSettings,
     members,
+    simulateTamperEvent,
   } = useGuardian();
 
   const { showDialog } = useAppDialog();
@@ -875,6 +876,65 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   strokeLinejoin="round"
                 />
               </Svg>
+            </TouchableOpacity>
+          </View>
+
+          {/* Section: Safety Features & Diagnostics (Moved from Circle Page) */}
+          <Text style={styles.sectionHeader}>Safety Features & Diagnostics</Text>
+          <View style={styles.cardGroup}>
+            <View style={styles.cardRow}>
+              <View style={[styles.iconCircle, { backgroundColor: '#EFF6FF' }]}>
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2}>
+                  <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                </Svg>
+              </View>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={styles.rowTitle}>Vehicular Crash Detection</Text>
+                <Text style={styles.rowSubtext}>IMU ring buffer & g-force classifier</Text>
+              </View>
+              <Text style={[styles.rowCountBadge, { color: '#059669' }]}>ACTIVE</Text>
+            </View>
+
+            <View style={styles.rowDivider} />
+
+            <View style={styles.cardRow}>
+              <View style={[styles.iconCircle, { backgroundColor: '#FFFBEB' }]}>
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.2}>
+                  <Path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07" />
+                </Svg>
+              </View>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={styles.rowTitle}>Loudspeaker Voice Override</Text>
+                <Text style={styles.rowSubtext}>Bypasses silent mode & DND during SOS</Text>
+              </View>
+              <Text style={[styles.rowCountBadge, { color: '#2F5FD0' }]}>READY</Text>
+            </View>
+
+            <View style={styles.rowDivider} />
+
+            <TouchableOpacity
+              style={styles.cardRow}
+              onPress={() => {
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+                simulateTamperEvent(0);
+                showDialog({
+                  title: 'Shield Tested',
+                  message: 'Last-Gasp anti-tamper packet broadcasted to family mesh.',
+                  type: 'success',
+                });
+              }}
+              activeOpacity={0.75}
+            >
+              <View style={[styles.iconCircle, { backgroundColor: '#FDF2F8' }]}>
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#DB2777" strokeWidth={2.2}>
+                  <Path d="M12 2a10 10 0 1 0 10 10H12V2z" />
+                </Svg>
+              </View>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={styles.rowTitle}>Anti-Tamper & Last-Gasp Shield</Text>
+                <Text style={styles.rowSubtext}>Tap to run 32-byte emergency shield test</Text>
+              </View>
+              <Text style={[styles.rowCountBadge, { color: '#DB2777' }]}>Test</Text>
             </TouchableOpacity>
           </View>
 

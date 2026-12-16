@@ -10,6 +10,7 @@ import {
   Platform,
   StatusBar,
   Image,
+  Share,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
@@ -21,6 +22,7 @@ import {
   DAYS_OF_WEEK,
   FamilyHubService,
 } from '../../../core/FamilyHubService';
+import { useAppDialog } from '../../components/AppDialog';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -40,11 +42,14 @@ export const TimetableModal: React.FC<
   const [startTime, setStartTime] = useState('9:00 AM');
   const [endTime, setEndTime] = useState('10:30 AM');
   const [memberName, setMemberName] = useState(memberNames[0] || 'Maya');
+  const [memberFilter, setMemberFilter] = useState<string>('All');
   const [isAdding, setIsAdding] = useState(false);
 
   if (!visible) return null;
 
-  const dayItems = timetable.filter((t) => t.day === selectedDay);
+  const dayItems = timetable.filter(
+    (t) => t.day === selectedDay && (memberFilter === 'All' || t.memberName === memberFilter)
+  );
 
   const handleSave = async () => {
     if (!title.trim()) return;
@@ -119,6 +124,18 @@ export const TimetableModal: React.FC<
         </View>
 
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {['All', ...memberNames].map((m) => (
+              <TouchableOpacity
+                key={`filter-${m}`}
+                style={[styles.chip, memberFilter === m && styles.chipActive]}
+                onPress={() => setMemberFilter(m)}
+              >
+                <Text style={[styles.chipText, memberFilter === m && styles.chipTextActive]}>{m}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+
           {isAdding && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Add Class / Activity ({selectedDay})</Text>
@@ -200,6 +217,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
   recipes,
   onClose,
 }) => {
+  const { showDialog } = useAppDialog();
   const [title, setTitle] = useState('');
   const [prepTime, setPrepTime] = useState('25 mins');
   const [ingredients, setIngredients] = useState('');
@@ -208,6 +226,47 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
   const [isAdding, setIsAdding] = useState(false);
 
   if (!visible) return null;
+
+  const handleSendIngredientsToGroceries = async (rec: FamilyRecipe) => {
+    if (!rec.ingredients || rec.ingredients.length === 0) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => {
+      const targetIdx = prev.lists.findIndex((l) => l.title.toLowerCase().includes('grocer'));
+      const itemsToAdd = rec.ingredients.map((ing, idx) => ({
+        id: `li-rec-${Date.now()}-${idx}`,
+        text: `${ing} (${rec.title})`,
+        done: false,
+      }));
+      if (targetIdx >= 0) {
+        return {
+          ...prev,
+          lists: prev.lists.map((l, idx) =>
+            idx === targetIdx
+              ? { ...l, updatedAt: Date.now(), items: [...l.items, ...itemsToAdd] }
+              : l
+          ),
+        };
+      }
+      return {
+        ...prev,
+        lists: [
+          {
+            id: `list-groceries-${Date.now()}`,
+            title: 'Weekly Groceries',
+            color: '#38BDF8',
+            items: itemsToAdd,
+            updatedAt: Date.now(),
+          },
+          ...prev.lists,
+        ],
+      };
+    });
+    showDialog({
+      title: 'Ingredients Added',
+      message: `Added ${rec.ingredients.length} ingredient${rec.ingredients.length > 1 ? 's' : ''} from "${rec.title}" to Groceries.`,
+      type: 'success',
+    });
+  };
 
   const handlePickPhoto = async () => {
     try {
@@ -346,6 +405,14 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
                   <Text style={styles.recipeBody}>Ingredients: {rec.ingredients.join(', ')}</Text>
                 )}
                 {!!rec.steps && <Text style={styles.recipeBody}>{rec.steps}</Text>}
+                {rec.ingredients.length > 0 && (
+                  <TouchableOpacity
+                    style={styles.groceryBtn}
+                    onPress={() => handleSendIngredientsToGroceries(rec)}
+                  >
+                    <Text style={styles.groceryBtnText}>🛒 Send Ingredients to Groceries</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             ))
           )}
@@ -365,9 +432,45 @@ export const GalleryModal: React.FC<HubModalBaseProps & { gallery: FamilyGallery
   gallery,
   onClose,
 }) => {
+  const { showDialog } = useAppDialog();
   const [viewingItem, setViewingItem] = useState<FamilyGalleryItem | null>(null);
 
   if (!visible) return null;
+
+  const handleEditCaption = (item: FamilyGalleryItem) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    showDialog({
+      title: 'Edit Photo Caption',
+      message: 'Update the caption for this family memory:',
+      type: 'prompt',
+      inputPlaceholder: item.caption || 'Caption...',
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Save',
+          onPress: async (newCap) => {
+            if (!newCap || !newCap.trim()) return;
+            const trimmed = newCap.trim();
+            await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+              ...prev,
+              gallery: prev.gallery.map((g) => (g.id === item.id ? { ...g, caption: trimmed } : g)),
+            }));
+            setViewingItem((prev) => (prev && prev.id === item.id ? { ...prev, caption: trimmed } : prev));
+          },
+        },
+      ],
+    });
+  };
+
+  const handleSharePhoto = async (item: FamilyGalleryItem) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      await Share.share({
+        title: item.caption || 'OUR NEST Family Photo',
+        message: `${item.caption || 'Family Memory'} · Shared via OUR NEST`,
+      });
+    } catch {}
+  };
 
   const handleUploadPhoto = async () => {
     try {
@@ -456,6 +559,12 @@ export const GalleryModal: React.FC<HubModalBaseProps & { gallery: FamilyGallery
               <Image source={{ uri: viewingItem.uri }} style={styles.lightboxImg} resizeMode="contain" />
               <Text style={styles.lightboxCaption}>{viewingItem.caption}</Text>
               <View style={styles.lightboxActions}>
+                <TouchableOpacity style={styles.lightboxEdit} onPress={() => handleEditCaption(viewingItem)}>
+                  <Text style={styles.lightboxBtnText}>Caption</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.lightboxShare} onPress={() => handleSharePhoto(viewingItem)}>
+                  <Text style={styles.lightboxBtnText}>Share</Text>
+                </TouchableOpacity>
                 <TouchableOpacity style={styles.lightboxClose} onPress={() => setViewingItem(null)}>
                   <Text style={styles.lightboxBtnText}>Close</Text>
                 </TouchableOpacity>
@@ -581,8 +690,20 @@ const styles = StyleSheet.create({
   },
   lightboxImg: { width: '100%', height: '65%', borderRadius: 16 },
   lightboxCaption: { fontFamily: 'Nunito-Bold', fontSize: 14, color: '#FFFFFF' },
-  lightboxActions: { flexDirection: 'row', gap: 12 },
-  lightboxClose: { backgroundColor: '#2F5FD0', paddingHorizontal: 22, paddingVertical: 10, borderRadius: 14 },
-  lightboxDelete: { backgroundColor: '#EF4444', paddingHorizontal: 22, paddingVertical: 10, borderRadius: 14 },
-  lightboxBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 14, color: '#FFFFFF' },
+  lightboxActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
+  lightboxEdit: { backgroundColor: '#475569', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 14 },
+  lightboxShare: { backgroundColor: '#10B981', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 14 },
+  lightboxClose: { backgroundColor: '#2F5FD0', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 14 },
+  lightboxDelete: { backgroundColor: '#EF4444', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 14 },
+  lightboxBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13.5, color: '#FFFFFF' },
+  groceryBtn: {
+    marginTop: 4,
+    backgroundColor: '#ECFDF5',
+    borderRadius: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  groceryBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13, color: '#059669' },
 });

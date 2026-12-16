@@ -18,6 +18,7 @@ import {
   DAYS_OF_WEEK,
   FamilyHubService,
 } from '../../../core/FamilyHubService';
+import { useAppDialog } from '../../components/AppDialog';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -45,6 +46,7 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [emoji, setEmoji] = useState('🎉');
+  const [repeatsYearly, setRepeatsYearly] = useState(true);
   const [isAdding, setIsAdding] = useState(false);
 
   if (!visible) return null;
@@ -63,7 +65,7 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
           title: title.trim(),
           date: date.trim() || new Date().toISOString().split('T')[0],
           emoji,
-          category: 'Milestone',
+          category: repeatsYearly ? 'Yearly' : 'Milestone',
         },
       ],
     }));
@@ -131,6 +133,14 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
                   </TouchableOpacity>
                 ))}
               </ScrollView>
+              <TouchableOpacity
+                style={[styles.yearlyPill, repeatsYearly && styles.yearlyPillActive]}
+                onPress={() => setRepeatsYearly(!repeatsYearly)}
+              >
+                <Text style={[styles.yearlyPillText, repeatsYearly && { color: '#2F5FD0' }]}>
+                  {repeatsYearly ? '🔁 Repeats Yearly' : '📅 One-time Milestone'}
+                </Text>
+              </TouchableOpacity>
               <TouchableOpacity style={styles.primaryBtn} onPress={handleSave}>
                 <Text style={styles.primaryBtnText}>Start Countdown</Text>
               </TouchableOpacity>
@@ -152,7 +162,14 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
                   <Text style={{ fontSize: 26 }}>{sd.emoji}</Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.milestoneTitle}>{sd.title}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Text style={styles.milestoneTitle}>{sd.title}</Text>
+                    {sd.category === 'Yearly' && (
+                      <View style={styles.yearlyTag}>
+                        <Text style={styles.yearlyTagText}>🔁 Yearly</Text>
+                      </View>
+                    )}
+                  </View>
                   <Text style={styles.milestoneDate}>{sd.date}</Text>
                 </View>
                 <View style={styles.countdownBadge}>
@@ -181,11 +198,63 @@ export const MealsModal: React.FC<HubModalBaseProps & { meals: WeeklyMealPlan }>
   meals,
   onClose,
 }) => {
+  const { showDialog } = useAppDialog();
   const [selectedDay, setSelectedDay] = useState('Mon');
 
   if (!visible) return null;
 
   const dayPlan = meals[selectedDay] || { breakfast: '', lunch: '', dinner: '' };
+
+  const handleSendDayToGroceries = async () => {
+    const itemsToAdd = [dayPlan.breakfast, dayPlan.lunch, dayPlan.dinner]
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (itemsToAdd.length === 0) {
+      showDialog({
+        title: 'Menu Empty',
+        message: `Add at least one meal for ${selectedDay} before sending to Groceries.`,
+        type: 'info',
+      });
+      return;
+    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => {
+      const targetIdx = prev.lists.findIndex((l) => l.title.toLowerCase().includes('grocer'));
+      const newListItems = itemsToAdd.map((text, idx) => ({
+        id: `li-meal-${Date.now()}-${idx}`,
+        text: `${text} (${selectedDay})`,
+        done: false,
+      }));
+      if (targetIdx >= 0) {
+        return {
+          ...prev,
+          lists: prev.lists.map((l, idx) =>
+            idx === targetIdx
+              ? { ...l, updatedAt: Date.now(), items: [...l.items, ...newListItems] }
+              : l
+          ),
+        };
+      }
+      return {
+        ...prev,
+        lists: [
+          {
+            id: `list-groceries-${Date.now()}`,
+            title: 'Weekly Groceries',
+            color: '#38BDF8',
+            items: newListItems,
+            updatedAt: Date.now(),
+          },
+          ...prev.lists,
+        ],
+      };
+    });
+    showDialog({
+      title: 'Added to Groceries',
+      message: `Sent ${itemsToAdd.length} ${selectedDay} meal${itemsToAdd.length > 1 ? 's' : ''} to your Grocery List.`,
+      type: 'success',
+    });
+  };
 
   const handleUpdateMeal = async (slot: 'breakfast' | 'lunch' | 'dinner', val: string) => {
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
@@ -267,6 +336,10 @@ export const MealsModal: React.FC<HubModalBaseProps & { meals: WeeklyMealPlan }>
               value={dayPlan.dinner}
               onChangeText={(txt) => handleUpdateMeal('dinner', txt)}
             />
+
+            <TouchableOpacity style={styles.groceryBtn} onPress={handleSendDayToGroceries}>
+              <Text style={styles.groceryBtnText}>🛒 Send {selectedDay} Menu to Grocery List</Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </View>
@@ -365,4 +438,25 @@ const styles = StyleSheet.create({
   dayPillText: { fontFamily: 'Nunito-Bold', fontSize: 13, color: '#475569' },
   dayPillTextActive: { color: '#FFFFFF', fontFamily: 'Nunito-ExtraBold' },
   mealLabel: { fontFamily: 'Fredoka-SemiBold', fontSize: 14, color: '#17203A', marginTop: 4 },
+  yearlyPill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+  },
+  yearlyPillActive: { backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE' },
+  yearlyPillText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' },
+  yearlyTag: { backgroundColor: '#EFF6FF', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8 },
+  yearlyTagText: { fontFamily: 'Nunito-ExtraBold', fontSize: 10, color: '#2F5FD0' },
+  groceryBtn: {
+    marginTop: 6,
+    backgroundColor: '#ECFDF5',
+    borderRadius: 14,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  groceryBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13.5, color: '#059669' },
 });

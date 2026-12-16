@@ -1,8 +1,35 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
-import { DeviceLocationPing, MotionState } from '../types';
+import { ActivityMode, DeviceLocationPing, MotionState } from '../types';
 import { FirebaseService, CloudTimelineEvent } from './firebase';
 import { ApiService } from './api';
+import { MotionManager } from './MotionManager';
+
+export interface ActivityLogRecord {
+  id: string;
+  mode: ActivityMode;
+  isOngoing: boolean;
+  fromLocation: string;
+  toLocation: string;
+  startTime: number;
+  endTime: number;
+  timeStr: string;
+  durationMin: number;
+  distanceMeters: number;
+  distanceKm: number;
+  distanceMiles: number;
+  steps?: number;
+  topSpeedMph?: number;
+  avgSpeedMph?: number;
+  drivingFlags?: {
+    hardBraking: number;
+    rapidAccel: number;
+    highSpeed: number;
+    phoneUsage: number;
+  };
+  safetyScore?: number;
+  points: { lat: number; lng: number; time: string; speed?: string }[];
+}
 
 export interface TravelBreadcrumb {
   lat: number;
@@ -102,6 +129,7 @@ const STORAGE_KEYS = {
   OFFLINE_QUEUE: '@safefamily_offline_pings_queue',
   ACTIVE_TRIP: '@safefamily_active_trip_state',
   TIMELINE_15D: '@safefamily_timeline_history_15d',
+  ACTIVITY_LOGS: '@safefamily_activity_logs_v2',
 };
 
 function getHaversineDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -135,6 +163,26 @@ export class TravelTrackingService {
   private completedTrips: DrivingTripRecord[] = [];
   private offlinePingQueue: DeviceLocationPing[] = [];
   private customTimelineEvents: DailyTimelineEvent[] = [];
+  private activityLogs: ActivityLogRecord[] = [];
+  private anchorPoint: { lat: number; lng: number; time: number; label: string } | null = null;
+  private activeActivitySession: {
+    id: string;
+    startTime: number;
+    lastSignificantMoveTime: number;
+    lastLat: number;
+    lastLng: number;
+    lastSpeedMps: number;
+    distanceMeters: number;
+    topSpeedMps: number;
+    speedReadings: number[];
+    modeVotes: Record<ActivityMode, number>;
+    hardBraking: number;
+    rapidAccel: number;
+    highSpeed: number;
+    phoneUsage: number;
+    points: { lat: number; lng: number; time: string; speed?: string }[];
+  } | null = null;
+  private onActivityListeners: Array<() => void> = [];
   private isSyncingQueue = false;
   private lastDrivingAlertTime: Record<string, number> = {};
   private hasSentHomeEtaAlert: boolean = false;
@@ -193,11 +241,12 @@ export class TravelTrackingService {
 
   private async loadPersistedData() {
     try {
-      const [crumbsRaw, tripsRaw, queueRaw, timelineRaw] = await Promise.all([
+      const [crumbsRaw, tripsRaw, queueRaw, timelineRaw, activityRaw] = await Promise.all([
         AsyncStorage.getItem(STORAGE_KEYS.BREADCRUMBS),
         AsyncStorage.getItem(STORAGE_KEYS.TRIPS),
         AsyncStorage.getItem(STORAGE_KEYS.OFFLINE_QUEUE),
         AsyncStorage.getItem(STORAGE_KEYS.TIMELINE_15D),
+        AsyncStorage.getItem(STORAGE_KEYS.ACTIVITY_LOGS),
       ]);
 
       if (crumbsRaw) {
@@ -211,6 +260,9 @@ export class TravelTrackingService {
       }
       if (timelineRaw) {
         this.customTimelineEvents = JSON.parse(timelineRaw);
+      }
+      if (activityRaw) {
+        this.activityLogs = JSON.parse(activityRaw);
       }
     } catch (e) {
       console.warn('[TravelTrackingService] Error loading storage:', e);
@@ -250,19 +302,42 @@ export class TravelTrackingService {
     const battery = ping.battery_percentage || 100;
     const timeStr = formatTime(now);
 
-    // 1. Record Breadcrumb for Travel History
+    // 1. Premises & Drift Filter for Breadcrumbs (Only record when moved >= 25m to avoid same-building spam)
     const lastCrumb = this.breadcrumbs[this.breadcrumbs.length - 1];
     let shouldRecordCrumb = true;
     if (lastCrumb) {
       const distFromLast = getHaversineDistanceMeters(lastCrumb.lat, lastCrumb.lng, lat, lng);
-      const timeDiffSec = (now - lastCrumb.timestamp) / 1000;
-      // Only record if moved > 5m or > 20s elapsed
-      if (distFromLast < 5 && timeDiffSec < 20) {
+      if (distFromLast < 25) {
         shouldRecordCrumb = false;
       }
     }
 
+    const accelVar = MotionManager.getInstance().getLatestAccelVariance();
+    const classifiedMode: ActivityMode =
+      speedMps > 70 || (speedMps > 40 && (ping.altitude_meters || 0) > 1500)
+        ? 'flying'
+        : speedMps >= 10 && speedMps <= 35 && accelVar < 0.06
+        ? 'metro'
+        : speedMps >= 5.5
+        ? 'driving'
+        : (speedMps >= 2.2 && speedMps < 5.5 && accelVar >= 0.08) || accelVar >= 0.38
+        ? 'running'
+        : 'walking';
+
     if (shouldRecordCrumb) {
+      const crumbMotionState =
+        classifiedMode === 'flying'
+          ? MotionState.FLYING
+          : classifiedMode === 'metro'
+          ? MotionState.METRO
+          : classifiedMode === 'driving'
+          ? MotionState.DRIVING
+          : classifiedMode === 'running'
+          ? MotionState.RUNNING
+          : speedMps > 0.6
+          ? MotionState.WALKING
+          : MotionState.STATIONARY;
+
       const crumb: TravelBreadcrumb = {
         lat,
         lng,
@@ -271,14 +346,25 @@ export class TravelTrackingService {
         speedMps,
         speedMph,
         battery,
-        motionState: speedMps > 3.8 ? MotionState.DRIVING : speedMps > 0.8 ? MotionState.WALKING : MotionState.STATIONARY,
+        motionState: crumbMotionState,
       };
       this.breadcrumbs.push(crumb);
-      if (this.breadcrumbs.length > 2000) {
-        this.breadcrumbs = this.breadcrumbs.slice(-2000);
+      if (this.breadcrumbs.length > 1500) {
+        this.breadcrumbs = this.breadcrumbs.slice(-1500);
       }
       this.persistBreadcrumbsDebounced();
     }
+
+    // 1B. Consolidated Ongoing Activity Session + Premises Gate
+    this.updateActivitySession(
+      lat,
+      lng,
+      now,
+      timeStr,
+      speedMps,
+      speedMph,
+      classifiedMode
+    );
 
     // 2. Real-Time Driving Telematics Engine
     const isVehicleSpeed = speedMps > 3.8; // > ~8.5 mph (13.7 km/h)
@@ -603,6 +689,382 @@ export class TravelTrackingService {
     } finally {
       this.isSyncingQueue = false;
     }
+  }
+
+  // -------------------------------------------------------------
+  // Activity Session Engine (Premises Filter + Confirmed Journeys)
+  // -------------------------------------------------------------
+  public addActivityChangeListener(listener: () => void): () => void {
+    this.onActivityListeners.push(listener);
+    return () => {
+      this.onActivityListeners = this.onActivityListeners.filter((l) => l !== listener);
+    };
+  }
+
+  private notifyActivityChanged() {
+    this.onActivityListeners.forEach((fn) => {
+      try {
+        fn();
+      } catch {}
+    });
+  }
+
+  private updateActivitySession(
+    lat: number,
+    lng: number,
+    now: number,
+    timeStr: string,
+    speedMps: number,
+    speedMph: number,
+    mode: ActivityMode
+  ) {
+    if (!this.anchorPoint) {
+      this.anchorPoint = { lat, lng, time: now, label: 'Home Sanctuary' };
+      return;
+    }
+
+    if (!this.activeActivitySession) {
+      const distFromAnchor = getHaversineDistanceMeters(
+        this.anchorPoint.lat,
+        this.anchorPoint.lng,
+        lat,
+        lng
+      );
+
+      // Ignore indoor GPS jitter/drift within 55 meters unless user actually left the building premises
+      if (distFromAnchor < 55 && speedMps < 1.3) {
+        return;
+      }
+
+      // User left premises & moved a worthwhile distance -> open a running ongoing activity
+      this.activeActivitySession = {
+        id: `act-${now}`,
+        startTime: now,
+        lastSignificantMoveTime: now,
+        lastLat: lat,
+        lastLng: lng,
+        lastSpeedMps: speedMps,
+        distanceMeters: distFromAnchor,
+        topSpeedMps: speedMps,
+        speedReadings: [speedMps],
+        modeVotes: { walking: 0, running: 0, driving: 0, metro: 0, flying: 0, [mode]: 1 },
+        hardBraking: 0,
+        rapidAccel: 0,
+        highSpeed: 0,
+        phoneUsage: 0,
+        points: [
+          { lat: this.anchorPoint.lat, lng: this.anchorPoint.lng, time: formatTime(this.anchorPoint.time), speed: '0 mph' },
+          { lat, lng, time: timeStr, speed: `${speedMph} mph` },
+        ],
+      };
+      this.notifyActivityChanged();
+      return;
+    }
+
+    // Ongoing activity in progress — collect route points and monitor for actual stop
+    const sess = this.activeActivitySession;
+    const stepDist = getHaversineDistanceMeters(sess.lastLat, sess.lastLng, lat, lng);
+    const dtSec = Math.max(0.5, (now - sess.lastSignificantMoveTime) / 1000);
+
+    if (stepDist >= 12 || speedMps >= 0.7) {
+      sess.distanceMeters += stepDist;
+      sess.topSpeedMps = Math.max(sess.topSpeedMps, speedMps);
+      sess.speedReadings.push(speedMps);
+      sess.modeVotes[mode] = (sess.modeVotes[mode] || 0) + 1;
+
+      if (dtSec <= 15 && mode === 'driving') {
+        const accel = (speedMps - sess.lastSpeedMps) / dtSec;
+        if (accel > 3.2) sess.rapidAccel += 1;
+        else if (accel < -3.2) sess.hardBraking += 1;
+        if (speedMph > 55) sess.highSpeed += 1;
+      }
+
+      sess.lastLat = lat;
+      sess.lastLng = lng;
+      sess.lastSpeedMps = speedMps;
+      sess.lastSignificantMoveTime = now;
+      sess.points.push({ lat, lng, time: timeStr, speed: `${speedMph} mph` });
+      if (sess.points.length > 250) {
+        sess.points = sess.points.slice(-250);
+      }
+      this.notifyActivityChanged();
+      return;
+    }
+
+    // Finalization gate: only finalize after stationary >= 180s (3 min) so short red-lights don't fragment logs
+    const stationarySec = (now - sess.lastSignificantMoveTime) / 1000;
+    if (stationarySec >= 180) {
+      if (sess.distanceMeters >= 80) {
+        const dominantMode = (Object.entries(sess.modeVotes).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+          'walking') as ActivityMode;
+        const durationMin = Math.max(1, Math.round((sess.lastSignificantMoveTime - sess.startTime) / 60000));
+        const distKm = Number((sess.distanceMeters / 1000).toFixed(2));
+        const distMiles = Number((sess.distanceMeters / 1609.34).toFixed(2));
+        const avgMps =
+          sess.speedReadings.length > 0
+            ? sess.speedReadings.reduce((a, b) => a + b, 0) / sess.speedReadings.length
+            : 1.4;
+        const topMph = Math.round(sess.topSpeedMps * 2.23694);
+        const avgMph = Math.round(avgMps * 2.23694);
+        const steps =
+          dominantMode === 'walking'
+            ? Math.round(distKm * 1310)
+            : dominantMode === 'running'
+            ? Math.round(distKm * 1050)
+            : undefined;
+        const flagPenalty = sess.hardBraking * 8 + sess.rapidAccel * 5 + sess.highSpeed * 10;
+
+        const finalized: ActivityLogRecord = {
+          id: sess.id,
+          mode: dominantMode,
+          isOngoing: false,
+          fromLocation: this.anchorPoint.label || 'Origin Premises',
+          toLocation: `Destination (${lat.toFixed(3)}, ${lng.toFixed(3)})`,
+          startTime: sess.startTime,
+          endTime: sess.lastSignificantMoveTime,
+          timeStr: `${formatTime(sess.startTime)} – ${formatTime(sess.lastSignificantMoveTime)}`,
+          durationMin,
+          distanceMeters: Math.round(sess.distanceMeters),
+          distanceKm: distKm,
+          distanceMiles: distMiles,
+          steps,
+          topSpeedMph: topMph,
+          avgSpeedMph: avgMph,
+          drivingFlags:
+            dominantMode === 'driving'
+              ? {
+                  hardBraking: sess.hardBraking,
+                  rapidAccel: sess.rapidAccel,
+                  highSpeed: sess.highSpeed,
+                  phoneUsage: sess.phoneUsage,
+                }
+              : undefined,
+          safetyScore: dominantMode === 'driving' ? Math.max(55, 100 - flagPenalty) : undefined,
+          points: sess.points,
+        };
+
+        this.activityLogs.unshift(finalized);
+        if (this.activityLogs.length > 150) {
+          this.activityLogs = this.activityLogs.slice(0, 150);
+        }
+        AsyncStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(this.activityLogs)).catch(() => {});
+      }
+
+      // Update anchor to destination premises and close ongoing activity
+      this.anchorPoint = { lat, lng, time: now, label: 'Previous Destination' };
+      this.activeActivitySession = null;
+      this.notifyActivityChanged();
+    }
+  }
+
+  public getOngoingActivity(): ActivityLogRecord | null {
+    const sess = this.activeActivitySession;
+    if (!sess) return null;
+    const dominantMode = (Object.entries(sess.modeVotes).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+      'walking') as ActivityMode;
+    const now = Date.now();
+    const durationMin = Math.max(1, Math.round((now - sess.startTime) / 60000));
+    const distKm = Number((sess.distanceMeters / 1000).toFixed(2));
+    const distMiles = Number((sess.distanceMeters / 1609.34).toFixed(2));
+    const avgMps =
+      sess.speedReadings.length > 0
+        ? sess.speedReadings.reduce((a, b) => a + b, 0) / sess.speedReadings.length
+        : sess.lastSpeedMps;
+    return {
+      id: sess.id,
+      mode: dominantMode,
+      isOngoing: true,
+      fromLocation: this.anchorPoint?.label || 'Origin Premises',
+      toLocation: 'Collecting Live Route...',
+      startTime: sess.startTime,
+      endTime: now,
+      timeStr: `Started ${formatTime(sess.startTime)}`,
+      durationMin,
+      distanceMeters: Math.round(sess.distanceMeters),
+      distanceKm: distKm,
+      distanceMiles: distMiles,
+      steps:
+        dominantMode === 'walking'
+          ? Math.round(distKm * 1310)
+          : dominantMode === 'running'
+          ? Math.round(distKm * 1050)
+          : undefined,
+      topSpeedMph: Math.round(sess.topSpeedMps * 2.23694),
+      avgSpeedMph: Math.round(avgMps * 2.23694),
+      drivingFlags:
+        dominantMode === 'driving'
+          ? {
+              hardBraking: sess.hardBraking,
+              rapidAccel: sess.rapidAccel,
+              highSpeed: sess.highSpeed,
+              phoneUsage: sess.phoneUsage,
+            }
+          : undefined,
+      points: sess.points,
+    };
+  }
+
+  public getDayActivityLogs(userName: string = 'YOU', dayIndex: number = 0, memberName?: string): ActivityLogRecord[] {
+    const today = new Date();
+    const d = new Date(today);
+    d.setDate(today.getDate() - dayIndex);
+    const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0).getTime();
+    const dayEnd = dayStart + 24 * 60 * 60 * 1000;
+
+    // 1. Live finalized self journeys for this day
+    const targetName = (memberName || userName || '').toLowerCase();
+    const isSelf = targetName === 'you' || targetName === userName.toLowerCase();
+    if (isSelf) {
+      const liveForDay = this.activityLogs.filter((l) => l.startTime >= dayStart && l.startTime < dayEnd);
+      if (liveForDay.length > 0) {
+        return liveForDay.sort((a, b) => b.startTime - a.startTime);
+      }
+    }
+
+    // 2. Consolidated multi-mode sample journeys (Walking, Running, Driving, Metro, Flying)
+    if (targetName.includes('sam')) {
+      return [
+        {
+          id: `log-sam-${dayIndex}-1`,
+          mode: 'driving',
+          isOngoing: false,
+          fromLocation: 'Corporate Office',
+          toLocation: 'Prithvi Highway',
+          startTime: dayStart + 17.2 * 3600000,
+          endTime: dayStart + 17.7 * 3600000,
+          timeStr: '5:12 PM – 5:44 PM',
+          durationMin: 32,
+          distanceMeters: 14800,
+          distanceKm: 14.8,
+          distanceMiles: 9.2,
+          topSpeedMph: 42,
+          avgSpeedMph: 26,
+          drivingFlags: { hardBraking: 0, rapidAccel: 1, highSpeed: 0, phoneUsage: 0 },
+          safetyScore: 95,
+          points: [
+            { lat: 28.208, lng: 84.041, time: '5:12 PM', speed: '0 mph' },
+            { lat: 28.1985, lng: 84.0495, time: '5:25 PM', speed: '38 mph' },
+            { lat: 28.189, lng: 84.0545, time: '5:36 PM', speed: '30 mph' },
+            { lat: 28.1812, lng: 84.0582, time: '5:44 PM', speed: '0 mph' },
+          ],
+        },
+        {
+          id: `log-sam-${dayIndex}-2`,
+          mode: 'running',
+          isOngoing: false,
+          fromLocation: 'Home Sanctuary',
+          toLocation: 'Fewa Lakeside Track',
+          startTime: dayStart + 6.5 * 3600000,
+          endTime: dayStart + 7.1 * 3600000,
+          timeStr: '6:30 AM – 7:04 AM',
+          durationMin: 34,
+          distanceMeters: 5200,
+          distanceKm: 5.2,
+          distanceMiles: 3.2,
+          steps: 5460,
+          topSpeedMph: 7,
+          avgSpeedMph: 6,
+          points: [
+            { lat: 28.1882, lng: 84.0621, time: '6:30 AM', speed: '5 mph' },
+            { lat: 28.1912, lng: 84.057, time: '6:48 AM', speed: '6 mph' },
+            { lat: 28.1882, lng: 84.0621, time: '7:04 AM', speed: '0 mph' },
+          ],
+        },
+      ];
+    }
+
+    if (targetName.includes('maya')) {
+      return [
+        {
+          id: `log-maya-${dayIndex}-1`,
+          mode: 'walking',
+          isOngoing: false,
+          fromLocation: 'Lincoln High School',
+          toLocation: 'City Library',
+          startTime: dayStart + 15.4 * 3600000,
+          endTime: dayStart + 15.75 * 3600000,
+          timeStr: '3:24 PM – 3:45 PM',
+          durationMin: 21,
+          distanceMeters: 1650,
+          distanceKm: 1.65,
+          distanceMiles: 1.0,
+          steps: 2160,
+          topSpeedMph: 4,
+          avgSpeedMph: 3,
+          points: [
+            { lat: 28.1924, lng: 84.0675, time: '3:24 PM', speed: '3 mph' },
+            { lat: 28.1905, lng: 84.065, time: '3:45 PM', speed: '0 mph' },
+          ],
+        },
+        {
+          id: `log-maya-${dayIndex}-2`,
+          mode: 'metro',
+          isOngoing: false,
+          fromLocation: 'Annapurna Station',
+          toLocation: 'Lincoln High School',
+          startTime: dayStart + 7.75 * 3600000,
+          endTime: dayStart + 8.1 * 3600000,
+          timeStr: '7:45 AM – 8:05 AM',
+          durationMin: 20,
+          distanceMeters: 6400,
+          distanceKm: 6.4,
+          distanceMiles: 4.0,
+          topSpeedMph: 36,
+          avgSpeedMph: 28,
+          points: [
+            { lat: 28.1882, lng: 84.0621, time: '7:45 AM', speed: '22 mph' },
+            { lat: 28.1908, lng: 84.0648, time: '7:56 AM', speed: '34 mph' },
+            { lat: 28.1924, lng: 84.0675, time: '8:05 AM', speed: '0 mph' },
+          ],
+        },
+      ];
+    }
+
+    return [
+      {
+        id: `log-sarah-${dayIndex}-1`,
+        mode: 'driving',
+        isOngoing: false,
+        fromLocation: 'Talchowk Market',
+        toLocation: 'Home Sanctuary',
+        startTime: dayStart + 16.5 * 3600000,
+        endTime: dayStart + 16.8 * 3600000,
+        timeStr: '4:30 PM – 4:48 PM',
+        durationMin: 18,
+        distanceMeters: 4200,
+        distanceKm: 4.2,
+        distanceMiles: 2.6,
+        topSpeedMph: 29,
+        avgSpeedMph: 18,
+        drivingFlags: { hardBraking: 0, rapidAccel: 0, highSpeed: 0, phoneUsage: 0 },
+        safetyScore: 100,
+        points: [
+          { lat: 28.1865, lng: 84.064, time: '4:30 PM', speed: '18 mph' },
+          { lat: 28.1882, lng: 84.0621, time: '4:48 PM', speed: '0 mph' },
+        ],
+      },
+      {
+        id: `log-sarah-${dayIndex}-2`,
+        mode: 'walking',
+        isOngoing: false,
+        fromLocation: 'Home Sanctuary',
+        toLocation: 'Begnas Lake Trail',
+        startTime: dayStart + 8.5 * 3600000,
+        endTime: dayStart + 9.25 * 3600000,
+        timeStr: '8:30 AM – 9:14 AM',
+        durationMin: 44,
+        distanceMeters: 3100,
+        distanceKm: 3.1,
+        distanceMiles: 1.9,
+        steps: 4060,
+        topSpeedMph: 4,
+        avgSpeedMph: 3,
+        points: [
+          { lat: 28.1882, lng: 84.0621, time: '8:30 AM', speed: '3 mph' },
+          { lat: 28.1865, lng: 84.064, time: '9:14 AM', speed: '0 mph' },
+        ],
+      },
+    ];
   }
 
   // -------------------------------------------------------------

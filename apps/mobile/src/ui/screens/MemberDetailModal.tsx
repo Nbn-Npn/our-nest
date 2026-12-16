@@ -15,9 +15,9 @@ import {
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import * as Battery from 'expo-battery';
-import { CircleMember, UserRole, MotionState } from '../../types';
+import { CircleMember, UserRole, MotionState, ActivityMode } from '../../types';
 import { Theme } from '../theme';
-import { getMemberTravelHistory, TravelPoint } from '../../data/travelHistory';
+import { TravelPoint } from '../../data/travelHistory';
 import { useGuardian } from '../../context/GuardianContext';
 import { GhostModeModal } from './GhostModeModal';
 import { RoutePlaybackModal } from './RoutePlaybackModal';
@@ -30,17 +30,29 @@ import { EmergencyAudioModal } from './EmergencyAudioModal';
 import { DrivingRouteMapModal } from './DrivingRouteMapModal';
 import { DrivingReportModal } from './DrivingReportModal';
 import { TimelineHistoryModal } from './TimelineHistoryModal';
-import { TravelTrackingService } from '../../core/TravelTrackingService';
+import { TravelTrackingService, ActivityLogRecord } from '../../core/TravelTrackingService';
 import { FamilyHubService, KidAppControlProfile } from '../../core/FamilyHubService';
 import { AppControlModal } from './hub/AppControlAndTasksModals';
 
 interface MemberEventSegment {
   id: string;
-  mode: 'walking' | 'driving' | 'flying';
+  mode: ActivityMode;
+  isOngoing?: boolean;
   fromLocation: string;
   toLocation: string;
   time: string;
   color: string;
+  durationMin: number;
+  distanceKm: number;
+  steps?: number;
+  topSpeedMph?: number;
+  avgSpeedMph?: number;
+  drivingFlags?: {
+    hardBraking: number;
+    rapidAccel: number;
+    highSpeed: number;
+    phoneUsage: number;
+  };
   points: TravelPoint[];
 }
 
@@ -136,12 +148,18 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
 
   let motionLabel = 'Stationary';
   let motionIcon = '⏸️';
-  if (speed > 85 || effectiveSpeedMps > 38) {
+  if (effectiveMotion === MotionState.FLYING || speed > 85 || effectiveSpeedMps > 38) {
     motionLabel = `Flying · ${speed} mph`;
     motionIcon = '✈️';
+  } else if (effectiveMotion === MotionState.METRO) {
+    motionLabel = `Metro · ${speed} mph`;
+    motionIcon = '🚇';
   } else if (isDriving) {
     motionLabel = `Driving · ${speed} mph`;
     motionIcon = '🚗';
+  } else if (effectiveMotion === MotionState.RUNNING || (effectiveSpeedMps >= 2.2 && effectiveSpeedMps <= 5.5)) {
+    motionLabel = speed > 0 ? `Running · ${speed} mph` : 'Running';
+    motionIcon = '🏃';
   } else if (effectiveMotion === MotionState.WALKING || (effectiveSpeedMps >= 0.4 && speed <= 8.5)) {
     motionLabel = speed > 0 ? `Walking · ${speed} mph` : 'Walking';
     motionIcon = '🚶';
@@ -211,133 +229,57 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
   const [dbTrips, setDbTrips] = useState<any[]>([]);
   const [cloudTimeline, setCloudTimeline] = useState<CloudTimelineEvent[]>([]);
 
+  const [activityTick, setActivityTick] = useState(0);
+  useEffect(() => {
+    if (!visible) return;
+    return TravelTrackingService.getInstance().addActivityChangeListener(() => {
+      setActivityTick((t) => t + 1);
+    });
+  }, [visible]);
+
+  const ongoingActivity: ActivityLogRecord | null = useMemo(() => {
+    if (!isMe || selectedDayIndex !== 0) return null;
+    return TravelTrackingService.getInstance().getOngoingActivity();
+  }, [isMe, selectedDayIndex, activityTick]);
+
   const liveTimelineDays = useMemo(() => {
     return TravelTrackingService.getInstance().get15DaysTimeline(displayName, planDays);
   }, [displayName, visible, planDays]);
   const selectedDayBundle = liveTimelineDays[selectedDayIndex] || liveTimelineDays[0];
 
+  const getModeColor = (m: ActivityMode) =>
+    m === 'walking'
+      ? '#10B981'
+      : m === 'running'
+      ? '#EA580C'
+      : m === 'metro'
+      ? '#0EA5E9'
+      : m === 'flying'
+      ? '#8B5CF6'
+      : avatarBg;
+
+  const dayActivityLogs = useMemo(() => {
+    return TravelTrackingService.getInstance().getDayActivityLogs(displayName, selectedDayIndex, member.name);
+  }, [displayName, selectedDayIndex, member.name, activityTick]);
+
   const eventSegments: MemberEventSegment[] = useMemo(() => {
-    const timeRangeKey =
-      selectedDayIndex === 0 ? 'Today' : selectedDayIndex === 1 ? 'Yesterday' : 'Past 24h';
-    const hist = getMemberTravelHistory(member.user_id, member.name, avatarBg, timeRangeKey);
-    const pts = hist.points || [];
-    const list: MemberEventSegment[] = [];
-
-    if (pts.length >= 2) {
-      // Build route segments from consecutive stops and put most recent on top
-      for (let i = pts.length - 1; i >= 1; i--) {
-        const toPt = pts[i];
-        const fromPt = pts[i - 1];
-        const rawSpeed = parseInt(String(toPt.speed || fromPt.speed || '12').replace(/\D/g, ''), 10) || 0;
-        let mode: 'walking' | 'driving' | 'flying' = 'walking';
-        if (rawSpeed > 85) mode = 'flying';
-        else if (rawSpeed > 8 || member.name.toLowerCase().includes('sam')) mode = 'driving';
-
-        const fromLbl = (fromPt.label || 'Previous Stop').replace(/\s*\(Current\)/gi, '');
-        const toLbl = (toPt.label || locationName).replace(/\s*\(Current\)/gi, '');
-
-        if (fromLbl.toLowerCase() === toLbl.toLowerCase() && pts.length > 2) continue;
-
-        list.push({
-          id: `seg-${selectedDayIndex}-${i}`,
-          mode,
-          fromLocation: fromLbl,
-          toLocation: toLbl,
-          time: toPt.time || 'Today',
-          color: mode === 'walking' ? '#10B981' : mode === 'flying' ? '#8B5CF6' : avatarBg,
-          points: [fromPt, toPt],
-        });
-      }
-    }
-
-    if (list.length === 0) {
-      const mName = member.name.toLowerCase();
-      if (mName.includes('sam')) {
-        list.push(
-          {
-            id: `def-${selectedDayIndex}-1`,
-            mode: 'driving',
-            fromLocation: 'Central Corridor',
-            toLocation: 'Prithvi Highway',
-            time: '9:35 AM',
-            color: '#F59E0B',
-            points: [
-              { lat: 28.189, lng: 84.0545, time: '9:15 AM' },
-              { lat: 28.1812, lng: 84.0582, time: '9:35 AM' },
-            ],
-          },
-          {
-            id: `def-${selectedDayIndex}-2`,
-            mode: 'driving',
-            fromLocation: 'Corporate Office',
-            toLocation: 'North Expressway',
-            time: '8:55 AM',
-            color: '#2F5FD0',
-            points: [
-              { lat: 28.208, lng: 84.041, time: '8:30 AM' },
-              { lat: 28.1985, lng: 84.0495, time: '8:55 AM' },
-            ],
-          }
-        );
-      } else if (mName.includes('maya')) {
-        list.push(
-          {
-            id: `def-${selectedDayIndex}-1`,
-            mode: 'walking',
-            fromLocation: 'School Gate',
-            toLocation: 'Lincoln High School',
-            time: '8:25 AM',
-            color: '#10B981',
-            points: [
-              { lat: 28.1908, lng: 84.0648, time: '8:12 AM' },
-              { lat: 28.1924, lng: 84.0675, time: '8:25 AM' },
-            ],
-          },
-          {
-            id: `def-${selectedDayIndex}-2`,
-            mode: 'driving',
-            fromLocation: 'Home Sanctuary',
-            toLocation: 'Prithvi Junction',
-            time: '8:12 AM',
-            color: '#2F5FD0',
-            points: [
-              { lat: 28.1882, lng: 84.0621, time: '7:45 AM' },
-              { lat: 28.1908, lng: 84.0648, time: '8:12 AM' },
-            ],
-          }
-        );
-      } else {
-        list.push(
-          {
-            id: `def-${selectedDayIndex}-1`,
-            mode: 'walking',
-            fromLocation: 'Talchowk Market',
-            toLocation: 'Home Sanctuary',
-            time: '9:25 AM',
-            color: '#10B981',
-            points: [
-              { lat: 28.1865, lng: 84.064, time: '8:52 AM' },
-              { lat: 28.1882, lng: 84.0621, time: '9:25 AM' },
-            ],
-          },
-          {
-            id: `def-${selectedDayIndex}-2`,
-            mode: 'driving',
-            fromLocation: 'Home Sanctuary',
-            toLocation: 'Begnas Lake',
-            time: '8:52 AM',
-            color: avatarBg,
-            points: [
-              { lat: 28.1882, lng: 84.0621, time: '8:30 AM' },
-              { lat: 28.1865, lng: 84.064, time: '8:52 AM' },
-            ],
-          }
-        );
-      }
-    }
-
-    return list;
-  }, [member.user_id, member.name, avatarBg, selectedDayIndex, locationName, selectedDayBundle]);
+    return dayActivityLogs.map((log) => ({
+      id: log.id,
+      mode: log.mode,
+      isOngoing: log.isOngoing,
+      fromLocation: log.fromLocation,
+      toLocation: log.toLocation,
+      time: log.timeStr,
+      color: getModeColor(log.mode),
+      durationMin: log.durationMin,
+      distanceKm: log.distanceKm,
+      steps: log.steps,
+      topSpeedMph: log.topSpeedMph,
+      avgSpeedMph: log.avgSpeedMph,
+      drivingFlags: log.drivingFlags,
+      points: log.points,
+    }));
+  }, [dayActivityLogs, avatarBg]);
 
   useEffect(() => {
     if (!visible || !member) return;
@@ -364,7 +306,25 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
     };
   }, [visible, member?.user_id]);
 
-  // Driving Summary Telemetry Data (computed from active live trip, DB trip, or simulated)
+  // Driving Summary Telemetry Data (synced with consolidated driving activity logs + active trip)
+  const dayDrivingLogs = useMemo(
+    () => dayActivityLogs.filter((l) => l.mode === 'driving'),
+    [dayActivityLogs]
+  );
+  const aggregatedDrive = useMemo(() => {
+    if (dayDrivingLogs.length === 0) return null;
+    const totalDistKm = dayDrivingLogs.reduce((acc, d) => acc + d.distanceKm, 0);
+    const totalMin = dayDrivingLogs.reduce((acc, d) => acc + d.durationMin, 0);
+    const maxMph = Math.max(...dayDrivingLogs.map((d) => d.topSpeedMph || 0));
+    const avgMph = Math.round(
+      dayDrivingLogs.reduce((acc, d) => acc + (d.avgSpeedMph || 0), 0) / dayDrivingLogs.length
+    );
+    const hardBraking = dayDrivingLogs.reduce((acc, d) => acc + (d.drivingFlags?.hardBraking || 0), 0);
+    const rapidAccel = dayDrivingLogs.reduce((acc, d) => acc + (d.drivingFlags?.rapidAccel || 0), 0);
+    const phoneUsage = dayDrivingLogs.reduce((acc, d) => acc + (d.drivingFlags?.phoneUsage || 0), 0);
+    return { totalDistKm, totalMin, maxMph, avgMph, hardBraking, rapidAccel, phoneUsage };
+  }, [dayDrivingLogs]);
+
   const isMeDriving = isMe && activeTrip && activeTrip.isActive;
   const userTripToDisplay = isMe ? (latestTrip || (dbTrips.length > 0 ? dbTrips[0] : null)) : (dbTrips.length > 0 ? dbTrips[0] : null);
 
@@ -373,41 +333,51 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
       ? 'Current Drive · Live Telematics'
       : isDriving
       ? 'Current Trip · Moving now'
+      : dayDrivingLogs.length > 0
+      ? `${selectedDayBundle?.dateLabel || 'Today'} · ${dayDrivingLogs.length} drive${dayDrivingLogs.length > 1 ? 's' : ''}`
       : userTripToDisplay
       ? `Recorded Trip · ${new Date(userTripToDisplay.createdAt || userTripToDisplay.startTime || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-      : 'Today · 9:22 AM ~ 9:48 AM (26 min)',
+      : 'Today · No driving trips recorded',
     phoneUsage: isMeDriving
       ? activeTrip!.phoneUsageEvents
-      : userTripToDisplay?.phoneUsageMin ?? userTripToDisplay?.phoneUsageEvents ?? 0,
+      : aggregatedDrive?.phoneUsage ?? userTripToDisplay?.phoneUsageMin ?? 0,
     hardBraking: isMeDriving
       ? activeTrip!.hardBrakingEvents
-      : userTripToDisplay?.hardBraking ?? userTripToDisplay?.rapidDecelEvents ?? 0,
+      : aggregatedDrive?.hardBraking ?? userTripToDisplay?.hardBraking ?? 0,
     rapidAccel: isMeDriving
       ? activeTrip!.rapidAccelEvents
-      : userTripToDisplay?.rapidAccel ?? userTripToDisplay?.rapidAccelEvents ?? (member.name.toLowerCase() === 'sam' ? 1 : 0),
+      : aggregatedDrive?.rapidAccel ?? userTripToDisplay?.rapidAccel ?? 0,
     totalDistance: isMeDriving
       ? `${((activeTrip!.distanceMeters || 0) / 1609.34).toFixed(1)} mi`
+      : aggregatedDrive
+      ? `${(aggregatedDrive.totalDistKm * 0.621371).toFixed(1)} mi`
       : userTripToDisplay
-      ? (userTripToDisplay.distanceKm ? `${(userTripToDisplay.distanceKm * 0.621371).toFixed(1)} mi` : `${((userTripToDisplay.distanceMeters ?? 4000) / 1609.34).toFixed(1)} mi`)
-      : (member.name.toLowerCase() === 'sam' ? '2.4 mi' : member.name.toLowerCase() === 'maya' ? '3.8 mi' : '1.7 mi'),
+      ? `${((userTripToDisplay.distanceKm || 4) * 0.621371).toFixed(1)} mi`
+      : '0.0 mi',
     totalTime: isMeDriving
       ? `${Math.max(1, Math.round((Date.now() - activeTrip!.startTime) / 60000))} min`
+      : aggregatedDrive
+      ? `${aggregatedDrive.totalMin} min`
       : userTripToDisplay
-      ? (userTripToDisplay.durationMin ? `${userTripToDisplay.durationMin} min` : `${Math.round((userTripToDisplay.durationSeconds ?? 540) / 60)} min`)
-      : (member.name.toLowerCase() === 'sam' ? '8 min' : member.name.toLowerCase() === 'maya' ? '14 min' : '6 min'),
+      ? `${userTripToDisplay.durationMin || 8} min`
+      : '0 min',
     maxSpeed: isMeDriving
       ? `${Math.round(activeTrip!.topSpeedMps * 2.23694)} mph`
+      : aggregatedDrive
+      ? `${aggregatedDrive.maxMph} mph`
       : userTripToDisplay
-      ? (userTripToDisplay.topSpeedKmh ? `${Math.round(userTripToDisplay.topSpeedKmh * 0.621371)} mph` : `${Math.round((userTripToDisplay.topSpeedMps ?? 13) * 2.23694)} mph`)
-      : (member.name.toLowerCase() === 'sam' ? '29 mph' : member.name.toLowerCase() === 'maya' ? '32 mph' : '24 mph'),
+      ? `${userTripToDisplay.topSpeedMph || 26} mph`
+      : '0 mph',
     avgSpeed: isMeDriving
       ? `${Math.round((activeTrip!.speedReadings.length > 0 ? (activeTrip!.speedReadings.reduce((a, b) => a + b, 0) / activeTrip!.speedReadings.length) : activeTrip!.topSpeedMps * 0.6) * 2.23694)} mph`
+      : aggregatedDrive
+      ? `${aggregatedDrive.avgMph} mph`
       : userTripToDisplay
-      ? (userTripToDisplay.avgSpeedKmh ? `${Math.round(userTripToDisplay.avgSpeedKmh * 0.621371)} mph` : `${Math.round((userTripToDisplay.avgSpeedMps ?? 8.5) * 2.23694)} mph`)
-      : (member.name.toLowerCase() === 'sam' ? '19 mph' : member.name.toLowerCase() === 'maya' ? '21 mph' : '17 mph'),
+      ? `${userTripToDisplay.avgSpeedMph || 18} mph`
+      : '0 mph',
     safetyScore: isMeDriving
       ? Math.max(60, 100 - (activeTrip!.rapidAccelEvents * 5) - (activeTrip!.hardBrakingEvents * 8))
-      : userTripToDisplay?.safetyScore ?? 94,
+      : userTripToDisplay?.safetyScore ?? 96,
   };
 
   // Draggable Animated Sheet Height
@@ -542,13 +512,6 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
       });
     }
   };
-
-  const travelHistory = getMemberTravelHistory(
-    member.user_id,
-    member.name,
-    avatarBg,
-    selectedTimeRange
-  );
 
   const handleTimeRangeChange = (range: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -872,7 +835,7 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
                       />
                     </Svg>
                   </View>
-                  <Text style={styles.emergencySectionTitle}>Emergency Safety Tools</Text>
+                  <Text style={styles.emergencySectionTitle}>Safety Tools</Text>
                   <View style={styles.emergencyActiveBeacon} />
                 </View>
 
@@ -902,8 +865,8 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
                       </Svg>
                     </View>
                     <View style={styles.emergencyBtnTextCol}>
-                      <Text style={styles.emergencyListenTitle}>Emergency Listen</Text>
-                      <Text style={styles.emergencyBtnSubtext}>Open stealth audio window</Text>
+                      <Text style={styles.emergencyListenTitle} numberOfLines={1}>Listen</Text>
+                      <Text style={styles.emergencyBtnSubtext} numberOfLines={1}>Stealth audio</Text>
                     </View>
                   </TouchableOpacity>
 
@@ -928,8 +891,8 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
                       </Svg>
                     </View>
                     <View style={styles.emergencyBtnTextCol}>
-                      <Text style={styles.emergencySpeakTitle}>Emergency Speak</Text>
-                      <Text style={styles.emergencyBtnSubtext}>Open megaphone window</Text>
+                      <Text style={styles.emergencySpeakTitle} numberOfLines={1}>Speak</Text>
+                      <Text style={styles.emergencyBtnSubtext} numberOfLines={1}>Loudspeaker</Text>
                     </View>
                   </TouchableOpacity>
                 </View>
@@ -946,6 +909,8 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
                     paddingHorizontal: 12,
                     borderWidth: 1,
                     borderColor: '#DDD6FE',
+                    gap: 8,
+                    overflow: 'hidden',
                   }}
                   onPress={() => {
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -953,21 +918,21 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
                   }}
                   activeOpacity={0.82}
                 >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
                       <Rect x="5" y="2" width="14" height="20" rx="3" />
                       <Path d="M12 18h.01M9 9l2 2 4-4" />
                     </Svg>
-                    <View>
-                      <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 13.5, color: '#5B21B6' }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 13.5, color: '#5B21B6' }} numberOfLines={1}>
                         App Control & Screen Time
                       </Text>
-                      <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11, color: '#7C3AED' }}>
-                        Manage allowed apps & daily usage limits
+                      <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11, color: '#7C3AED' }} numberOfLines={1}>
+                        Allowed apps & daily limits
                       </Text>
                     </View>
                   </View>
-                  <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 13, color: '#7C3AED' }}>Manage ›</Text>
+                  <Text style={{ flexShrink: 0, fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: '#7C3AED' }}>Manage ›</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -1028,13 +993,82 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
               })}
             </ScrollView>
 
-            {/* Event Route Cards (Most Recent First, max 10 initially for fast loading) */}
+            {/* Event Route Cards (Live Ongoing Activity + Confirmed Journeys, capped at 10 + See More) */}
             <View style={styles.eventCardsStack}>
+              {ongoingActivity && (
+                <View style={[styles.eventRouteCard, styles.ongoingCardHighlight]}>
+                  <View style={styles.eventRouteHeader}>
+                    <View style={[styles.eventModeBadge, { backgroundColor: '#DCFCE7' }]}>
+                      <Text style={{ fontSize: 14 }}>
+                        {ongoingActivity.mode === 'walking' ? '🚶' : ongoingActivity.mode === 'running' ? '🏃' : ongoingActivity.mode === 'metro' ? '🚇' : ongoingActivity.mode === 'flying' ? '✈️' : '🚗'}
+                      </Text>
+                    </View>
+                    <View style={styles.eventFromToWrap}>
+                      <Text style={styles.eventLocText} numberOfLines={1}>{ongoingActivity.fromLocation}</Text>
+                      <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
+                        <Path d="M5 12h14M13 6l6 6-6 6" />
+                      </Svg>
+                      <Text style={[styles.eventLocText, { color: '#059669' }]} numberOfLines={1}>Ongoing ({ongoingActivity.mode})</Text>
+                    </View>
+                    <View style={styles.liveOngoingBadge}>
+                      <View style={styles.timelineLiveDot} />
+                      <Text style={styles.timelineLiveText}>LIVE</Text>
+                    </View>
+                  </View>
+
+                  <MiniRouteMapPreview
+                    points={ongoingActivity.points}
+                    color="#10B981"
+                    mode={ongoingActivity.mode === 'walking' || ongoingActivity.mode === 'running' ? 'walking' : 'driving'}
+                    height={110}
+                    onPlay={() => {
+                      setPlaybackEventPoints(ongoingActivity.points);
+                      setPlaybackEventMode(ongoingActivity.mode === 'walking' || ongoingActivity.mode === 'running' ? 'walking' : 'driving');
+                      setIsRoutePlaybackOpen(true);
+                    }}
+                  />
+
+                  <View style={styles.activityMetricsFooter}>
+                    <Text style={styles.metricChip}>⏱ {ongoingActivity.durationMin}m</Text>
+                    <Text style={styles.metricChip}>📏 {ongoingActivity.distanceKm.toFixed(2)} km</Text>
+                    {ongoingActivity.steps !== undefined && (
+                      <Text style={styles.metricChip}>👣 {ongoingActivity.steps.toLocaleString()} steps</Text>
+                    )}
+                    {ongoingActivity.mode === 'driving' && (
+                      <Text style={styles.metricChip}>
+                        🚩 {(ongoingActivity.drivingFlags?.hardBraking || 0) + (ongoingActivity.drivingFlags?.rapidAccel || 0)} flags
+                      </Text>
+                    )}
+                  </View>
+                </View>
+              )}
+
               {eventSegments.slice(0, visibleRoutesLimit).map((seg) => {
                 const modeBg =
-                  seg.mode === 'walking' ? '#ECFDF5' : seg.mode === 'flying' ? '#F5F3FF' : '#EFF6FF';
+                  seg.mode === 'walking'
+                    ? '#ECFDF5'
+                    : seg.mode === 'running'
+                    ? '#FFF7ED'
+                    : seg.mode === 'metro'
+                    ? '#E0F2FE'
+                    : seg.mode === 'flying'
+                    ? '#F5F3FF'
+                    : '#EFF6FF';
                 const modeStroke =
-                  seg.mode === 'walking' ? '#10B981' : seg.mode === 'flying' ? '#7C3AED' : '#2F5FD0';
+                  seg.mode === 'walking'
+                    ? '#10B981'
+                    : seg.mode === 'running'
+                    ? '#EA580C'
+                    : seg.mode === 'metro'
+                    ? '#0284C7'
+                    : seg.mode === 'flying'
+                    ? '#7C3AED'
+                    : '#2F5FD0';
+
+                const flagTotal =
+                  (seg.drivingFlags?.hardBraking || 0) +
+                  (seg.drivingFlags?.rapidAccel || 0) +
+                  (seg.drivingFlags?.highSpeed || 0);
 
                 return (
                   <View key={seg.id} style={styles.eventRouteCard}>
@@ -1044,6 +1078,16 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
                           <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                             <Circle cx={13} cy={4} r={2} />
                             <Path d="M9 20l3-6 3 2 2 4M6 14l4-3 3 2 3-5M10 10l-2 4" />
+                          </Svg>
+                        ) : seg.mode === 'running' ? (
+                          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                            <Circle cx={15} cy={4} r={2} />
+                            <Path d="M4 17l4-2 3-5 4 2 4-2M11 10l-1 5 4 3v4" />
+                          </Svg>
+                        ) : seg.mode === 'metro' ? (
+                          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                            <Rect x="5" y="3" width="14" height="14" rx="3" />
+                            <Path d="M5 11h14M9 17l-2 4M15 17l2 4" />
                           </Svg>
                         ) : seg.mode === 'flying' ? (
                           <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
@@ -1076,14 +1120,36 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
                     <MiniRouteMapPreview
                       points={seg.points}
                       color={seg.color}
-                      mode={seg.mode === 'walking' ? 'walking' : 'driving'}
-                      height={116}
+                      mode={seg.mode === 'walking' || seg.mode === 'running' ? 'walking' : 'driving'}
+                      height={112}
                       onPlay={() => {
                         setPlaybackEventPoints(seg.points);
-                        setPlaybackEventMode(seg.mode === 'walking' ? 'walking' : 'driving');
+                        setPlaybackEventMode(seg.mode === 'walking' || seg.mode === 'running' ? 'walking' : 'driving');
                         setIsRoutePlaybackOpen(true);
                       }}
                     />
+
+                    {/* Bottom Metrics Footer Strip */}
+                    <View style={styles.activityMetricsFooter}>
+                      <Text style={styles.metricChip}>⏱ {seg.durationMin}m</Text>
+                      <Text style={styles.metricChip}>📏 {seg.distanceKm.toFixed(1)} km</Text>
+                      {(seg.mode === 'walking' || seg.mode === 'running') && seg.steps !== undefined && (
+                        <Text style={styles.metricChip}>👣 {seg.steps.toLocaleString()} steps</Text>
+                      )}
+                      {seg.mode === 'driving' && (
+                        <>
+                          <Text style={[styles.metricChip, flagTotal > 0 && styles.metricChipAlert]}>
+                            {flagTotal === 0 ? '✓ 0 flags' : `🚩 ${flagTotal} flag${flagTotal > 1 ? 's' : ''}`}
+                          </Text>
+                          {seg.topSpeedMph ? (
+                            <Text style={styles.metricChip}>🏎️ Top {seg.topSpeedMph} mph</Text>
+                          ) : null}
+                        </>
+                      )}
+                      {(seg.mode === 'metro' || seg.mode === 'flying') && seg.avgSpeedMph ? (
+                        <Text style={styles.metricChip}>⚡ Avg {seg.avgSpeedMph} mph</Text>
+                      ) : null}
+                    </View>
                   </View>
                 );
               })}
@@ -2173,6 +2239,38 @@ const styles = StyleSheet.create({
     fontFamily: 'Nunito-ExtraBold',
     fontSize: 13.5,
     color: '#2F5FD0',
+  },
+  ongoingCardHighlight: {
+    borderColor: '#6EE7B7',
+    backgroundColor: '#F0FDF4',
+  },
+  liveOngoingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  activityMetricsFooter: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingTop: 2,
+  },
+  metricChip: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#334155',
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+  },
+  metricChipAlert: {
+    backgroundColor: '#FEF3C7',
+    color: '#B45309',
   },
   timelineHistoryPill: {
     fontFamily: 'Nunito-Bold',
