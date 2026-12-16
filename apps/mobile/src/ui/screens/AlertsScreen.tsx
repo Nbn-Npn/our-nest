@@ -13,7 +13,7 @@ import { Theme } from '../theme';
 import { useGuardian } from '../../context/GuardianContext';
 import { CloudAlert } from '../../core/firebase';
 
-export const AlertsScreen: React.FC = () => {
+export const AlertsScreen: React.FC = React.memo(() => {
   const { alerts, dismissAlert } = useGuardian();
 
   const renderIcon = (type: CloudAlert['type'], strokeColor: string) => {
@@ -299,7 +299,7 @@ export const AlertsScreen: React.FC = () => {
       </ScrollView>
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

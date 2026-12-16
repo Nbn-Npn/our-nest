@@ -16,6 +16,8 @@ export class WebRTCManager {
   private circleId: string = 'circle-default';
   private isStreamActive: boolean = false;
   private currentSessionId: string | null = null;
+  private reconnectAttempts: number = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private onStreamStatusChange: ((active: boolean) => void) | null = null;
 
   private constructor() {}
@@ -39,11 +41,16 @@ export class WebRTCManager {
    */
   public connectSignaling() {
     if (this.ws) return;
+    // Skip local development URLs on physical devices to prevent infinite reconnect churn
+    if (this.signalingUrl.includes('localhost') || this.signalingUrl.includes('127.0.0.1')) {
+      return;
+    }
 
     const url = `${this.signalingUrl}?device_id=${this.deviceId}`;
     this.ws = new WebSocket(url);
 
     this.ws.onopen = () => {
+      this.reconnectAttempts = 0;
       console.log('[WebRTC Signaling] Connected to gateway hub');
     };
 
@@ -58,7 +65,11 @@ export class WebRTCManager {
 
     this.ws.onclose = () => {
       this.ws = null;
-      setTimeout(() => this.connectSignaling(), 3000); // Auto-reconnect
+      if (this.reconnectAttempts >= 5) return;
+      const delayMs = Math.min(60000, 5000 * Math.pow(2, this.reconnectAttempts));
+      this.reconnectAttempts += 1;
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = setTimeout(() => this.connectSignaling(), delayMs);
     };
   }
 

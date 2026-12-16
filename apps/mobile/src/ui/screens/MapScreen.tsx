@@ -76,7 +76,7 @@ const ScrollingMarqueeText: React.FC<{
   );
 };
 
-export const MapScreen: React.FC<MapScreenProps> = ({
+export const MapScreen: React.FC<MapScreenProps> = React.memo(({
   onMemberSelectChange,
   pendingZoneEdit,
   pendingAddPlace,
@@ -300,6 +300,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       />
 
       {/* Member Detail Window */}
+      {!!selectedMember && (
       <MemberDetailModal
         visible={!!selectedMember}
         member={selectedMember}
@@ -313,8 +314,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           }
         }}
       />
+      )}
 
       {/* Add / Edit Place / Zone Modal (Interactive Live Diameter on Map) */}
+      {(!!longPressLocation || !!editingZone) && (
       <AddPlaceModal
         visible={!!longPressLocation || !!editingZone}
         location={longPressLocation}
@@ -325,6 +328,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         onRadiusChange={handleRadiusChange}
         onDelete={handleDeleteZone}
       />
+      )}
 
       {/* 1. SOS Button on Bottom Left */}
       {!selectedMember && !longPressLocation && !editingZone && (
@@ -338,6 +342,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       )}
 
       {/* Send Help / SOS Main Fullscreen Modal */}
+      {(isSendHelpOpen || isSOSActive) && (
       <SendHelpModal
         visible={isSendHelpOpen || isSOSActive}
         isSOSActive={isSOSActive}
@@ -345,6 +350,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         onSendHelp={handleSendHelpSOS}
         onCancelSOS={handleCancelSOS}
       />
+      )}
 
       {/* 2. Floating Controls on Right at previous bottom location (Layer button above Current Location button) */}
       {!longPressLocation && !editingZone && (
@@ -400,7 +406,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       )}
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

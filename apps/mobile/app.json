@@ -8,7 +8,7 @@
     "userInterfaceStyle": "dark",
     "splash": {
       "resizeMode": "contain",
-      "backgroundColor": "#0F172A"
+      "backgroundColor": "#FFF9EF"
     },
     "ios": {
       "supportsTablet": false,
@@ -30,12 +30,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#2F5FD0"
-      },
-      "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyDjTKjnJbNUR21r-FkA51uLif9dWM2seLI"
-        }
+        "backgroundColor": "#FFF9EF"
       },
       "package": "com.guardiannet.app",
       "versionCode": 1,

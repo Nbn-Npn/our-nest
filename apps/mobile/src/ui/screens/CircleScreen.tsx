@@ -96,7 +96,7 @@ interface CircleScreenProps {
   onAddPlaceOnMap?: () => void;
 }
 
-export const CircleScreen: React.FC<CircleScreenProps> = ({
+export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   onSelectMember,
   onEditZoneOnMap,
   onAddPlaceOnMap,
@@ -1249,7 +1249,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = ({
       />
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

@@ -1,24 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, StyleSheet, SafeAreaView } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import {
-  useFonts,
-  Fredoka_400Regular,
-  Fredoka_500Medium,
-  Fredoka_600SemiBold,
-  Fredoka_700Bold,
-} from '@expo-google-fonts/fredoka';
-import {
-  Nunito_400Regular,
-  Nunito_600SemiBold,
-  Nunito_700Bold,
-  Nunito_800ExtraBold,
-} from '@expo-google-fonts/nunito';
+import { useFonts } from 'expo-font';
 import { GuardianProvider, useGuardian } from './src/context/GuardianContext';
 import { MapScreen } from './src/ui/screens/MapScreen';
 import { CircleScreen } from './src/ui/screens/CircleScreen';
-import { GeofenceScreen } from './src/ui/screens/GeofenceScreen';
-import { SettingsScreen } from './src/ui/screens/SettingsScreen';
 import { AlertsScreen } from './src/ui/screens/AlertsScreen';
 import { ProfileModal } from './src/ui/screens/ProfileModal';
 import { InboxModal } from './src/ui/screens/InboxModal';
@@ -34,7 +20,17 @@ import { Theme } from './src/ui/theme';
 
 const MainNavigation: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavTab>('map');
+  const [visitedTabs, setVisitedTabs] = useState<{ map: boolean; circle: boolean; alerts: boolean }>({
+    map: true,
+    circle: false,
+    alerts: false,
+  });
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+
+  const handleTabChange = useCallback((tab: NavTab) => {
+    setActiveTab(tab);
+    setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
+  }, []);
   const [isInboxOpen, setIsInboxOpen] = useState(false);
   const [isCircleSelectorOpen, setIsCircleSelectorOpen] = useState(false);
   const [isMemberDetailOpen, setIsMemberDetailOpen] = useState(false);
@@ -71,34 +67,34 @@ const MainNavigation: React.FC = () => {
   } = useGuardian();
 
   const [fontsLoaded] = useFonts({
-    Fredoka_400Regular,
-    Fredoka_500Medium,
-    Fredoka_600SemiBold,
-    Fredoka_700Bold,
-    Nunito_400Regular,
-    Nunito_600SemiBold,
-    Nunito_700Bold,
-    Nunito_800ExtraBold,
-    'Fredoka-Regular': Fredoka_400Regular,
-    'Fredoka-Medium': Fredoka_500Medium,
-    'Fredoka-SemiBold': Fredoka_600SemiBold,
-    'Fredoka-Bold': Fredoka_700Bold,
-    'Nunito-Regular': Nunito_400Regular,
-    'Nunito-SemiBold': Nunito_600SemiBold,
-    'Nunito-Bold': Nunito_700Bold,
-    'Nunito-ExtraBold': Nunito_800ExtraBold,
-    'Fredoka': Fredoka_600SemiBold,
-    'Nunito': Nunito_700Bold,
+    Fredoka_400Regular: require('./assets/fonts/Fredoka-Regular.ttf'),
+    Fredoka_500Medium: require('./assets/fonts/Fredoka-Medium.ttf'),
+    Fredoka_600SemiBold: require('./assets/fonts/Fredoka-SemiBold.ttf'),
+    Fredoka_700Bold: require('./assets/fonts/Fredoka-Bold.ttf'),
+    Nunito_400Regular: require('./assets/fonts/Nunito-Regular.ttf'),
+    Nunito_600SemiBold: require('./assets/fonts/Nunito-SemiBold.ttf'),
+    Nunito_700Bold: require('./assets/fonts/Nunito-Bold.ttf'),
+    Nunito_800ExtraBold: require('./assets/fonts/Nunito-ExtraBold.ttf'),
+    'Fredoka-Regular': require('./assets/fonts/Fredoka-Regular.ttf'),
+    'Fredoka-Medium': require('./assets/fonts/Fredoka-Medium.ttf'),
+    'Fredoka-SemiBold': require('./assets/fonts/Fredoka-SemiBold.ttf'),
+    'Fredoka-Bold': require('./assets/fonts/Fredoka-Bold.ttf'),
+    'Nunito-Regular': require('./assets/fonts/Nunito-Regular.ttf'),
+    'Nunito-Medium': require('./assets/fonts/Nunito-SemiBold.ttf'),
+    'Nunito-SemiBold': require('./assets/fonts/Nunito-SemiBold.ttf'),
+    'Nunito-Bold': require('./assets/fonts/Nunito-Bold.ttf'),
+    'Nunito-ExtraBold': require('./assets/fonts/Nunito-ExtraBold.ttf'),
+    'Fredoka': require('./assets/fonts/Fredoka-SemiBold.ttf'),
+    'Nunito': require('./assets/fonts/Nunito-Bold.ttf'),
   });
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="dark" />
 
-      {/* Screen Container */}
+      {/* Persistent Tab Container: keeps Map WebView warm on tab switches */}
       <View style={styles.content}>
-        {activeTab === 'alerts' && <AlertsScreen />}
-        {activeTab === 'map' && (
+        <View style={[styles.tabPane, activeTab !== 'map' && styles.tabHidden]}>
           <MapScreen
             onMemberSelectChange={setIsMemberDetailOpen}
             pendingZoneEdit={pendingZoneEdit}
@@ -108,22 +104,29 @@ const MainNavigation: React.FC = () => {
               setPendingAddPlace(false);
             }}
           />
+        </View>
+        {visitedTabs.circle && (
+          <View style={[styles.tabPane, activeTab !== 'circle' && styles.tabHidden]}>
+            <CircleScreen
+              onSelectMember={(member) => {
+                setSelectedCircleMember(member);
+                setIsMemberDetailOpen(true);
+              }}
+              onEditZoneOnMap={(zone) => {
+                setPendingZoneEdit(zone);
+                handleTabChange('map');
+              }}
+              onAddPlaceOnMap={() => {
+                setPendingAddPlace(true);
+                handleTabChange('map');
+              }}
+            />
+          </View>
         )}
-        {activeTab === 'circle' && (
-          <CircleScreen
-            onSelectMember={(member) => {
-              setSelectedCircleMember(member);
-              setIsMemberDetailOpen(true);
-            }}
-            onEditZoneOnMap={(zone) => {
-              setPendingZoneEdit(zone);
-              setActiveTab('map');
-            }}
-            onAddPlaceOnMap={() => {
-              setPendingAddPlace(true);
-              setActiveTab('map');
-            }}
-          />
+        {visitedTabs.alerts && (
+          <View style={[styles.tabPane, activeTab !== 'alerts' && styles.tabHidden]}>
+            <AlertsScreen />
+          </View>
         )}
       </View>
 
@@ -143,10 +146,11 @@ const MainNavigation: React.FC = () => {
 
       {/* Modern Floating Bottom Navigation Bar (Hidden when member window or modal is open) */}
       {!isMemberDetailOpen && !isInboxOpen && !isProfileOpen && (
-        <BottomNavBar activeTab={activeTab} onTabChange={setActiveTab} />
+        <BottomNavBar activeTab={activeTab} onTabChange={handleTabChange} />
       )}
 
-      {/* Circle Switcher Modal (Triggered by pressing Our Family ^ in TopNavBar) */}
+      {/* Circle Switcher Modal (Lazy-mounted when open) */}
+      {isCircleSelectorOpen && (
       <CircleSelectorModal
         visible={isCircleSelectorOpen}
         onClose={() => setIsCircleSelectorOpen(false)}
@@ -228,8 +232,10 @@ const MainNavigation: React.FC = () => {
           });
         }}
       />
+      )}
 
-      {/* Member Detail Window (When opened from Circle page list: person or pet - Opens directly expanded) */}
+      {/* Member Detail Window (Lazy-mounted when open) */}
+      {!!selectedCircleMember && (
       <MemberDetailModal
         visible={!!selectedCircleMember}
         member={selectedCircleMember}
@@ -241,11 +247,13 @@ const MainNavigation: React.FC = () => {
         onDirections={() => {
           setSelectedCircleMember(null);
           setIsMemberDetailOpen(false);
-          setActiveTab('map');
+          handleTabChange('map');
         }}
       />
+      )}
 
       {/* User Profile / Family Modal */}
+      {isProfileOpen && (
       <ProfileModal
         visible={isProfileOpen}
         onClose={() => setIsProfileOpen(false)}
@@ -254,22 +262,27 @@ const MainNavigation: React.FC = () => {
         memberCount={4}
         onReplayOnboarding={() => setShowOnboarding(true)}
       />
+      )}
 
       {/* Inbox & Notifications Modal */}
+      {isInboxOpen && (
       <InboxModal
         visible={isInboxOpen}
         onClose={() => setIsInboxOpen(false)}
       />
+      )}
 
       {/* First-Time User Onboarding & Auth Flow */}
+      {showOnboarding && (
       <OnboardingFlow
         visible={showOnboarding}
         onComplete={async () => {
           await AsyncStorage.setItem('safefamily_onboarded_v1', 'true');
           setShowOnboarding(false);
-          setActiveTab('map');
+          handleTabChange('map');
         }}
       />
+      )}
     </SafeAreaView>
   );
 };
@@ -291,5 +304,11 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
+  },
+  tabPane: {
+    flex: 1,
+  },
+  tabHidden: {
+    display: 'none',
   },
 });

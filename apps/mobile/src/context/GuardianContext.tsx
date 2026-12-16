@@ -1001,6 +1001,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     motion.init((state) => {
       setCurrentMotionState(state);
       LocationEngine.getInstance().setMotionState(state).catch(() => {});
+      CrashDetector.getInstance().setDrivingMode(state === MotionState.DRIVING || state === MotionState.METRO);
     });
     motion.startMotionMonitoring().catch(() => {});
 
@@ -1090,7 +1091,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           hasAlertedLocationDisabled = false;
         }
       } catch {}
-    }, 6000);
+    }, 15000);
 
     // 6. Initialize WebRTC Ambient Audio
     const rtc = WebRTCManager.getInstance();

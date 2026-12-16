@@ -51,7 +51,7 @@ const convertUriToBase64 = (uri: string): Promise<string> => {
   });
 };
 
-export const OpenStreetMapCanvas = forwardRef<OpenStreetMapRef, OpenStreetMapCanvasProps>(
+export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenStreetMapCanvasProps>(
   ({ members = [], geofences = [], currentLocation, userProfile, ghostMode, onSelectMember, onMapLongPress }, ref) => {
     const webViewRef = useRef<WebView | null>(null);
 
@@ -114,51 +114,72 @@ export const OpenStreetMapCanvas = forwardRef<OpenStreetMapRef, OpenStreetMapCan
       };
     }, [userProfile?.avatar_url]);
 
-    const dataPayload = JSON.stringify({
-      members: members.map((m) => ({
-        userId: m.user_id,
-        name: m.name,
-        role: m.role,
-        lat: m.last_location?.latitude ?? 28.188,
-        lng: m.last_location?.longitude ?? 84.062,
-        battery: m.last_location?.battery_percentage ?? 100,
-        speed: Math.round((m.last_location?.speed_mps ?? 0) * 3.6),
-        color: m.color || (m.role === 'PARENT' ? '#7A4CC2' : m.role === 'PET_TRACKER' ? '#10B981' : '#2F5FD0'),
-        initial: m.avatar_initial || m.name.charAt(0).toUpperCase(),
-        avatarUrl: m.avatar_url || null,
-        statusText: m.status_text || (m.role === 'PARENT' ? 'At Home' : m.role === 'PET_TRACKER' ? 'In Backyard' : 'Active'),
-      })),
-      geofences: (geofences || [])
-        .filter((g) => g.is_active !== false)
-        .map((g) => ({
-          id: g.geofence_id,
-          name: g.name,
-          lat: g.center ? g.center.latitude : (g.coordinates?.[0]?.latitude ?? 28.188),
-          lng: g.center ? g.center.longitude : (g.coordinates?.[0]?.longitude ?? 84.062),
-          radius: g.radius_meters || 150,
-          color: g.color || (g.type === 'DANGER' ? '#EF4444' : g.type === 'SAFE' ? '#10B981' : '#2F5FD0'),
-          type: g.type || 'SAFE',
-          icon: g.icon || (g.type === 'DANGER' ? '⚠️' : '🏠'),
-        })),
-      user: {
-        name: userProfile?.name || 'Mom',
-        initial: userProfile?.initial || 'M',
-        color: userProfile?.avatarColor || '#7A4CC2',
-        statusText: userProfile?.statusText || 'Here · Live GPS',
-        avatarUrl: resolvedUserAvatar || userProfile?.avatar_url || null,
-      },
-      ghostMode: ghostMode || { enabled: false, duration: '2h', diameterMeters: 1000 },
-      userLocation: currentLocation
-        ? { lat: currentLocation.latitude, lng: currentLocation.longitude }
-        : null,
-    });
+    const dataPayload = useMemo(
+      () =>
+        JSON.stringify({
+          members: members.map((m) => ({
+            userId: m.user_id,
+            name: m.name,
+            role: m.role,
+            lat: m.last_location?.latitude ?? 28.188,
+            lng: m.last_location?.longitude ?? 84.062,
+            battery: m.last_location?.battery_percentage ?? 100,
+            speed: Math.round((m.last_location?.speed_mps ?? 0) * 3.6),
+            color: m.color || (m.role === 'PARENT' ? '#7A4CC2' : m.role === 'PET_TRACKER' ? '#10B981' : '#2F5FD0'),
+            initial: m.avatar_initial || m.name.charAt(0).toUpperCase(),
+            avatarUrl: m.avatar_url || null,
+            statusText: m.status_text || (m.role === 'PARENT' ? 'At Home' : m.role === 'PET_TRACKER' ? 'In Backyard' : 'Active'),
+          })),
+          geofences: (geofences || [])
+            .filter((g) => g.is_active !== false)
+            .map((g) => ({
+              id: g.geofence_id,
+              name: g.name,
+              lat: g.center ? g.center.latitude : (g.coordinates?.[0]?.latitude ?? 28.188),
+              lng: g.center ? g.center.longitude : (g.coordinates?.[0]?.longitude ?? 84.062),
+              radius: g.radius_meters || 150,
+              color: g.color || (g.type === 'DANGER' ? '#EF4444' : g.type === 'SAFE' ? '#10B981' : '#2F5FD0'),
+              type: g.type || 'SAFE',
+              icon: g.icon || (g.type === 'DANGER' ? '⚠️' : '🏠'),
+            })),
+          user: {
+            name: userProfile?.name || 'Mom',
+            initial: userProfile?.initial || 'M',
+            color: userProfile?.avatarColor || '#7A4CC2',
+            statusText: userProfile?.statusText || 'Here · Live GPS',
+            avatarUrl: resolvedUserAvatar || userProfile?.avatar_url || null,
+          },
+          ghostMode: ghostMode || { enabled: false, duration: '2h', diameterMeters: 1000 },
+          userLocation: currentLocation
+            ? { lat: currentLocation.latitude, lng: currentLocation.longitude }
+            : null,
+        }),
+      [
+        members,
+        geofences,
+        currentLocation?.latitude,
+        currentLocation?.longitude,
+        userProfile?.name,
+        userProfile?.initial,
+        userProfile?.avatarColor,
+        userProfile?.statusText,
+        userProfile?.avatar_url,
+        resolvedUserAvatar,
+        ghostMode,
+      ]
+    );
 
     const isMapReadyRef = useRef(false);
     const latestPayloadRef = useRef(dataPayload);
     latestPayloadRef.current = dataPayload;
+    const lastSentPayloadRef = useRef('');
 
-    const sendDataToWebView = () => {
+    const sendDataToWebView = (force: boolean = false) => {
       if (webViewRef.current && isMapReadyRef.current) {
+        if (!force && lastSentPayloadRef.current === latestPayloadRef.current) {
+          return;
+        }
+        lastSentPayloadRef.current = latestPayloadRef.current;
         const js = `if (window.updateMapData) { window.updateMapData(${latestPayloadRef.current}); } true;`;
         webViewRef.current.injectJavaScript(js);
       }
@@ -813,16 +834,19 @@ export const OpenStreetMapCanvas = forwardRef<OpenStreetMapRef, OpenStreetMapCan
           allowUniversalAccessFromFileURLs={true}
           mixedContentMode="always"
           scrollEnabled={false}
+          androidLayerType="hardware"
+          cacheEnabled={true}
+          cacheMode="LOAD_CACHE_ELSE_NETWORK"
           onLoadEnd={() => {
             isMapReadyRef.current = true;
-            sendDataToWebView();
+            sendDataToWebView(true);
           }}
           onMessage={handleMessage}
         />
       </View>
     );
   }
-);
+));
 
 const styles = StyleSheet.create({
   container: {

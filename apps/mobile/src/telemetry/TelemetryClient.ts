@@ -7,6 +7,8 @@ export class TelemetryClient {
   private gatewayHttpUrl: string = 'http://localhost:8080';
   private offlineQueue: DeviceLocationPing[] = [];
   private isConnected: boolean = false;
+  private reconnectAttempts: number = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private roundTripLatencyMs: number = 0;
   private onLatencyUpdateCallback: ((latencyMs: number) => void) | null = null;
   private onMemberLocationCallback: ((update: any) => void) | null = null;
@@ -66,12 +68,17 @@ export class TelemetryClient {
 
   public connect() {
     if (this.ws) return;
+    // Skip local development URLs on physical devices to avoid endless socket retries
+    if (this.gatewayWsUrl.includes('localhost') || this.gatewayWsUrl.includes('127.0.0.1')) {
+      return;
+    }
 
     try {
       this.ws = new WebSocket(this.gatewayWsUrl);
 
       this.ws.onopen = () => {
         this.isConnected = true;
+        this.reconnectAttempts = 0;
         console.log('[TelemetryClient] WebSocket connected. Flushing offline queue...');
         this.flushOfflineQueue();
       };
@@ -105,7 +112,11 @@ export class TelemetryClient {
       this.ws.onclose = () => {
         this.isConnected = false;
         this.ws = null;
-        setTimeout(() => this.connect(), 2000); // Backoff reconnect
+        if (this.reconnectAttempts >= 5) return;
+        const delayMs = Math.min(60000, 5000 * Math.pow(2, this.reconnectAttempts));
+        this.reconnectAttempts += 1;
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = setTimeout(() => this.connect(), delayMs);
       };
 
       this.ws.onerror = () => {
@@ -133,6 +144,9 @@ export class TelemetryClient {
   }
 
   private async dispatchHttpFallback(ping: DeviceLocationPing) {
+    if (this.gatewayHttpUrl.includes('localhost') || this.gatewayHttpUrl.includes('127.0.0.1')) {
+      return;
+    }
     try {
       await fetch(`${this.gatewayHttpUrl}/api/v1/telemetry/ping`, {
         method: 'POST',

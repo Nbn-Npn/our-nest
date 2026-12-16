@@ -22,11 +22,30 @@ export class SensorRingBuffer {
   private latestGyro: { wx: number; wy: number; wz: number } = { wx: 0, wy: 0, wz: 0 };
   private accelSubscription: any = null;
   private gyroSubscription: any = null;
+  private isSampling: boolean = false;
   private onTriggerCallback: ((sample: IMUSample, bufferWindow: IMUSample[]) => void) | null = null;
 
   private readonly CRASH_THRESHOLD_G = 3.0; // ||A|| >= 3.0g
 
-  private constructor() {}
+  private constructor() {
+    for (let i = 0; i < this.CAPACITY; i++) {
+      this.buffer[i] = {
+        timestampEpochMs: 0,
+        ax: 0,
+        ay: 0,
+        az: 0,
+        magnitudeA: 1,
+        wx: 0,
+        wy: 0,
+        wz: 0,
+        rotationalNorm: 0,
+      };
+    }
+  }
+
+  public isRunning(): boolean {
+    return this.isSampling;
+  }
 
   public static getInstance(): SensorRingBuffer {
     if (!SensorRingBuffer.instance) {
@@ -40,51 +59,44 @@ export class SensorRingBuffer {
   }
 
   public start100HzSampling() {
-    // 20 Hz = 50 ms interval (cuts JS bridge traffic by 80% while keeping crash g-force detection responsive)
+    if (this.isSampling) return;
+    this.isSampling = true;
+    // 20 Hz = 50 ms interval (engaged only when driving/transit to save battery & JS bridge traffic)
     Accelerometer.setUpdateInterval(50);
     Gyroscope.setUpdateInterval(50);
 
     this.gyroSubscription = Gyroscope.addListener((data) => {
-      this.latestGyro = {
-        wx: data.x,
-        wy: data.y,
-        wz: data.z,
-      };
+      this.latestGyro.wx = data.x;
+      this.latestGyro.wy = data.y;
+      this.latestGyro.wz = data.z;
     });
 
     this.accelSubscription = Accelerometer.addListener((accel) => {
       const magA = Math.sqrt(accel.x * accel.x + accel.y * accel.y + accel.z * accel.z);
-      const rotNorm = Math.sqrt(
-        this.latestGyro.wx * this.latestGyro.wx +
-          this.latestGyro.wy * this.latestGyro.wy +
-          this.latestGyro.wz * this.latestGyro.wz
-      );
+      const { wx, wy, wz } = this.latestGyro;
+      const rotNorm = Math.sqrt(wx * wx + wy * wy + wz * wz);
 
-      const sample: IMUSample = {
-        timestampEpochMs: Date.now(),
-        ax: accel.x,
-        ay: accel.y,
-        az: accel.z,
-        magnitudeA: magA,
-        wx: this.latestGyro.wx,
-        wy: this.latestGyro.wy,
-        wz: this.latestGyro.wz,
-        rotationalNorm: rotNorm,
-      };
+      // Mutate pre-allocated slot in place to avoid GC churn
+      const slot = this.buffer[this.head];
+      slot.timestampEpochMs = Date.now();
+      slot.ax = accel.x;
+      slot.ay = accel.y;
+      slot.az = accel.z;
+      slot.magnitudeA = magA;
+      slot.wx = wx;
+      slot.wy = wy;
+      slot.wz = wz;
+      slot.rotationalNorm = rotNorm;
 
-      // Push into circular buffer
-      this.buffer[this.head] = sample;
       this.head = (this.head + 1) % this.CAPACITY;
       if (this.count < this.CAPACITY) {
         this.count++;
       }
 
       // Check primary impact trigger: ||A|| >= 3.0g
-      if (magA >= this.CRASH_THRESHOLD_G) {
-        if (this.onTriggerCallback) {
-          const snapshot = this.getOrderedSnapshot();
-          this.onTriggerCallback(sample, snapshot);
-        }
+      if (magA >= this.CRASH_THRESHOLD_G && this.onTriggerCallback) {
+        const snapshot = this.getOrderedSnapshot();
+        this.onTriggerCallback({ ...slot }, snapshot);
       }
     });
   }
@@ -108,6 +120,7 @@ export class SensorRingBuffer {
   }
 
   public stopSampling() {
+    this.isSampling = false;
     if (this.accelSubscription) {
       this.accelSubscription.remove();
       this.accelSubscription = null;

@@ -1,3 +1,4 @@
+import { Accelerometer } from 'expo-sensors';
 import { IMUSample, SensorRingBuffer } from '../core/SensorRingBuffer';
 import { CrashFeatureVector } from '../types';
 
@@ -23,7 +24,19 @@ export class CrashDetector {
   }
 
   public start() {
-    SensorRingBuffer.getInstance().start100HzSampling();
+    // High-frequency 20Hz Gyro+Accel crash buffer stays idle until MotionManager detects DRIVING/METRO
+  }
+
+  public setDrivingMode(isDriving: boolean) {
+    const ring = SensorRingBuffer.getInstance();
+    if (isDriving) {
+      ring.start100HzSampling();
+    } else if (ring.isRunning()) {
+      ring.stopSampling();
+      try {
+        Accelerometer.setUpdateInterval(300);
+      } catch {}
+    }
   }
 
   /**

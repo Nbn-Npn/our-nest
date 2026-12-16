@@ -58,7 +58,7 @@ export class AntiTamperManager {
       } catch (err) {
         console.error('[AntiTamper] Network check error:', err);
       }
-    }, 2000);
+    }, 10000);
 
     // 2. Battery level listener for BATTERY_DEPLETED / shutdown warnings
     try {
