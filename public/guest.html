@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Guest Pass — OUR NEST</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root { --bg:#FFF9EF; --card:#FFFFFF; --ink:#17203A; --muted:#64748B; --blue:#2F5FD0; --teal:#0F7F72; --line:#E2E8F0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+    .topbar { background: #fff; border-bottom: 1px solid var(--line); padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; }
+    .brand { font-weight: 800; font-size: 17px; color: var(--ink); }
+    .pill { background: #ECFDF5; color: var(--teal); padding: 5px 10px; border-radius: 99px; font-size: 12px; font-weight: 700; }
+    .wrap { max-width: 760px; margin: 18px auto; padding: 0 16px 40px; }
+    .card { background: var(--card); border-radius: 20px; padding: 18px; border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(23,32,58,0.06); margin-bottom: 14px; }
+    #map { width: 100%; height: 380px; border-radius: 16px; border: 1px solid var(--line); margin-top: 12px; }
+    .muted { color: var(--muted); font-size: 14px; }
+    .row { display: flex; gap: 10px; margin-top: 10px; }
+    input { flex: 1; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--line); font-size: 15px; text-transform: uppercase; letter-spacing: 1px; }
+    button { padding: 11px 18px; border-radius: 12px; border: 0; background: var(--blue); color: #fff; font-weight: 700; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">OUR NEST · Guest Pass</div>
+    <div class="pill" id="statusPill">Ready</div>
+  </div>
+
+  <div class="wrap">
+    <div class="card" id="lookupCard">
+      <h2 style="margin:0 0 6px;font-size:19px">View Shared Location</h2>
+      <p class="muted" style="margin:0">Enter a temporary Guest Pass token shared by a family member.</p>
+      <div class="row">
+        <input id="tokenInput" placeholder="GP-XXXXXX" />
+        <button id="loadBtn">View</button>
+      </div>
+    </div>
+
+    <div class="card" id="resultCard" style="display:none">
+      <h2 id="title" style="margin:0 0 4px;font-size:20px">Shared Location</h2>
+      <div class="muted" id="meta"></div>
+      <div id="map"></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
+    import { getFirestore, doc, getDoc } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+
+    const app = initializeApp({
+      apiKey: "AIzaSyDyZsLy3EtNSH4m8C0tqjPNkMWITW_d1WY",
+      authDomain: "safefamily-safety-app.firebaseapp.com",
+      projectId: "safefamily-safety-app",
+    });
+    const db = getFirestore(app);
+
+    let map, marker;
+    const statusPill = document.getElementById("statusPill");
+    const resultCard = document.getElementById("resultCard");
+    const titleEl = document.getElementById("title");
+    const metaEl = document.getElementById("meta");
+    const tokenInput = document.getElementById("tokenInput");
+
+    async function loadToken(raw) {
+      const token = (raw || "").trim().toUpperCase();
+      if (!token) return;
+      statusPill.textContent = "Loading...";
+      try {
+        const snap = await getDoc(doc(db, "guestPasses", token));
+        if (!snap.exists() || snap.data().isRevoked === true) {
+          statusPill.textContent = "Unavailable";
+          resultCard.style.display = "block";
+          titleEl.textContent = "Guest Pass Not Found or Revoked";
+          metaEl.textContent = "Ask your family member to generate a new Guest Pass link.";
+          document.getElementById("map").style.display = "none";
+          return;
+        }
+        const d = snap.data();
+        const exp = d.expiresAt ? new Date(d.expiresAt).getTime() : 0;
+        if (exp && exp < Date.now()) {
+          statusPill.textContent = "Expired";
+          resultCard.style.display = "block";
+          titleEl.textContent = "This Guest Pass Has Expired";
+          metaEl.textContent = `Expired at ${new Date(exp).toLocaleString()}.`;
+          document.getElementById("map").style.display = "none";
+          return;
+        }
+        statusPill.textContent = "Live";
+        resultCard.style.display = "block";
+        document.getElementById("map").style.display = "block";
+        titleEl.textContent = `${d.memberName || d.createdByName || "Family Member"} · Shared with ${d.guestName || "Guest"}`;
+        metaEl.textContent = `Scope: ${d.scope || "LIVE_LOCATION"} · Expires: ${exp ? new Date(exp).toLocaleString() : "Active"}`;
+
+        const lat = Number(d.latitude);
+        const lng = Number(d.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+          if (!map) {
+            map = L.map("map").setView([lat, lng], 15);
+            L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap" }).addTo(map);
+            marker = L.marker([lat, lng]).addTo(map).bindPopup(d.memberName || "Shared location").openPopup();
+          } else {
+            map.setView([lat, lng], 15);
+            marker.setLatLng([lat, lng]);
+          }
+          setTimeout(() => map.invalidateSize(), 100);
+        } else {
+          metaEl.textContent += " · Waiting for first GPS fix.";
+          document.getElementById("map").style.display = "none";
+        }
+      } catch (e) {
+        statusPill.textContent = "Error";
+        resultCard.style.display = "block";
+        titleEl.textContent = "Could Not Load Guest Pass";
+        metaEl.textContent = e?.message || "Please try again.";
+        document.getElementById("map").style.display = "none";
+      }
+    }
+
+    document.getElementById("loadBtn").addEventListener("click", () => loadToken(tokenInput.value));
+    const params = new URLSearchParams(window.location.search);
+    const initialToken = params.get("token");
+    if (initialToken) {
+      tokenInput.value = initialToken;
+      loadToken(initialToken);
+    }
+  </script>
+</body>
+</html>

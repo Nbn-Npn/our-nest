@@ -335,8 +335,50 @@ rules_version = '2';
 //      - calleePhone: string (optional, max 30 chars, null allowed, immutable)
 //      - callType: string (required, 'voice', immutable)
 //      - status: string (required, 'RINGING' on create; enum: RINGING | ACCEPTED | DECLINED | ENDED | MISSED)
+//      - offer: map (optional, null allowed; keys ['type', 'sdp'], type == 'offer', sdp string <= 30000 chars; caller-only on update)
+//      - answer: map (optional, null allowed; keys ['type', 'sdp'], type == 'answer', sdp string <= 30000 chars; callee-only on update)
 //      - timestamp: number (optional)
 //      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 17a/b. Subcollections: WebRTC ICE candidates
+//    Paths: /circles/{circleId}/calls/{callId}/callerCandidates/{candId}
+//           /circles/{circleId}/calls/{callId}/calleeCandidates/{candId}
+//    Fields:
+//      - candidate: string (required, 1-2000 chars)
+//      - sdpMid: string (optional, null allowed, max 100 chars)
+//      - sdpMLineIndex: number (optional, null allowed)
+//
+// 18. Subcollection: temporary guest passes
+//    Path: /circles/{circleId}/guestPasses/{passId}
+//    Fields:
+//      - id: string (optional, max 128 chars, immutable)
+//      - circleId: string (optional, matches circleId, max 128 chars, immutable)
+//      - token: string (required, 6-64 chars, immutable)
+//      - guestName: string (required, 1-100 chars)
+//      - scope: string (optional, enum: LIVE_LOCATION | ACTIVE_TRIP)
+//      - createdById: string (optional, max 128 chars, immutable)
+//      - createdByName: string (optional, max 100 chars)
+//      - isRevoked: bool (optional)
+//      - expiresAt: timestamp or number or string (optional, max 50 chars if string)
+//      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 19. Collection: public guest pass token lookup
+//    Path: /guestPasses/{token}
+//    Access: Exact get lookup only when not revoked (and not expired if timestamp);
+//            authenticated circle members may also get/create/update/delete; no list/enumeration
+//    Fields:
+//      - token: string (required, 6-64 chars, matches doc ID, immutable)
+//      - circleId: string (required, 1-128 chars, immutable)
+//      - guestName: string (required, 1-100 chars)
+//      - scope: string (optional, enum: LIVE_LOCATION | ACTIVE_TRIP)
+//      - createdByName: string (optional, max 100 chars)
+//      - isRevoked: bool (optional)
+//      - expiresAt: timestamp or number or string (optional, max 50 chars if string)
+//      - latitude: number (optional, -90.0 to 90.0, null allowed)
+//      - longitude: number (optional, -180.0 to 180.0, null allowed)
+//      - memberName: string (optional, max 100 chars)
 //      - updatedAt: timestamp (optional)
 //
 // ===============================================================
@@ -919,12 +961,33 @@ service cloud.firestore {
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    // Validate WebRTC SDP offer/answer description map
+    function isValidSdpDescription(desc, expectedType) {
+      return desc is map &&
+        desc.keys().hasAll(['type', 'sdp']) &&
+        desc.keys().hasOnly(['type', 'sdp']) &&
+        desc.type == expectedType &&
+        desc.sdp is string &&
+        desc.sdp.size() <= 30000;
+    }
+
+    // Domain Validator: WebRTC ICE Candidate Document (callerCandidates / calleeCandidates)
+    function isValidIceCandidate(data) {
+      let allowedKeys = ['candidate', 'sdpMid', 'sdpMLineIndex'];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.keys().hasAll(['candidate']) &&
+        data.candidate is string && data.candidate.size() >= 1 && data.candidate.size() <= 2000 &&
+        (!('sdpMid' in data) || data.sdpMid == null || (data.sdpMid is string && data.sdpMid.size() <= 100)) &&
+        (!('sdpMLineIndex' in data) || data.sdpMLineIndex == null || data.sdpMLineIndex is number);
+    }
+
     // Domain Validator: Circle Voice Call Document (/circles/{circleId}/calls/{callId})
     function isValidCall(data, circleId) {
       let allowedKeys = [
         'id', 'circleId', 'callerId', 'callerName', 'calleeId', 'calleeName',
         'callerPhone', 'calleePhone', 'callType', 'status',
-        'timestamp', 'createdAt', 'updatedAt'
+        'offer', 'answer', 'timestamp', 'createdAt', 'updatedAt'
       ];
 
       return data.keys().hasOnly(allowedKeys) &&
@@ -938,6 +1001,8 @@ service cloud.firestore {
         (!('calleeName' in data) || (data.calleeName is string && data.calleeName.size() <= 100)) &&
         (!('callerPhone' in data) || data.callerPhone == null || (data.callerPhone is string && data.callerPhone.size() <= 30)) &&
         (!('calleePhone' in data) || data.calleePhone == null || (data.calleePhone is string && data.calleePhone.size() <= 30)) &&
+        (!('offer' in data) || data.offer == null || isValidSdpDescription(data.offer, 'offer')) &&
+        (!('answer' in data) || data.answer == null || isValidSdpDescription(data.answer, 'answer')) &&
         (!('timestamp' in data) || data.timestamp is number) &&
         (!('createdAt' in data) || data.createdAt is timestamp) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
@@ -948,6 +1013,51 @@ service cloud.firestore {
       return nextStatus == prevStatus ||
         (prevStatus == 'RINGING' && nextStatus in ['ACCEPTED', 'DECLINED', 'ENDED', 'MISSED']) ||
         (prevStatus == 'ACCEPTED' && nextStatus == 'ENDED');
+    }
+
+    // Domain Validator: Circle Guest Pass Document (/circles/{circleId}/guestPasses/{passId})
+    function isValidCircleGuestPass(data, circleId) {
+      let allowedKeys = [
+        'id', 'circleId', 'token', 'guestName', 'scope',
+        'createdById', 'createdByName', 'isRevoked',
+        'expiresAt', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.token is string && data.token.size() >= 6 && data.token.size() <= 64 &&
+        data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128 && data.circleId == circleId)) &&
+        (!('scope' in data) || (data.scope is string && data.scope in ['LIVE_LOCATION', 'ACTIVE_TRIP'])) &&
+        (!('createdById' in data) || (data.createdById is string && data.createdById.size() <= 128)) &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 100)) &&
+        (!('isRevoked' in data) || data.isRevoked is bool) &&
+        (!('expiresAt' in data) || data.expiresAt is timestamp || data.expiresAt is number || (data.expiresAt is string && data.expiresAt.size() <= 50)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Public Guest Pass Token Document (/guestPasses/{token})
+    function isValidGuestPassToken(data, token) {
+      let allowedKeys = [
+        'token', 'circleId', 'guestName', 'scope', 'createdByName',
+        'isRevoked', 'expiresAt', 'latitude', 'longitude', 'memberName',
+        'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.token is string && data.token.size() >= 6 && data.token.size() <= 64 &&
+        data.token == token &&
+        data.circleId is string && data.circleId.size() > 0 && data.circleId.size() <= 128 &&
+        data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100 &&
+        (!('scope' in data) || (data.scope is string && data.scope in ['LIVE_LOCATION', 'ACTIVE_TRIP'])) &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 100)) &&
+        (!('isRevoked' in data) || data.isRevoked is bool) &&
+        (!('expiresAt' in data) || data.expiresAt is timestamp || data.expiresAt is number || (data.expiresAt is string && data.expiresAt.size() <= 50)) &&
+        (!('latitude' in data) || data.latitude == null || (data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0)) &&
+        (!('longitude' in data) || data.longitude == null || (data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0)) &&
+        (!('memberName' in data) || (data.memberName is string && data.memberName.size() <= 100)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     // ===============================================================
@@ -1317,14 +1427,18 @@ service cloud.firestore {
         allow create: if isMemberOfCircle(circleId) &&
           isValidCall(request.resource.data, circleId) &&
           request.resource.data.callerId == request.auth.uid &&
-          request.resource.data.status == 'RINGING';
+          request.resource.data.status == 'RINGING' &&
+          (!('answer' in request.resource.data) || request.resource.data.answer == null);
 
-        // Update: Caller or callee within the circle; immutable metadata; valid status transition
+        // Update: Caller or callee within the circle; immutable metadata; valid status transition;
+        // only caller may modify 'offer' and only callee may modify 'answer'.
         allow update: if isMemberOfCircle(circleId) &&
           (resource.data.callerId == request.auth.uid || resource.data.calleeId == request.auth.uid) &&
           isValidCall(request.resource.data, circleId) &&
           areImmutableFieldsUnchanged(['id', 'callerId', 'calleeId', 'circleId', 'callType', 'createdAt', 'callerName', 'calleeName', 'callerPhone', 'calleePhone']) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'timestamp']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'timestamp', 'offer', 'answer']) &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['offer']) || resource.data.callerId == request.auth.uid) &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['answer']) || resource.data.calleeId == request.auth.uid) &&
           isValidCallStatusTransition(resource.data.status, request.resource.data.status);
 
         // Delete: Caller or callee (within circle), or circle organizer
@@ -1333,6 +1447,41 @@ service cloud.firestore {
            (resource.data.callerId == request.auth.uid || resource.data.calleeId == request.auth.uid)) ||
           isCircleOrganizer(circleId)
         );
+
+        // Subcollection 17a: Caller WebRTC ICE Candidates
+        match /callerCandidates/{candId} {
+          allow read, delete: if isMemberOfCircle(circleId);
+          allow create: if isMemberOfCircle(circleId) &&
+            isValidIceCandidate(request.resource.data);
+        }
+
+        // Subcollection 17b: Callee WebRTC ICE Candidates
+        match /calleeCandidates/{candId} {
+          allow read, delete: if isMemberOfCircle(circleId);
+          allow create: if isMemberOfCircle(circleId) &&
+            isValidIceCandidate(request.resource.data);
+        }
+      }
+
+      // =============================================================
+      // Subcollection 18: Temporary Guest Passes
+      // Path: /circles/{circleId}/guestPasses/{passId}
+      // =============================================================
+      match /guestPasses/{passId} {
+        // Read: Verified circle members only (get and list)
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Verified circle member with valid payload
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidCircleGuestPass(request.resource.data, circleId);
+
+        // Update: Verified circle member with valid payload & immutable identity/token fields
+        allow update: if isMemberOfCircle(circleId) &&
+          isValidCircleGuestPass(request.resource.data, circleId) &&
+          areImmutableFieldsUnchanged(['id', 'circleId', 'token', 'createdById', 'createdAt']);
+
+        // Delete: Verified circle member
+        allow delete: if isMemberOfCircle(circleId);
       }
     }
 
@@ -1359,6 +1508,36 @@ service cloud.firestore {
       // Delete: Creator only
       allow delete: if isAuthenticated() &&
         resource.data.createdById == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Collection 19: Public Guest Pass Token Lookup
+    // Path: /guestPasses/{token}
+    // ===============================================================
+    match /guestPasses/{token} {
+      // Exact-token lookup only (unguessable token acts as capability key);
+      // block revoked tokens and expired timestamp-based passes for public viewers.
+      // Circle members retain get access to inspect/manage their own passes.
+      allow get: if (
+        (!('isRevoked' in resource.data) || resource.data.isRevoked != true) &&
+        (!('expiresAt' in resource.data) || !(resource.data.expiresAt is timestamp) || resource.data.expiresAt > request.time)
+      ) || isMemberOfCircle(resource.data.circleId);
+
+      // Strictly forbid listing/enumeration of guest pass tokens
+      allow list: if false;
+
+      // Create: Authenticated member of the referenced circle with valid payload
+      allow create: if isAuthenticated() &&
+        isValidGuestPassToken(request.resource.data, token) &&
+        isMemberOfCircle(request.resource.data.circleId);
+
+      // Update: Authenticated member of the owning circle; circleId and token are immutable
+      allow update: if isMemberOfCircle(resource.data.circleId) &&
+        isValidGuestPassToken(request.resource.data, token) &&
+        areImmutableFieldsUnchanged(['circleId', 'token']);
+
+      // Delete: Authenticated member of the owning circle
+      allow delete: if isMemberOfCircle(resource.data.circleId);
     }
   }
 }

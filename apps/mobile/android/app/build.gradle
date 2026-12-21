@@ -103,10 +103,15 @@ android {
             keyPassword 'android'
         }
         release {
-            def uploadStore = findProperty('OURNEST_UPLOAD_STORE_FILE') ?: System.getenv('OURNEST_UPLOAD_STORE_FILE')
-            def uploadStorePw = findProperty('OURNEST_UPLOAD_STORE_PASSWORD') ?: System.getenv('OURNEST_UPLOAD_STORE_PASSWORD')
-            def uploadKeyAlias = findProperty('OURNEST_UPLOAD_KEY_ALIAS') ?: System.getenv('OURNEST_UPLOAD_KEY_ALIAS')
-            def uploadKeyPw = findProperty('OURNEST_UPLOAD_KEY_PASSWORD') ?: System.getenv('OURNEST_UPLOAD_KEY_PASSWORD')
+            def uploadPropsFile = new File(rootDir, 'upload-signing.properties')
+            def uploadProps = new Properties()
+            if (uploadPropsFile.exists()) {
+                uploadPropsFile.withInputStream { uploadProps.load(it) }
+            }
+            def uploadStore = findProperty('OURNEST_UPLOAD_STORE_FILE') ?: uploadProps.getProperty('OURNEST_UPLOAD_STORE_FILE') ?: System.getenv('OURNEST_UPLOAD_STORE_FILE')
+            def uploadStorePw = findProperty('OURNEST_UPLOAD_STORE_PASSWORD') ?: uploadProps.getProperty('OURNEST_UPLOAD_STORE_PASSWORD') ?: System.getenv('OURNEST_UPLOAD_STORE_PASSWORD')
+            def uploadKeyAlias = findProperty('OURNEST_UPLOAD_KEY_ALIAS') ?: uploadProps.getProperty('OURNEST_UPLOAD_KEY_ALIAS') ?: System.getenv('OURNEST_UPLOAD_KEY_ALIAS')
+            def uploadKeyPw = findProperty('OURNEST_UPLOAD_KEY_PASSWORD') ?: uploadProps.getProperty('OURNEST_UPLOAD_KEY_PASSWORD') ?: System.getenv('OURNEST_UPLOAD_KEY_PASSWORD')
             if (uploadStore && uploadStorePw && uploadKeyAlias && uploadKeyPw) {
                 storeFile file(uploadStore)
                 storePassword uploadStorePw
@@ -120,7 +125,8 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            def hasUploadSigning = (findProperty('OURNEST_UPLOAD_STORE_FILE') ?: System.getenv('OURNEST_UPLOAD_STORE_FILE')) != null
+            def uploadPropsFile = new File(rootDir, 'upload-signing.properties')
+            def hasUploadSigning = uploadPropsFile.exists() || (findProperty('OURNEST_UPLOAD_STORE_FILE') ?: System.getenv('OURNEST_UPLOAD_STORE_FILE')) != null
             signingConfig hasUploadSigning ? signingConfigs.release : signingConfigs.debug
             shrinkResources (findProperty('android.enableShrinkResourcesInReleaseBuilds')?.toBoolean() ?: false)
             minifyEnabled enableProguardInReleaseBuilds

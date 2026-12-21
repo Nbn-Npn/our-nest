@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — OUR NEST</title>
+  <style>
+    :root { --bg:#FFF9EF; --card:#FFFFFF; --ink:#17203A; --muted:#475569; --blue:#2F5FD0; --teal:#0F7F72; --line:#E2E8F0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.65; }
+    .wrap { max-width: 780px; margin: 0 auto; padding: 32px 20px 64px; }
+    a.back { color: var(--blue); text-decoration: none; font-weight: 700; font-size: 14px; }
+    h1 { margin: 12px 0 4px; font-size: 28px; }
+    .meta { color: #64748B; font-size: 13px; margin-bottom: 22px; }
+    .hero { background: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 18px; padding: 16px 18px; color: #065F46; margin-bottom: 18px; }
+    .card { background: var(--card); border-radius: 18px; padding: 18px 20px; margin-bottom: 14px; border: 1px solid var(--line); }
+    h2 { margin: 0 0 8px; font-size: 17px; color: var(--ink); }
+    p, li { margin: 0 0 8px; color: var(--muted); font-size: 14.5px; }
+    ul { padding-left: 20px; margin: 6px 0 0; }
+    footer { text-align: center; color: #64748B; font-size: 13px; margin-top: 26px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back" href="/">← Back to OUR NEST</a>
+    <h1>Privacy Policy &amp; Data Safety</h1>
+    <div class="meta">Effective date: December 22, 2026 · App: OUR NEST (<code>com.guardiannet.app</code>) · Version 1.2.0</div>
+
+    <div class="hero">
+      <strong>Your family data stays private.</strong> OUR NEST has no third-party ads, never sells or rents personal location data, and shares information strictly within your private Family Circle.
+    </div>
+
+    <div class="card">
+      <h2>1. Account &amp; Profile Information</h2>
+      <p>When you create an account using Email/Password or Google Sign-In, we store your name, email address, selected family role, optional phone number, and profile photo in Google Firebase Authentication and Cloud Firestore so members of your circle can recognize, message, and call you.</p>
+    </div>
+
+    <div class="card">
+      <h2>2. Foreground &amp; Background Location Tracking</h2>
+      <p>OUR NEST collects precise GPS location in the foreground and background (even when the app is closed or not in use) strictly to provide:</p>
+      <ul>
+        <li>Live family map sharing with invited circle members</li>
+        <li>Safe-zone (geofence) arrival and departure alerts</li>
+        <li>Walk-Home Guard safety timers and SOS emergency breadcrumbs</li>
+        <li>Driving trip detection and vehicle crash alerting</li>
+      </ul>
+      <p>You can pause or fuzz your shared coordinates at any time using <strong>Ghost Mode</strong>.</p>
+    </div>
+
+    <div class="card">
+      <h2>3. Microphone &amp; Media</h2>
+      <p>Your microphone is accessed only when you tap to record a voice note inside Family Chat or during an active SOS / emergency override. Photos and voice notes you send in chat are stored securely in Firebase Cloud Storage and accessible to authenticated members of your circle.</p>
+    </div>
+
+    <div class="card">
+      <h2>4. Push Notifications &amp; Device Telemetry</h2>
+      <p>We store your device push notification token (FCM) and basic safety status (battery percentage, motion state, connection status) to deliver real-time SOS alerts, chat messages, incoming calls, and low-battery warnings to your family.</p>
+    </div>
+
+    <div class="card">
+      <h2>5. Temporary Guest Pass Links</h2>
+      <p>If a circle member creates a Guest Pass, only the temporary location pin and member display name linked to that unguessable token are readable via the Guest Pass viewer until the pass expires or is revoked.</p>
+    </div>
+
+    <div class="card">
+      <h2>6. Data Security &amp; Retention</h2>
+      <p>All network traffic uses HTTPS/TLS encryption in transit. Cloud Firestore and Cloud Storage Security Rules enforce authenticated circle membership so unauthorized users cannot access your family's data. Data is retained while your account remains active and deleted upon account deletion.</p>
+    </div>
+
+    <div class="card">
+      <h2>7. Account &amp; Data Deletion</h2>
+      <p>You may permanently delete your account and associated profile/membership data directly inside the app via <strong>Profile → Account &amp; Privacy → Delete Account</strong>, or follow the instructions on our <a href="/delete-account.html">Account Deletion page</a>.</p>
+    </div>
+
+    <div class="card">
+      <h2>8. Contact Us</h2>
+      <p>For privacy questions, data export requests, or manual deletion support, email <a href="mailto:support@safefamily.io">support@safefamily.io</a>.</p>
+    </div>
+
+    <footer>© 2026 OUR NEST · Built on Google Firebase</footer>
+  </div>
+</body>
+</html>

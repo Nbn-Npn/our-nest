@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "970547700503-i3kr9071n7bgn5psunh9rv78cnac59fr.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.guardiannet.app",
+            "certificate_hash": "19bfbcef630dbda6139a136baf88e30ceb03029e"
+          }
+        },
+        {
           "client_id": "970547700503-o8bh9u98jqt8sjtdre1veg9dvu9p91i2.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {

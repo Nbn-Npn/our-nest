@@ -147,6 +147,8 @@ export interface CloudCallSession {
   calleePhone?: string;
   callType: 'voice';
   status: 'RINGING' | 'ACCEPTED' | 'DECLINED' | 'ENDED' | 'MISSED';
+  offer?: { type: 'offer'; sdp: string };
+  answer?: { type: 'answer'; sdp: string };
   timestamp: number;
 }
 
@@ -1241,6 +1243,89 @@ export const FirebaseService = {
       onUpdate(list);
     }, (err) => {
       console.log('[FirebaseService] Hazards listener error:', err.message);
+    });
+  },
+
+  // Save native FCM push token on /users/{uid}
+  async saveUserFcmToken(userId: string, fcmToken: string) {
+    if (!userId || !fcmToken) return;
+    await setDoc(
+      doc(db, 'users', userId),
+      { fcmToken: fcmToken.slice(0, 500), updatedAt: serverTimestamp() },
+      { merge: true }
+    ).catch(() => {});
+  },
+
+  // Guest Passes (/circles/{circleId}/guestPasses + public exact-token /guestPasses/{token})
+  async saveGuestPass(
+    circleId: string,
+    pass: {
+      id: string;
+      token: string;
+      guestName: string;
+      scope: 'LIVE_LOCATION' | 'ACTIVE_TRIP';
+      createdById: string;
+      createdByName: string;
+      expiresAt: string;
+      latitude?: number | null;
+      longitude?: number | null;
+    }
+  ) {
+    if (!circleId || !pass.id || !pass.token) return;
+    const token = pass.token.trim().toUpperCase();
+    await setDoc(
+      doc(db, 'circles', circleId, 'guestPasses', pass.id),
+      stripUndefined({
+        id: pass.id,
+        circleId,
+        token,
+        guestName: pass.guestName.slice(0, 100),
+        scope: pass.scope,
+        createdById: pass.createdById,
+        createdByName: pass.createdByName.slice(0, 100),
+        isRevoked: false,
+        expiresAt: pass.expiresAt,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      { merge: true }
+    ).catch(() => {});
+
+    await setDoc(
+      doc(db, 'guestPasses', token),
+      stripUndefined({
+        token,
+        circleId,
+        guestName: pass.guestName.slice(0, 100),
+        scope: pass.scope,
+        createdByName: pass.createdByName.slice(0, 100),
+        memberName: pass.createdByName.slice(0, 100),
+        isRevoked: false,
+        expiresAt: pass.expiresAt,
+        latitude: typeof pass.latitude === 'number' ? pass.latitude : null,
+        longitude: typeof pass.longitude === 'number' ? pass.longitude : null,
+        updatedAt: serverTimestamp(),
+      }),
+      { merge: true }
+    ).catch(() => {});
+  },
+
+  async revokeGuestPass(circleId: string, passId: string, token?: string) {
+    if (!circleId || !passId) return;
+    await deleteDoc(doc(db, 'circles', circleId, 'guestPasses', passId)).catch(() => {});
+    if (token) {
+      await deleteDoc(doc(db, 'guestPasses', token.trim().toUpperCase())).catch(() => {});
+    }
+  },
+
+  listenGuestPasses(circleId: string, onUpdate: (passes: any[]) => void) {
+    if (!circleId) return () => {};
+    return onSnapshot(collection(db, 'circles', circleId, 'guestPasses'), (snap) => {
+      const list: any[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+      onUpdate(list);
+    }, (err) => {
+      console.log('[FirebaseService] GuestPasses listener error:', err.message);
     });
   },
 

@@ -25,6 +25,8 @@ import { TravelTrackingService } from '../core/TravelTrackingService';
 import { FamilyHubService } from '../core/FamilyHubService';
 import { OfflineSmsFallback } from '../core/OfflineSmsFallback';
 import { WeatherService, LiveWeatherData } from '../core/WeatherService';
+import { NotificationService } from '../core/NotificationService';
+import { VoipCallEngine, VoipConnectionState } from '../core/VoipCallEngine';
 import {
   FirebaseService,
   CloudAlert,
@@ -140,8 +142,13 @@ export interface GuardianContextValue {
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
 
-  // In-App Voice Call Signaling
+  // In-App WebRTC VoIP Voice Calling
   activeCall: CloudCallSession | null;
+  voipState: VoipConnectionState;
+  isCallMuted: boolean;
+  isCallSpeaker: boolean;
+  toggleCallMute: () => void;
+  toggleCallSpeaker: () => void;
   startMemberCall: (member: CircleMember) => Promise<void>;
   acceptIncomingCall: () => Promise<void>;
   declineIncomingCall: () => Promise<void>;
@@ -563,6 +570,9 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [alerts, setAlerts] = useState<CloudAlert[]>([]);
   const [messages, setMessages] = useState<CloudChatMessage[]>([]);
   const [activeCall, setActiveCall] = useState<CloudCallSession | null>(null);
+  const [voipState, setVoipState] = useState<VoipConnectionState>('idle');
+  const [isCallMuted, setIsCallMuted] = useState(false);
+  const [isCallSpeaker, setIsCallSpeaker] = useState(false);
   const dismissedAlertIdsRef = useRef<Set<string>>(new Set());
 
   const [latestTrip, setLatestTrip] = useState<any | null>(null);
@@ -712,6 +722,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         displayName: fbUser.displayName,
       });
       setDeviceId(fbUser.uid);
+      NotificationService.initAndRegisterToken(fbUser.uid).catch(() => {});
 
       // Load real user profile from Firestore (/users/{uid})
       const cloudProfile = await FirebaseService.getUserProfile(fbUser.uid).catch(() => null);
@@ -1252,6 +1263,15 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     let unsubSafetyTimers: (() => void) | null = null;
     let unsubElderlyCheckIns: (() => void) | null = null;
     let unsubHazards: (() => void) | null = null;
+    let unsubGuestPasses: (() => void) | null = null;
+
+    // Track initial snapshot hydration so app launch doesn't spam old notifications
+    let alertsHydrated = false;
+    let seenAlertIds = new Set<string>();
+    let messagesHydrated = false;
+    let seenMessageIds = new Set<string>();
+    let callsHydrated = false;
+    let seenCallIds = new Set<string>();
 
     try {
       const prof = userProfileRef.current;
@@ -1316,10 +1336,44 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         if (cloudAlerts.length > 0) {
           mergeAlerts(cloudAlerts);
         }
+        if (!alertsHydrated) {
+          cloudAlerts.forEach((a) => seenAlertIds.add(a.id));
+          alertsHydrated = true;
+        } else {
+          cloudAlerts.forEach((a) => {
+            if (!seenAlertIds.has(a.id)) {
+              seenAlertIds.add(a.id);
+              if (a.userId !== deviceId && !a.dismissed) {
+                NotificationService.notifyAlert(
+                  a.title || 'OUR NEST Alert',
+                  a.subtitle || 'Tap to view details',
+                  a.type === 'sos' || a.type === 'danger'
+                ).catch(() => {});
+              }
+            }
+          });
+        }
       });
 
       unsubMessages = FirebaseService.listenCircleMessages(circleId, (cloudMsgs) => {
         setMessages(cloudMsgs);
+        if (!messagesHydrated) {
+          cloudMsgs.forEach((m) => seenMessageIds.add(m.id));
+          messagesHydrated = true;
+        } else {
+          cloudMsgs.forEach((m) => {
+            if (!seenMessageIds.has(m.id)) {
+              seenMessageIds.add(m.id);
+              if (m.senderId !== deviceId) {
+                NotificationService.notifyIncomingMessage(
+                  m.senderName || 'Family Member',
+                  m.text || '',
+                  m.messageType === 'voice' || Boolean(m.audioUrl)
+                ).catch(() => {});
+              }
+            }
+          });
+        }
       });
 
       unsubHub = FirebaseService.listenHubData(circleId, (remoteHub) => {
@@ -1347,8 +1401,26 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         AsyncStorage.setItem('@safefamily_hazards', JSON.stringify(cloudHazards)).catch(() => {});
       });
 
+      unsubGuestPasses = FirebaseService.listenGuestPasses(circleId, (cloudPasses) => {
+        setGuestPasses(cloudPasses);
+        AsyncStorage.setItem('@safefamily_guest_passes', JSON.stringify(cloudPasses)).catch(() => {});
+      });
+
       unsubCalls = FirebaseService.listenCircleCalls(circleId, (cloudCalls) => {
         const now = Date.now();
+        if (!callsHydrated) {
+          cloudCalls.forEach((c) => seenCallIds.add(c.id));
+          callsHydrated = true;
+        } else {
+          cloudCalls.forEach((c) => {
+            if (!seenCallIds.has(c.id)) {
+              seenCallIds.add(c.id);
+              if (c.calleeId === deviceId && c.status === 'RINGING' && now - (c.timestamp || 0) < 120000) {
+                NotificationService.notifyIncomingCall(c.callerName || 'Family Member').catch(() => {});
+              }
+            }
+          });
+        }
         // Surface the newest active RINGING/ACCEPTED call involving this user (within last 2 min for RINGING)
         const live = cloudCalls.find(
           (c) =>
@@ -1360,6 +1432,10 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           if (prev) {
             const matched = cloudCalls.find((c) => c.id === prev.id);
             if (matched && matched.status !== 'RINGING' && matched.status !== 'ACCEPTED') {
+              VoipCallEngine.endCall().catch(() => {});
+              setVoipState('idle');
+              setIsCallMuted(false);
+              setIsCallSpeaker(false);
               return null;
             }
           }
@@ -1738,6 +1814,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       if (unsubSafetyTimers) unsubSafetyTimers();
       if (unsubElderlyCheckIns) unsubElderlyCheckIns();
       if (unsubHazards) unsubHazards();
+      if (unsubGuestPasses) unsubGuestPasses();
       telemetry.disconnect();
       rtc.disconnectSignaling();
       locEngine.stopTracking();
@@ -1816,9 +1893,27 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     ]).catch(() => {});
   };
 
-  // Member-to-Member Call Signaling Actions
+  // Member-to-Member WebRTC VoIP Audio Calling Actions
+  const toggleCallMute = () => {
+    setIsCallMuted((prev) => {
+      const next = !prev;
+      VoipCallEngine.setMuted(next);
+      return next;
+    });
+  };
+
+  const toggleCallSpeaker = () => {
+    setIsCallSpeaker((prev) => {
+      const next = !prev;
+      VoipCallEngine.setSpeaker(next).catch(() => {});
+      return next;
+    });
+  };
+
   const startMemberCall = async (member: CircleMember) => {
     if (!circleId || !deviceId) throw new Error('Join a family circle first to call members.');
+    setIsCallMuted(false);
+    setIsCallSpeaker(false);
     const session = await FirebaseService.startCall(circleId, {
       callerId: deviceId,
       callerName: userProfileRef.current.name || 'Member',
@@ -1828,18 +1923,38 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       calleePhone: member.phone_number || undefined,
     });
     setActiveCall(session);
+    VoipCallEngine.startOutgoingCall(circleId, session.id, (st) => {
+      setVoipState(st);
+    }).catch((err) => {
+      console.log('[VoipCallEngine] Outgoing call error:', err?.message || err);
+      setVoipState('failed');
+    });
   };
 
   const acceptIncomingCall = async () => {
     if (!activeCall || !circleId) return;
+    setIsCallMuted(false);
+    setIsCallSpeaker(false);
     setActiveCall({ ...activeCall, status: 'ACCEPTED' });
-    await FirebaseService.updateCallStatus(circleId, activeCall.id, 'ACCEPTED');
+    try {
+      await VoipCallEngine.acceptIncomingCall(circleId, activeCall.id, (st) => {
+        setVoipState(st);
+      });
+    } catch (err: any) {
+      console.log('[VoipCallEngine] Accept call error:', err?.message || err);
+      setVoipState('failed');
+      await FirebaseService.updateCallStatus(circleId, activeCall.id, 'ACCEPTED');
+    }
   };
 
   const declineIncomingCall = async () => {
     if (!activeCall || !circleId) return;
     const callId = activeCall.id;
     setActiveCall(null);
+    setVoipState('idle');
+    setIsCallMuted(false);
+    setIsCallSpeaker(false);
+    await VoipCallEngine.endCall().catch(() => {});
     await FirebaseService.updateCallStatus(circleId, callId, 'DECLINED');
   };
 
@@ -1847,6 +1962,10 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     if (!activeCall || !circleId) return;
     const callId = activeCall.id;
     setActiveCall(null);
+    setVoipState('idle');
+    setIsCallMuted(false);
+    setIsCallSpeaker(false);
+    await VoipCallEngine.endCall().catch(() => {});
     await FirebaseService.updateCallStatus(circleId, callId, 'ENDED');
   };
 
@@ -2576,6 +2695,18 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     const nextOptimistic = [optimistic, ...guestPasses];
     setGuestPasses(nextOptimistic);
     AsyncStorage.setItem('@safefamily_guest_passes', JSON.stringify(nextOptimistic)).catch(() => {});
+    const shareUrl = `https://safefamily-safety-app.web.app/guest.html?token=${localToken}`;
+    FirebaseService.saveGuestPass(circleId, {
+      id: optimistic.id,
+      token: localToken,
+      guestName: payload.guestName,
+      scope: payload.scope || 'LIVE_LOCATION',
+      createdById: deviceId,
+      createdByName: userProfileRef.current.name || 'Family Member',
+      expiresAt: optimistic.expiresAt,
+      latitude: currentLocationRef.current?.latitude ?? null,
+      longitude: currentLocationRef.current?.longitude ?? null,
+    }).catch(() => {});
     try {
       const res = await ApiService.createGuestPass(circleId, {
         createdById: deviceId,
@@ -2590,18 +2721,20 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           AsyncStorage.setItem('@safefamily_guest_passes', JSON.stringify(updated)).catch(() => {});
           return updated;
         });
-        return res;
+        return { ...res, shareUrl };
       }
     } catch {}
-    return { pass: optimistic, sharePath: `/api/v1/guest/${localToken}` };
+    return { pass: optimistic, sharePath: shareUrl, shareUrl };
   };
 
   const revokeGuestPass = async (id: string) => {
+    const target = guestPasses.find((p) => p.id === id);
     setGuestPasses((prev) => {
       const updated = prev.filter((p) => p.id !== id);
       AsyncStorage.setItem('@safefamily_guest_passes', JSON.stringify(updated)).catch(() => {});
       return updated;
     });
+    FirebaseService.revokeGuestPass(circleId, id, target?.token).catch(() => {});
     ApiService.revokeGuestPass(circleId, id).catch(() => {});
   };
 
@@ -2849,6 +2982,11 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       signOut,
       deleteAccount,
       activeCall,
+      voipState,
+      isCallMuted,
+      isCallSpeaker,
+      toggleCallMute,
+      toggleCallSpeaker,
       startMemberCall,
       acceptIncomingCall,
       declineIncomingCall,
@@ -2944,6 +3082,9 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       authLoading,
       needsCircleSetup,
       activeCall,
+      voipState,
+      isCallMuted,
+      isCallSpeaker,
       deviceId,
       circleId,
       circleName,

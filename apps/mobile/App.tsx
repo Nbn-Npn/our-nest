@@ -89,6 +89,11 @@ const MainNavigation: React.FC = () => {
     authLoading,
     needsCircleSetup,
     activeCall,
+    voipState,
+    isCallMuted,
+    isCallSpeaker,
+    toggleCallMute,
+    toggleCallSpeaker,
     acceptIncomingCall,
     declineIncomingCall,
     endActiveCall,
@@ -381,10 +386,15 @@ const MainNavigation: React.FC = () => {
       />
       )}
 
-      {/* In-App Family Voice Call Overlay (Signaled via Firebase Firestore) */}
+      {/* In-App Family VoIP Voice Call Overlay (WebRTC + Firebase Firestore Signaling) */}
       <CallModal
         call={activeCall}
         currentUserId={deviceId}
+        voipState={voipState}
+        isMuted={isCallMuted}
+        isSpeaker={isCallSpeaker}
+        onToggleMute={toggleCallMute}
+        onToggleSpeaker={toggleCallSpeaker}
         onAccept={acceptIncomingCall}
         onDecline={declineIncomingCall}
         onEnd={endActiveCall}

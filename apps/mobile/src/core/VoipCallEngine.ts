@@ -1,0 +1,319 @@
+import {
+  RTCPeerConnection,
+  RTCSessionDescription,
+  RTCIceCandidate,
+  mediaDevices,
+  MediaStream,
+} from 'react-native-webrtc';
+import { Audio } from 'expo-av';
+import {
+  doc,
+  collection,
+  addDoc,
+  getDoc,
+  onSnapshot,
+  updateDoc,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { db } from './firebase';
+
+export type VoipConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'failed' | 'closed';
+
+const RTC_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+  ],
+  iceCandidatePoolSize: 4,
+};
+
+class VoipCallEngineImpl {
+  private pc: RTCPeerConnection | null = null;
+  private localStream: MediaStream | null = null;
+  private unsubs: Array<() => void> = [];
+  private activeCallId: string | null = null;
+  private onState: ((s: VoipConnectionState) => void) | null = null;
+  private isMuted = false;
+
+  private emit(state: VoipConnectionState) {
+    this.onState?.(state);
+  }
+
+  private async prepareAudioSession(speakerOn: boolean) {
+    await Audio.requestPermissionsAsync().catch(() => {});
+    await Audio.setAudioModeAsync({
+      allowsRecordingIOS: true,
+      playsInSilentModeIOS: true,
+      staysActiveInBackground: true,
+      shouldDuckAndroid: false,
+      playThroughEarpieceAndroid: !speakerOn,
+    }).catch(() => {});
+  }
+
+  private async acquireLocalAudio(): Promise<MediaStream> {
+    const stream = await mediaDevices.getUserMedia({
+      audio: true,
+      video: false,
+    });
+    stream.getAudioTracks().forEach((track) => {
+      track.enabled = !this.isMuted;
+    });
+    return stream as MediaStream;
+  }
+
+  private bindPeerConnectionEvents(
+    pc: RTCPeerConnection,
+    circleId: string,
+    callId: string,
+    role: 'caller' | 'callee'
+  ) {
+    const candColName = role === 'caller' ? 'callerCandidates' : 'calleeCandidates';
+    const candCol = collection(db, 'circles', circleId, 'calls', callId, candColName);
+
+    (pc as any).addEventListener('icecandidate', (event: any) => {
+      if (event?.candidate) {
+        addDoc(candCol, {
+          candidate: event.candidate.candidate,
+          sdpMid: event.candidate.sdpMid ?? null,
+          sdpMLineIndex: event.candidate.sdpMLineIndex ?? null,
+        }).catch(() => {});
+      }
+    });
+
+    (pc as any).addEventListener('connectionstatechange', () => {
+      const state = String((pc as any).connectionState || '');
+      if (state === 'connected') this.emit('connected');
+      else if (state === 'connecting') this.emit('connecting');
+      else if (state === 'disconnected') this.emit('reconnecting');
+      else if (state === 'failed') this.emit('failed');
+      else if (state === 'closed') this.emit('closed');
+    });
+
+    (pc as any).addEventListener('iceconnectionstatechange', () => {
+      const ice = String((pc as any).iceConnectionState || '');
+      if (ice === 'connected' || ice === 'completed') this.emit('connected');
+      else if (ice === 'disconnected') this.emit('reconnecting');
+      else if (ice === 'failed') this.emit('failed');
+    });
+  }
+
+  async startOutgoingCall(
+    circleId: string,
+    callId: string,
+    onStateChange?: (state: VoipConnectionState) => void
+  ): Promise<void> {
+    await this.endCall();
+    this.activeCallId = callId;
+    this.isMuted = false;
+    this.onState = onStateChange || null;
+    this.emit('connecting');
+
+    await this.prepareAudioSession(false);
+    const stream = await this.acquireLocalAudio();
+    this.localStream = stream;
+
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    this.pc = pc;
+    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    this.bindPeerConnectionEvents(pc, circleId, callId, 'caller');
+
+    const offer = await pc.createOffer({
+      offerToReceiveAudio: true,
+      offerToReceiveVideo: false,
+    });
+    await pc.setLocalDescription(offer);
+
+    const callRef = doc(db, 'circles', circleId, 'calls', callId);
+    await updateDoc(callRef, {
+      offer: {
+        type: 'offer',
+        sdp: offer.sdp || '',
+      },
+      updatedAt: serverTimestamp(),
+    });
+
+    let remoteSet = false;
+    const queuedCandidates: any[] = [];
+
+    const unsubCall = onSnapshot(callRef, async (snap) => {
+      if (!this.pc || this.activeCallId !== callId) return;
+      const data = snap.data();
+      if (!data) return;
+      if (!remoteSet && data.answer?.sdp) {
+        remoteSet = true;
+        try {
+          await pc.setRemoteDescription(
+            new RTCSessionDescription({ type: 'answer', sdp: data.answer.sdp })
+          );
+          while (queuedCandidates.length > 0) {
+            const c = queuedCandidates.shift();
+            await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+          }
+        } catch {}
+      }
+    });
+    this.unsubs.push(unsubCall);
+
+    const calleeCandCol = collection(db, 'circles', circleId, 'calls', callId, 'calleeCandidates');
+    const unsubCands = onSnapshot(calleeCandCol, (snap) => {
+      if (!this.pc || this.activeCallId !== callId) return;
+      snap.docChanges().forEach((change) => {
+        if (change.type === 'added') {
+          const d = change.doc.data();
+          if (!d?.candidate) return;
+          const candInit = {
+            candidate: d.candidate,
+            sdpMid: d.sdpMid ?? undefined,
+            sdpMLineIndex: typeof d.sdpMLineIndex === 'number' ? d.sdpMLineIndex : undefined,
+          };
+          if (remoteSet) {
+            pc.addIceCandidate(new RTCIceCandidate(candInit)).catch(() => {});
+          } else {
+            queuedCandidates.push(candInit);
+          }
+        }
+      });
+    });
+    this.unsubs.push(unsubCands);
+  }
+
+  async acceptIncomingCall(
+    circleId: string,
+    callId: string,
+    onStateChange?: (state: VoipConnectionState) => void
+  ): Promise<void> {
+    await this.endCall();
+    this.activeCallId = callId;
+    this.isMuted = false;
+    this.onState = onStateChange || null;
+    this.emit('connecting');
+
+    await this.prepareAudioSession(false);
+    const stream = await this.acquireLocalAudio();
+    this.localStream = stream;
+
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    this.pc = pc;
+    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    this.bindPeerConnectionEvents(pc, circleId, callId, 'callee');
+
+    const callRef = doc(db, 'circles', circleId, 'calls', callId);
+    let answered = false;
+    let remoteSet = false;
+    const queuedCandidates: any[] = [];
+
+    const processOffer = async (offerSdp: string) => {
+      if (answered || !this.pc || this.activeCallId !== callId) return;
+      answered = true;
+      await pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: offerSdp }));
+      remoteSet = true;
+      while (queuedCandidates.length > 0) {
+        const c = queuedCandidates.shift();
+        await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+      }
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await updateDoc(callRef, {
+        answer: {
+          type: 'answer',
+          sdp: answer.sdp || '',
+        },
+        status: 'ACCEPTED',
+        updatedAt: serverTimestamp(),
+      });
+    };
+
+    const initialSnap = await getDoc(callRef).catch(() => null);
+    const initialOffer = initialSnap?.data()?.offer?.sdp;
+    if (initialOffer) {
+      await processOffer(initialOffer);
+    } else {
+      const unsubOffer = onSnapshot(callRef, async (snap) => {
+        const offerSdp = snap.data()?.offer?.sdp;
+        if (offerSdp && !answered) {
+          await processOffer(offerSdp).catch(() => {});
+        }
+      });
+      this.unsubs.push(unsubOffer);
+    }
+
+    const callerCandCol = collection(db, 'circles', circleId, 'calls', callId, 'callerCandidates');
+    const unsubCands = onSnapshot(callerCandCol, (snap) => {
+      if (!this.pc || this.activeCallId !== callId) return;
+      snap.docChanges().forEach((change) => {
+        if (change.type === 'added') {
+          const d = change.doc.data();
+          if (!d?.candidate) return;
+          const candInit = {
+            candidate: d.candidate,
+            sdpMid: d.sdpMid ?? undefined,
+            sdpMLineIndex: typeof d.sdpMLineIndex === 'number' ? d.sdpMLineIndex : undefined,
+          };
+          if (remoteSet) {
+            pc.addIceCandidate(new RTCIceCandidate(candInit)).catch(() => {});
+          } else {
+            queuedCandidates.push(candInit);
+          }
+        }
+      });
+    });
+    this.unsubs.push(unsubCands);
+  }
+
+  setMuted(muted: boolean) {
+    this.isMuted = muted;
+    if (this.localStream) {
+      this.localStream.getAudioTracks().forEach((track) => {
+        track.enabled = !muted;
+      });
+    }
+  }
+
+  async setSpeaker(enabled: boolean) {
+    await Audio.setAudioModeAsync({
+      allowsRecordingIOS: true,
+      playsInSilentModeIOS: true,
+      staysActiveInBackground: true,
+      shouldDuckAndroid: false,
+      playThroughEarpieceAndroid: !enabled,
+    }).catch(() => {});
+  }
+
+  async endCall(): Promise<void> {
+    this.unsubs.forEach((u) => {
+      try { u(); } catch {}
+    });
+    this.unsubs = [];
+
+    if (this.localStream) {
+      try {
+        this.localStream.getTracks().forEach((t) => {
+          try { t.stop(); } catch {}
+        });
+      } catch {}
+      this.localStream = null;
+    }
+
+    if (this.pc) {
+      try { this.pc.close(); } catch {}
+      this.pc = null;
+    }
+
+    this.activeCallId = null;
+    this.isMuted = false;
+    this.emit('idle');
+    this.onState = null;
+
+    await Audio.setAudioModeAsync({
+      allowsRecordingIOS: false,
+      playsInSilentModeIOS: true,
+      staysActiveInBackground: false,
+      shouldDuckAndroid: true,
+      playThroughEarpieceAndroid: false,
+    }).catch(() => {});
+  }
+}
+
+export const VoipCallEngine = new VoipCallEngineImpl();

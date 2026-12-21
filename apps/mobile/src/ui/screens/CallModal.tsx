@@ -12,10 +12,16 @@ import {
 import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { CloudCallSession } from '../../core/firebase';
+import { VoipConnectionState } from '../../core/VoipCallEngine';
 
 interface CallModalProps {
   call: CloudCallSession | null;
   currentUserId: string;
+  voipState?: VoipConnectionState;
+  isMuted?: boolean;
+  isSpeaker?: boolean;
+  onToggleMute?: () => void;
+  onToggleSpeaker?: () => void;
   onAccept: () => void;
   onDecline: () => void;
   onEnd: () => void;
@@ -30,12 +36,15 @@ function formatDuration(sec: number): string {
 export const CallModal: React.FC<CallModalProps> = ({
   call,
   currentUserId,
+  voipState = 'idle',
+  isMuted = false,
+  isSpeaker = false,
+  onToggleMute,
+  onToggleSpeaker,
   onAccept,
   onDecline,
   onEnd,
 }) => {
-  const [isMuted, setIsMuted] = useState(false);
-  const [isSpeaker, setIsSpeaker] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
 
   const isVisible = Boolean(call && (call.status === 'RINGING' || call.status === 'ACCEPTED'));
@@ -67,10 +76,16 @@ export const CallModal: React.FC<CallModalProps> = ({
   const initial = (peerName || 'M').trim().charAt(0).toUpperCase();
 
   const statusLabel = isIncoming
-    ? 'Incoming Family Call'
+    ? 'Incoming Family VoIP Call'
     : call.status === 'RINGING'
-    ? 'Calling...'
-    : `Connected · ${formatDuration(elapsedSec)}`;
+    ? (voipState === 'connecting' ? 'Ringing · Preparing audio...' : 'Calling...')
+    : voipState === 'connected'
+    ? `Live VoIP Audio · ${formatDuration(elapsedSec)}`
+    : voipState === 'reconnecting'
+    ? `Reconnecting audio... · ${formatDuration(elapsedSec)}`
+    : voipState === 'failed'
+    ? 'Audio unavailable · Tap Phone to dial'
+    : `Connecting VoIP audio... · ${formatDuration(elapsedSec)}`;
 
   const handleCarrierDial = () => {
     if (!peerPhone) return;
@@ -97,9 +112,16 @@ export const CallModal: React.FC<CallModalProps> = ({
           <Text style={styles.peerName}>{peerName}</Text>
           <Text style={styles.statusText}>{statusLabel}</Text>
           {peerPhone ? <Text style={styles.phoneText}>{peerPhone}</Text> : null}
-          {isAccepted && (
+          {isAccepted && voipState !== 'connected' && (
             <Text style={styles.signalingNote}>
-              In-app call signaled via Firebase. Tap Phone below if you need carrier voice.
+              {voipState === 'failed'
+                ? 'Could not establish direct internet audio on this network. Tap Phone to place a carrier call.'
+                : 'Establishing direct encrypted WebRTC voice connection over the internet...'}
+            </Text>
+          )}
+          {isAccepted && voipState === 'connected' && (
+            <Text style={[styles.signalingNote, { color: '#6EE7B7' }]}>
+              HD Internet Voice Connected (WebRTC)
             </Text>
           )}
         </View>
@@ -111,7 +133,7 @@ export const CallModal: React.FC<CallModalProps> = ({
                 style={[styles.secondaryBtn, isMuted && styles.secondaryBtnActive]}
                 onPress={() => {
                   Haptics.selectionAsync();
-                  setIsMuted((m) => !m);
+                  onToggleMute?.();
                 }}
                 activeOpacity={0.8}
               >
@@ -127,7 +149,7 @@ export const CallModal: React.FC<CallModalProps> = ({
                 style={[styles.secondaryBtn, isSpeaker && styles.secondaryBtnActive]}
                 onPress={() => {
                   Haptics.selectionAsync();
-                  setIsSpeaker((s) => !s);
+                  onToggleSpeaker?.();
                 }}
                 activeOpacity={0.8}
               >
