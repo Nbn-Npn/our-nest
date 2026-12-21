@@ -118,6 +118,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   onClearPendingHubTool,
 }) => {
   const {
+    deviceId,
     circleId,
     circleName,
     activeInviteCode,
@@ -239,14 +240,14 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   const [isPairModalOpen, setIsPairModalOpen] = useState(false);
   const [newDeviceName, setNewDeviceName] = useState('');
   const [newDeviceType, setNewDeviceType] = useState<'WATCH' | 'TAG' | 'OBD' | 'TRACKER'>('WATCH');
-  const [newDeviceMember, setNewDeviceMember] = useState('Maya');
+  const [newDeviceMember, setNewDeviceMember] = useState(userProfile.name || 'You');
 
   const currentUserAsMember: CircleMember = {
-    user_id: 'user-me',
-    circle_id: 'circle-family-1',
-    name: 'YOU',
-    email: userProfile.email || 'sarah@safefamily.io',
-    phone_number: userProfile.phone || '+1 (555) 234-5678',
+    user_id: deviceId || 'me',
+    circle_id: circleId || '',
+    name: userProfile.name || 'YOU',
+    email: userProfile.email || '',
+    phone_number: userProfile.phone || '',
     avatar_initial: userProfile.initial,
     role: (userProfile.role || UserRole.MOM) as any,
     color: userProfile.avatarColor,

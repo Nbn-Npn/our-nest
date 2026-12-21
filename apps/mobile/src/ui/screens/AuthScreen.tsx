@@ -141,10 +141,16 @@ export const AuthScreen: React.FC = () => {
       });
       return;
     }
+    setBusy(true);
     try {
       await signInWithGoogle();
     } catch (err: any) {
-      setErrorText(friendlyAuthError(err));
+      const code = String(err?.code || '');
+      if (code !== 'SIGN_IN_CANCELLED' && code !== '12501') {
+        setErrorText(friendlyAuthError(err));
+      }
+    } finally {
+      setBusy(false);
     }
   };
 

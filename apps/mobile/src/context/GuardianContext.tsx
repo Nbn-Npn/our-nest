@@ -31,7 +31,16 @@ import {
   CloudCallSession,
   CloudChatMessage,
   UserCircleItem,
+  GOOGLE_WEB_CLIENT_ID,
 } from '../core/firebase';
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
+
+if (GOOGLE_WEB_CLIENT_ID) {
+  GoogleSignin.configure({
+    webClientId: GOOGLE_WEB_CLIENT_ID,
+    offlineAccess: false,
+  });
+}
 
 export interface UserProfile {
   name: string;
@@ -1240,6 +1249,9 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     let unsubHub: (() => void) | null = null;
     let unsubDevices: (() => void) | null = null;
     let unsubCalls: (() => void) | null = null;
+    let unsubSafetyTimers: (() => void) | null = null;
+    let unsubElderlyCheckIns: (() => void) | null = null;
+    let unsubHazards: (() => void) | null = null;
 
     try {
       const prof = userProfileRef.current;
@@ -1318,6 +1330,21 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
 
       unsubDevices = FirebaseService.listenDevices(circleId, (cloudDevs) => {
         setDevices(cloudDevs as ConnectedDeviceItem[]);
+      });
+
+      unsubSafetyTimers = FirebaseService.listenSafetyTimers(circleId, (cloudTimers) => {
+        setSafetyTimers(cloudTimers);
+        AsyncStorage.setItem('@safefamily_safety_timers', JSON.stringify(cloudTimers)).catch(() => {});
+      });
+
+      unsubElderlyCheckIns = FirebaseService.listenElderlyCheckIns(circleId, (cloudCheckIns) => {
+        setElderlyCheckIns(cloudCheckIns);
+        AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(cloudCheckIns)).catch(() => {});
+      });
+
+      unsubHazards = FirebaseService.listenHazards(circleId, (cloudHazards) => {
+        setHazards(cloudHazards);
+        AsyncStorage.setItem('@safefamily_hazards', JSON.stringify(cloudHazards)).catch(() => {});
       });
 
       unsubCalls = FirebaseService.listenCircleCalls(circleId, (cloudCalls) => {
@@ -1708,6 +1735,9 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       if (unsubHub) unsubHub();
       if (unsubDevices) unsubDevices();
       if (unsubCalls) unsubCalls();
+      if (unsubSafetyTimers) unsubSafetyTimers();
+      if (unsubElderlyCheckIns) unsubElderlyCheckIns();
+      if (unsubHazards) unsubHazards();
       telemetry.disconnect();
       rtc.disconnectSignaling();
       locEngine.stopTracking();
@@ -1742,10 +1772,21 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   };
 
   const signInWithGoogle = async () => {
-    throw new Error('Google Sign-In requires enabling the Google provider and Web Client ID in Firebase Console.');
+    setCirclesResolved(false);
+    await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+    const response = await GoogleSignin.signIn();
+    if (response.type === 'cancelled') {
+      return;
+    }
+    const idToken = response.data?.idToken || (response as any)?.idToken;
+    if (!idToken) {
+      throw new Error('Google Sign-In did not return an ID token. Please try again.');
+    }
+    await FirebaseService.signInWithGoogleIdToken(idToken);
   };
 
   const signOut = async () => {
+    await GoogleSignin.signOut().catch(() => {});
     await FirebaseService.signOutUser();
     setCirclesResolved(false);
     setActiveCall(null);
@@ -2439,6 +2480,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       createdAt: new Date().toISOString(),
     };
     persistTimers([optimistic, ...safetyTimersRef.current]);
+    FirebaseService.saveSafetyTimer(circleId, optimistic).catch(() => {});
     try {
       const res = await ApiService.createSafetyTimer(circleId, {
         userId: deviceId,
@@ -2456,6 +2498,10 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     if (existing?.safePin && String(existing.safePin) !== String(pin || '').trim()) {
       throw new Error('Incorrect Safety PIN. Enter the PIN you set when starting this timer.');
     }
+    const updatedTimer = existing
+      ? { ...existing, status: 'COMPLETED', completedAt: new Date().toISOString() }
+      : { id, status: 'COMPLETED', completedAt: new Date().toISOString() };
+    FirebaseService.saveSafetyTimer(circleId, updatedTimer).catch(() => {});
     try {
       const res = await ApiService.checkInSafetyTimer(circleId, id, pin);
       if (res?.timer) {
@@ -2469,13 +2515,18 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   };
 
   const extendSafetyTimer = async (id: string, extraMinutes: number = 10) => {
+    const target = safetyTimersRef.current.find((t) => t.id === id);
+    const nextExpiresAt = target
+      ? new Date(Math.max(Date.now(), new Date(target.expiresAt).getTime()) + extraMinutes * 60000).toISOString()
+      : new Date(Date.now() + extraMinutes * 60000).toISOString();
     persistTimers(
       safetyTimersRef.current.map((t) =>
-        t.id === id
-          ? { ...t, status: 'ACTIVE', expiresAt: new Date(Math.max(Date.now(), new Date(t.expiresAt).getTime()) + extraMinutes * 60000).toISOString() }
-          : t
+        t.id === id ? { ...t, status: 'ACTIVE', expiresAt: nextExpiresAt } : t
       )
     );
+    if (target) {
+      FirebaseService.saveSafetyTimer(circleId, { ...target, status: 'ACTIVE', expiresAt: nextExpiresAt }).catch(() => {});
+    }
     try {
       const res = await ApiService.extendSafetyTimer(circleId, id, extraMinutes);
       if (res?.timer) persistTimers(safetyTimersRef.current.map((t) => (t.id === id ? res.timer : t)));
@@ -2485,6 +2536,9 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   const escalateSafetyTimer = async (id: string) => {
     const t = safetyTimersRef.current.find((x) => x.id === id);
     persistTimers(safetyTimersRef.current.map((x) => (x.id === id ? { ...x, status: 'ESCALATED' } : x)));
+    if (t) {
+      FirebaseService.saveSafetyTimer(circleId, { ...t, status: 'ESCALATED' }).catch(() => {});
+    }
     publishAlert({
       circleId,
       userId: deviceId,
@@ -2502,6 +2556,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   const cancelSafetyTimer = async (id: string) => {
     persistTimers(safetyTimersRef.current.filter((t) => t.id !== id));
+    FirebaseService.deleteSafetyTimer(circleId, id).catch(() => {});
     ApiService.cancelSafetyTimer(circleId, id).catch(() => {});
   };
 
@@ -2574,6 +2629,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       ? elderlyCheckIns.map((c) => (c.id === payload.id ? { ...c, ...optimistic } : c))
       : [optimistic, ...elderlyCheckIns];
     persistElderly(next);
+    FirebaseService.saveElderlyCheckIn(circleId, optimistic).catch(() => {});
     try {
       const res = await ApiService.saveElderlyCheckIn(circleId, payload);
       if (res?.checkIn) {
@@ -2587,6 +2643,10 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   };
 
   const confirmElderlyCheckIn = async (id: string, source: string = 'MANUAL_TAP') => {
+    const target = elderlyCheckIns.find((c) => c.id === id);
+    const updatedItem = target
+      ? { ...target, status: 'OK', lastCheckInAt: new Date().toISOString(), lastActivitySource: source }
+      : null;
     setElderlyCheckIns((prev) => {
       const updated = prev.map((c) =>
         c.id === id ? { ...c, status: 'OK', lastCheckInAt: new Date().toISOString(), lastActivitySource: source } : c
@@ -2594,6 +2654,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(updated)).catch(() => {});
       return updated;
     });
+    if (updatedItem) FirebaseService.saveElderlyCheckIn(circleId, updatedItem).catch(() => {});
     ApiService.recordElderlyCheckIn(circleId, id, source).catch(() => {});
   };
 
@@ -2605,6 +2666,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(updated)).catch(() => {});
       return updated;
     });
+    if (target) FirebaseService.saveElderlyCheckIn(circleId, { ...target, status: nextStatus }).catch(() => {});
     publishAlert({
       circleId,
       userId: deviceId,
@@ -2627,6 +2689,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(updated)).catch(() => {});
       return updated;
     });
+    FirebaseService.deleteElderlyCheckIn(circleId, id).catch(() => {});
     ApiService.deleteElderlyCheckIn(circleId, id).catch(() => {});
   };
 
@@ -2681,6 +2744,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       AsyncStorage.setItem('@safefamily_hazards', JSON.stringify(next)).catch(() => {});
       return next;
     });
+    FirebaseService.saveHazard(circleId, optimistic).catch(() => {});
     try {
       const res = await ApiService.reportHazard(circleId, { ...payload, reportedBy: userProfileRef.current.name });
       if (res?.hazard) {
@@ -2699,6 +2763,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       AsyncStorage.setItem('@safefamily_hazards', JSON.stringify(next)).catch(() => {});
       return next;
     });
+    FirebaseService.deleteHazard(circleId, id).catch(() => {});
     ApiService.deleteHazard(circleId, id).catch(() => {});
   };
 

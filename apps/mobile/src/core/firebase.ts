@@ -1128,6 +1128,122 @@ export const FirebaseService = {
     });
   },
 
+  // Walk-Home Guard Safety Timers (/circles/{circleId}/safetyTimers/{timerId})
+  async saveSafetyTimer(circleId: string, timer: any) {
+    if (!circleId || !timer?.id) return;
+    const payload = stripUndefined({
+      id: String(timer.id).slice(0, 128),
+      circleId,
+      userId: timer.userId ? String(timer.userId).slice(0, 128) : undefined,
+      userName: String(timer.userName || 'Member').slice(0, 100),
+      destinationName: String(timer.destinationName || 'Destination').slice(0, 150),
+      destLat: typeof timer.destLat === 'number' ? timer.destLat : null,
+      destLng: typeof timer.destLng === 'number' ? timer.destLng : null,
+      durationMin: Math.max(1, Math.min(720, Math.round(Number(timer.durationMin || 20)))),
+      safePin: timer.safePin ? String(timer.safePin).slice(0, 20) : null,
+      status: ['ACTIVE', 'CHECK_IN_PENDING', 'ESCALATED', 'COMPLETED', 'CANCELLED'].includes(timer.status)
+        ? timer.status
+        : 'ACTIVE',
+      startedAt: timer.startedAt || timer.createdAt || new Date().toISOString(),
+      expiresAt: timer.expiresAt || new Date(Date.now() + 20 * 60000).toISOString(),
+      lastMoveAt: timer.lastMoveAt || undefined,
+      completedAt: timer.completedAt || null,
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'circles', circleId, 'safetyTimers', String(timer.id)), payload, { merge: true }).catch(() => {});
+  },
+
+  async deleteSafetyTimer(circleId: string, timerId: string) {
+    if (!circleId || !timerId) return;
+    await deleteDoc(doc(db, 'circles', circleId, 'safetyTimers', timerId)).catch(() => {});
+  },
+
+  listenSafetyTimers(circleId: string, onUpdate: (timers: any[]) => void) {
+    if (!circleId) return () => {};
+    return onSnapshot(collection(db, 'circles', circleId, 'safetyTimers'), (snap) => {
+      const list: any[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+      list.sort((a, b) => new Date(b.startedAt || 0).getTime() - new Date(a.startedAt || 0).getTime());
+      onUpdate(list);
+    }, (err) => {
+      console.log('[FirebaseService] SafetyTimers listener error:', err.message);
+    });
+  },
+
+  // Elderly Check-In Routines (/circles/{circleId}/elderlyCheckIns/{checkInId})
+  async saveElderlyCheckIn(circleId: string, ci: any) {
+    if (!circleId || !ci?.id) return;
+    const payload = stripUndefined({
+      id: String(ci.id).slice(0, 128),
+      circleId,
+      memberUserId: String(ci.memberUserId || ci.id).slice(0, 128),
+      memberName: String(ci.memberName || 'Member').slice(0, 100),
+      enabled: ci.enabled !== false,
+      cutoffHour: Math.max(0, Math.min(23, Math.round(Number(ci.cutoffHour ?? 10)))),
+      cutoffMinute: Math.max(0, Math.min(59, Math.round(Number(ci.cutoffMinute ?? 0)))),
+      graceMinutes: Math.max(0, Math.min(240, Math.round(Number(ci.graceMinutes ?? 30)))),
+      lastCheckInAt: ci.lastCheckInAt || null,
+      lastActivitySource: ci.lastActivitySource ? String(ci.lastActivitySource).slice(0, 50) : 'ROUTINE_CREATED',
+      status: ['OK', 'NUDGE_SENT', 'OVERDUE'].includes(ci.status) ? ci.status : 'OK',
+      caregiverName: ci.caregiverName ? String(ci.caregiverName).slice(0, 100) : null,
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'circles', circleId, 'elderlyCheckIns', String(ci.id)), payload, { merge: true }).catch(() => {});
+  },
+
+  async deleteElderlyCheckIn(circleId: string, checkInId: string) {
+    if (!circleId || !checkInId) return;
+    await deleteDoc(doc(db, 'circles', circleId, 'elderlyCheckIns', checkInId)).catch(() => {});
+  },
+
+  listenElderlyCheckIns(circleId: string, onUpdate: (checkIns: any[]) => void) {
+    if (!circleId) return () => {};
+    return onSnapshot(collection(db, 'circles', circleId, 'elderlyCheckIns'), (snap) => {
+      const list: any[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+      onUpdate(list);
+    }, (err) => {
+      console.log('[FirebaseService] ElderlyCheckIns listener error:', err.message);
+    });
+  },
+
+  // Safety Hazards (/circles/{circleId}/hazards/{hazardId})
+  async saveHazard(circleId: string, hz: any) {
+    if (!circleId || !hz?.id) return;
+    const payload = stripUndefined({
+      id: String(hz.id).slice(0, 128),
+      circleId,
+      title: String(hz.title || 'Hazard').slice(0, 150),
+      category: ['WEATHER', 'TRAFFIC', 'CRIME', 'FLOOD', 'FIRE'].includes(hz.category) ? hz.category : 'WEATHER',
+      severity: ['INFO', 'WARNING', 'CRITICAL'].includes(hz.severity) ? hz.severity : 'WARNING',
+      latitude: Number(hz.latitude),
+      longitude: Number(hz.longitude),
+      radiusMeters: Math.max(0, Math.min(100000, Number(hz.radiusMeters ?? 600))),
+      description: hz.description ? String(hz.description).slice(0, 1000) : undefined,
+      reportedBy: hz.reportedBy ? String(hz.reportedBy).slice(0, 100) : undefined,
+      expiresAt: hz.expiresAt || new Date(Date.now() + 6 * 3600000).toISOString(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'circles', circleId, 'hazards', String(hz.id)), payload, { merge: true }).catch(() => {});
+  },
+
+  async deleteHazard(circleId: string, hazardId: string) {
+    if (!circleId || !hazardId) return;
+    await deleteDoc(doc(db, 'circles', circleId, 'hazards', hazardId)).catch(() => {});
+  },
+
+  listenHazards(circleId: string, onUpdate: (hazards: any[]) => void) {
+    if (!circleId) return () => {};
+    return onSnapshot(collection(db, 'circles', circleId, 'hazards'), (snap) => {
+      const list: any[] = [];
+      snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+      onUpdate(list);
+    }, (err) => {
+      console.log('[FirebaseService] Hazards listener error:', err.message);
+    });
+  },
+
   // Paired Devices Cloud Sync (/circles/{circleId}/devices/{deviceId})
   async saveDevice(circleId: string, device: {
     id: string;
