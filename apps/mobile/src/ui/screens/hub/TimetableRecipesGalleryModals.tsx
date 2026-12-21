@@ -140,7 +140,7 @@ export const TimetableModal: React.FC<
                 onPress={() => setViewMode(m)}
               >
                 <Text style={[styles.segmentText, viewMode === m && styles.segmentTextActive]}>
-                  {m === 'day' ? `${selectedDay} Schedule` : '📅 Full Week Grid'}
+                  {m === 'day' ? `${selectedDay} Schedule` : 'Full Week Grid'}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -200,7 +200,7 @@ export const TimetableModal: React.FC<
                 onPress={() => setApplyWeekdays(!applyWeekdays)}
               >
                 <Text style={[styles.chipText, applyWeekdays && { color: '#BE185D' }]}>
-                  {applyWeekdays ? '🔁 Applying to Mon–Fri' : '🔁 Repeat Mon–Fri (Weekdays)'}
+                  {applyWeekdays ? 'Applying to Mon–Fri' : 'Repeat Mon–Fri'}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.primaryBtn} onPress={handleSave}>
@@ -520,7 +520,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
                     </TouchableOpacity>
                   </View>
                 </View>
-                <Text style={styles.rowSub}>⏱ {rec.prepTime} · 🍽 {rec.servings || '4'} servings · By {rec.addedBy}</Text>
+                <Text style={styles.rowSub}>{rec.prepTime} · {rec.servings || '4'} servings · By {rec.addedBy}</Text>
                 {!!rec.imageUri && (
                   <Image source={{ uri: rec.imageUri }} style={{ width: '100%', height: 150, borderRadius: 12 }} resizeMode="cover" />
                 )}
@@ -535,18 +535,18 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
                       setCookRecipe(rec);
                     }}
                   >
-                    <Text style={[styles.groceryBtnText, { color: '#C2410C' }]}>👨‍🍳 Cook Mode</Text>
+                    <Text style={[styles.groceryBtnText, { color: '#C2410C' }]}>Cook Mode</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.groceryBtn, { flex: 1 }]}
                     onPress={() => handleAddToTonight(rec)}
                   >
-                    <Text style={styles.groceryBtnText}>🍽 Set Dinner</Text>
+                    <Text style={styles.groceryBtnText}>Set Dinner</Text>
                   </TouchableOpacity>
                 </View>
                 {rec.ingredients.length > 0 && (
                   <TouchableOpacity style={styles.groceryBtn} onPress={() => handleSendIngredientsToGroceries(rec)}>
-                    <Text style={styles.groceryBtnText}>🛒 Send Ingredients to Groceries</Text>
+                    <Text style={styles.groceryBtnText}>Send Ingredients to Groceries</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -761,7 +761,10 @@ export const GalleryModal: React.FC<
           </View>
           <View style={{ flexDirection: 'row', gap: 6 }}>
             <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#EFF6FF' }]} onPress={() => handleUploadPhotos(true)}>
-              <Text style={{ fontSize: 16 }}>📷</Text>
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                <Path d="M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8z" />
+              </Svg>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#FEF9C3' }]} onPress={() => handleUploadPhotos(false)}>
               <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#CA8A04" strokeWidth={2.5}>
@@ -782,7 +785,7 @@ export const GalleryModal: React.FC<
                   onPress={() => setSelectedAlbum(al)}
                 >
                   <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>
-                    {al === 'Favorites' ? '❤️ Favorites' : al}
+                    {al}
                   </Text>
                 </TouchableOpacity>
               );
@@ -806,7 +809,7 @@ export const GalleryModal: React.FC<
 
           {visibleGallery.length === 0 ? (
             <View style={styles.emptyCard}>
-              <Text style={styles.emptyHint}>No photos in this album yet. Tap 📷 or + to add multiple memories!</Text>
+              <Text style={styles.emptyHint}>No photos in this album yet. Tap the camera or + button to upload.</Text>
               <TouchableOpacity style={[styles.primaryBtn, { marginTop: 14, paddingHorizontal: 22 }]} onPress={() => handleUploadPhotos(false)}>
                 <Text style={styles.primaryBtnText}>Upload Photos</Text>
               </TouchableOpacity>
@@ -823,7 +826,9 @@ export const GalleryModal: React.FC<
                   <Image source={{ uri: item.uri }} style={styles.galleryImg} resizeMode="cover" />
                   {item.favorite && (
                     <View style={styles.favBadge}>
-                      <Text style={{ fontSize: 13 }}>❤️</Text>
+                      <Svg width={13} height={13} viewBox="0 0 24 24" fill="#EF4444" stroke="#EF4444" strokeWidth={2}>
+                        <Path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                      </Svg>
                     </View>
                   )}
                   <View style={styles.albumBadge}>
@@ -853,7 +858,7 @@ export const GalleryModal: React.FC<
                       style={[styles.chip, active && { backgroundColor: '#F59E0B' }]}
                       onPress={() => handleMoveAlbum(viewingItem, al)}
                     >
-                      <Text style={[styles.chipText, active && { color: '#FFFFFF' }]}>📁 {al}</Text>
+                      <Text style={[styles.chipText, active && { color: '#FFFFFF' }]}>{al}</Text>
                     </TouchableOpacity>
                   );
                 })}
@@ -868,7 +873,7 @@ export const GalleryModal: React.FC<
                   <Text style={styles.lightboxBtnText}>‹ Prev</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.lightboxEdit} onPress={() => handleToggleFavorite(viewingItem)}>
-                  <Text style={styles.lightboxBtnText}>{viewingItem.favorite ? '❤️ Fav' : '🤍 Fav'}</Text>
+                  <Text style={styles.lightboxBtnText}>{viewingItem.favorite ? 'Unfavorite' : 'Favorite'}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.lightboxEdit} onPress={() => handleEditCaption(viewingItem)}>
                   <Text style={styles.lightboxBtnText}>Caption</Text>

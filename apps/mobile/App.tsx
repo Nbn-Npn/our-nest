@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, StyleSheet, SafeAreaView } from 'react-native';
+import { View, StyleSheet, SafeAreaView, Linking } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import { GuardianProvider, useGuardian } from './src/context/GuardianContext';
@@ -40,8 +40,36 @@ const MainNavigation: React.FC = () => {
   const [selectedCircleMember, setSelectedCircleMember] = useState<CircleMember | null>(null);
   const [pendingZoneEdit, setPendingZoneEdit] = useState<GeofenceZone | null>(null);
   const [pendingAddPlace, setPendingAddPlace] = useState(false);
+  const [pendingQuickAction, setPendingQuickAction] = useState<'sos' | 'walkhome' | null>(null);
+  const [pendingHubTool, setPendingHubTool] = useState<'tasks' | 'lists' | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
+
+  const routeDeepLink = useCallback((url: string | null) => {
+    if (!url) return;
+    const lower = url.toLowerCase();
+    if (lower.includes('://sos')) {
+      handleTabChange('map');
+      setPendingQuickAction('sos');
+    } else if (lower.includes('://walkhome')) {
+      handleTabChange('map');
+      setPendingQuickAction('walkhome');
+    } else if (lower.includes('://tasks')) {
+      handleTabChange('circle');
+      setPendingHubTool('tasks');
+    } else if (lower.includes('://lists')) {
+      handleTabChange('circle');
+      setPendingHubTool('lists');
+    } else if (lower.includes('://map')) {
+      handleTabChange('map');
+    }
+  }, [handleTabChange]);
+
+  useEffect(() => {
+    Linking.getInitialURL().then(routeDeepLink).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => routeDeepLink(url));
+    return () => sub.remove();
+  }, [routeDeepLink]);
 
   useEffect(() => {
     AsyncStorage.getItem('safefamily_onboarded_v1').then((res) => {
@@ -113,6 +141,8 @@ const MainNavigation: React.FC = () => {
               setPendingZoneEdit(null);
               setPendingAddPlace(false);
             }}
+            pendingQuickAction={pendingQuickAction}
+            onClearPendingQuickAction={() => setPendingQuickAction(null)}
           />
         </View>
         {visitedTabs.circle && (
@@ -130,6 +160,8 @@ const MainNavigation: React.FC = () => {
                 setPendingAddPlace(true);
                 handleTabChange('map');
               }}
+              pendingHubTool={pendingHubTool}
+              onClearPendingHubTool={() => setPendingHubTool(null)}
             />
           </View>
         )}

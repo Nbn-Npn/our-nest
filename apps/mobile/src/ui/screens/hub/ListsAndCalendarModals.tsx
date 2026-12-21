@@ -261,13 +261,13 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
                   onPress={() => setSortUncheckedFirst(!sortUncheckedFirst)}
                 >
                   <Text style={[styles.layerPillText, sortUncheckedFirst && { color: '#2F5FD0' }]}>
-                    ↕ Unchecked First
+                    Unchecked First
                   </Text>
                 </TouchableOpacity>
                 {activeList.items.some((it) => it.done) && (
                   <>
                     <TouchableOpacity style={styles.layerPill} onPress={handleResetChecks}>
-                      <Text style={styles.layerPillText}>↺ Uncheck All</Text>
+                      <Text style={styles.layerPillText}>Uncheck All</Text>
                     </TouchableOpacity>
                     <TouchableOpacity style={styles.layerPill} onPress={handleClearDone}>
                       <Text style={[styles.layerPillText, { color: '#0284C7' }]}>Clear Done</Text>
@@ -715,7 +715,7 @@ export const CalendarModal: React.FC<
                   <View style={[styles.eventColorBar, { backgroundColor: evt.color, height: 28 }]} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.eventTitle}>{evt.title}</Text>
-                    <Text style={styles.eventMeta}>📅 {evt.time} · {evt.memberName}</Text>
+                    <Text style={styles.eventMeta}>{evt.time} · {evt.memberName}</Text>
                   </View>
                   <TouchableOpacity onPress={() => handleDeleteEvent(evt.id)}>
                     <Text style={styles.deleteLink}>Del</Text>
@@ -735,7 +735,7 @@ export const CalendarModal: React.FC<
 
               {selectedDayTasks.map((t) => (
                 <View key={t.id} style={[styles.dayFeedRow, { backgroundColor: '#FEF2F2', padding: 8, borderRadius: 12 }]}>
-                  <Text style={{ fontSize: 16 }}>✅</Text>
+                  <View style={[styles.eventColorBar, { backgroundColor: '#EF4444', height: 24 }]} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.eventTitle}>{t.title}</Text>
                     <Text style={styles.eventMeta}>Task for {t.assignedTo} · {t.dueTime}</Text>
@@ -755,7 +755,7 @@ export const CalendarModal: React.FC<
 
               {selectedDayMeal && (selectedDayMeal.breakfast || selectedDayMeal.lunch || selectedDayMeal.dinner) && (
                 <View style={{ backgroundColor: '#F0F9FF', padding: 10, borderRadius: 12, gap: 3 }}>
-                  <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11, color: '#0369A1' }}>🍽️ {selectedWeekday} MEALS</Text>
+                  <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11, color: '#0369A1' }}>{selectedWeekday.toUpperCase()} MEALS</Text>
                   {!!selectedDayMeal.breakfast && <Text style={styles.eventMeta}>Breakfast: {selectedDayMeal.breakfast}</Text>}
                   {!!selectedDayMeal.lunch && <Text style={styles.eventMeta}>Lunch: {selectedDayMeal.lunch}</Text>}
                   {!!selectedDayMeal.dinner && <Text style={styles.eventMeta}>Dinner: {selectedDayMeal.dinner}</Text>}
@@ -781,7 +781,7 @@ export const CalendarModal: React.FC<
               }}
             >
               <Text style={[styles.importTriggerText, showImport && { color: '#FFFFFF' }]}>
-                {showImport ? 'Close Import' : '📥 Import Google Calendar / Mail (.ics)'}
+                {showImport ? 'Close Import' : 'Import Google Calendar / Mail (.ics)'}
               </Text>
             </TouchableOpacity>
           </View>

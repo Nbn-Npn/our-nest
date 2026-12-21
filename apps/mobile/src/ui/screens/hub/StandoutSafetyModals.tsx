@@ -119,7 +119,7 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
               <View key={timer.id} style={[styles.card, isEsc && { borderColor: '#EF4444', backgroundColor: '#FEF2F2' }]}>
                 <View style={styles.rowBetween}>
                   <View style={[styles.badge, { backgroundColor: isEsc ? '#EF4444' : '#F59E0B' }]}>
-                    <Text style={styles.badgeText}>{isEsc ? '🚨 ESCALATED' : '🛡️ ACTIVE GUARD'}</Text>
+                    <Text style={styles.badgeText}>{isEsc ? 'ESCALATED' : 'ACTIVE GUARD'}</Text>
                   </View>
                   <Text style={[styles.countdownBig, isEsc && { color: '#DC2626' }]}>
                     {isEsc ? 'OVERDUE' : formatRemaining(timer.expiresAt)}
@@ -130,7 +130,7 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
                   {timer.userName} → {timer.destinationName}
                 </Text>
                 <Text style={styles.cardSub}>
-                  {timer.safePin ? '🔒 Safe PIN required to dismiss' : 'Tap Arrived Safely when you reach your destination'}
+                  {timer.safePin ? 'Safe PIN required to dismiss' : 'Tap Arrived Safe when you reach your destination'}
                 </Text>
 
                 {timer.safePin ? (
@@ -150,7 +150,7 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
                     style={[styles.primaryBtn, { flex: 1, backgroundColor: '#10B981' }]}
                     onPress={() => handleCheckIn(timer)}
                   >
-                    <Text style={styles.primaryBtnText}>✓ Arrived Safe</Text>
+                    <Text style={styles.primaryBtnText}>Arrived Safe</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.secondaryBtn, { paddingHorizontal: 14 }]}
@@ -230,7 +230,7 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
             />
 
             <TouchableOpacity style={styles.primaryBtn} onPress={handleStart}>
-              <Text style={styles.primaryBtnText}>🛡️ Start Walk-Home Guard ({durationMin}m)</Text>
+              <Text style={styles.primaryBtnText}>Start Walk-Home Guard ({durationMin}m)</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
@@ -310,9 +310,9 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
             </Text>
             <View style={{ gap: 8 }}>
               {[
-                { key: 'exact' as const, title: '📍 Exact Pinpoint', desc: 'Share live high-precision GPS with circle members.' },
-                { key: 'zone_only' as const, title: '🏫 Zone-Only Status', desc: 'Show only "At School" or "In Transit" instead of exact pin.' },
-                { key: 'fuzzy' as const, title: '👻 Fuzzy Ghost Area', desc: `Obfuscate pin within ~${((ghostMode.diameterMeters || 1000) / 1000).toFixed(1)} km zone.` },
+                { key: 'exact' as const, title: 'Exact Pinpoint', desc: 'Share live high-precision GPS with circle members.' },
+                { key: 'zone_only' as const, title: 'Zone-Only Status', desc: 'Show only "At School" or "In Transit" instead of exact pin.' },
+                { key: 'fuzzy' as const, title: 'Fuzzy Ghost Area', desc: `Obfuscate pin within ~${((ghostMode.diameterMeters || 1000) / 1000).toFixed(1)} km zone.` },
               ].map((opt) => {
                 const selected = activeMode === opt.key;
                 return (
@@ -357,14 +357,14 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
                 </TouchableOpacity>
               ))}
             </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={styles.chipWrapRow}>
               {([
                 { key: 'LIVE_LOCATION' as const, label: 'Live Pin Only' },
                 { key: 'ACTIVE_TRIP' as const, label: 'Active Trip Only' },
               ]).map((s) => (
                 <TouchableOpacity
                   key={s.key}
-                  style={[styles.chip, scope === s.key && styles.chipActive, { flex: 1, alignItems: 'center' }]}
+                  style={[styles.chip, scope === s.key && styles.chipActive]}
                   onPress={() => setScope(s.key)}
                 >
                   <Text style={[styles.chipText, scope === s.key && styles.chipTextActive]}>{s.label}</Text>
@@ -509,9 +509,9 @@ export const ElderlyCareModal: React.FC<{ visible: boolean; onClose: () => void 
             return (
               <View key={ci.id} style={styles.card}>
                 <View style={styles.rowBetween}>
-                  <Text style={styles.cardTitle}>👵 {ci.memberName}</Text>
+                  <Text style={styles.cardTitle}>{ci.memberName}</Text>
                   <View style={[styles.badge, { backgroundColor: color }]}>
-                    <Text style={styles.badgeText}>{ci.status === 'OK' ? '✓ OK' : ci.status === 'NUDGE_SENT' ? 'NUDGED' : 'OVERDUE'}</Text>
+                    <Text style={styles.badgeText}>{ci.status === 'OK' ? 'OK' : ci.status === 'NUDGE_SENT' ? 'NUDGED' : 'OVERDUE'}</Text>
                   </View>
                 </View>
                 <Text style={styles.cardSub}>
@@ -522,13 +522,13 @@ export const ElderlyCareModal: React.FC<{ visible: boolean; onClose: () => void 
                 </Text>
 
                 <TouchableOpacity
-                  style={[styles.primaryBtn, { backgroundColor: '#10B981', minHeight: 52 }]}
+                  style={[styles.primaryBtn, { backgroundColor: '#10B981', minHeight: 48 }]}
                   onPress={() => {
                     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                     confirmElderlyCheckIn(ci.id, 'MANUAL_TAP');
                   }}
                 >
-                  <Text style={[styles.primaryBtnText, { fontSize: 16 }]}>✓ I'm OK — Confirm Check-In</Text>
+                  <Text style={[styles.primaryBtnText, { fontSize: 15 }]}>I&apos;m OK — Confirm Check-In</Text>
                 </TouchableOpacity>
 
                 <View style={styles.btnRow}>
@@ -701,7 +701,7 @@ export const IceMedicalCardModal: React.FC<{
                   style={styles.iceCallBtn}
                   onPress={() => Linking.openURL(`tel:${c.phone}`)}
                 >
-                  <Text style={styles.iceCallBtnText}>📞 Call {c.name} ({c.phone})</Text>
+                  <Text style={styles.iceCallBtnText}>Call {c.name} ({c.phone})</Text>
                 </TouchableOpacity>
               ))}
             </View>
@@ -726,25 +726,26 @@ const styles = StyleSheet.create({
     borderBottomColor: '#E2E8F0',
   },
   headerCenter: { alignItems: 'center' },
-  headerTitle: { fontFamily: 'Fredoka-Bold', fontSize: 20, color: '#17203A' },
+  headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
   headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
   iconCircleBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
   body: { flex: 1, padding: 16 },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 22, padding: 16, gap: 10, borderWidth: 1, borderColor: '#E2E8F0' },
+  card: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 16, gap: 10, borderWidth: 1, borderColor: '#E2E8F0' },
   emptyCard: { backgroundColor: '#FFFFFF', borderRadius: 18, padding: 18, alignItems: 'center' },
-  rowCard: { backgroundColor: '#FFFFFF', borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: '#E2E8F0' },
+  rowCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 13, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: '#E2E8F0' },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  cardTitle: { fontFamily: 'Fredoka-Bold', fontSize: 17, color: '#17203A' },
+  cardTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 16.5, color: '#17203A' },
   rowTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: '#17203A' },
   cardSub: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#64748B', lineHeight: 18 },
   fieldLabel: { fontFamily: 'Nunito-ExtraBold', fontSize: 11, color: '#64748B', letterSpacing: 0.6, marginTop: 4 },
-  input: { height: 46, backgroundColor: '#F8FAFC', borderRadius: 14, borderWidth: 1, borderColor: '#CBD5E1', paddingHorizontal: 14, fontFamily: 'Nunito-Bold', fontSize: 14, color: '#17203A' },
-  chip: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 14, backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0' },
-  chipActive: { backgroundColor: '#DBEAFE', borderColor: '#2F5FD0' },
-  chipText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' },
-  chipTextActive: { color: '#1D4ED8', fontFamily: 'Nunito-ExtraBold' },
-  primaryBtn: { height: 48, borderRadius: 16, backgroundColor: '#2F5FD0', alignItems: 'center', justifyContent: 'center', marginTop: 2 },
-  primaryBtnText: { fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: '#FFFFFF' },
+  input: { height: 44, backgroundColor: '#F8FAFC', borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 14, fontFamily: 'Nunito-Bold', fontSize: 14, color: '#17203A' },
+  chipWrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, backgroundColor: '#F1F5F9' },
+  chipActive: { backgroundColor: '#2F5FD0' },
+  chipText: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#475569' },
+  chipTextActive: { color: '#FFFFFF' },
+  primaryBtn: { height: 46, borderRadius: 14, backgroundColor: '#2F5FD0', alignItems: 'center', justifyContent: 'center', marginTop: 2 },
+  primaryBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 14.5, color: '#FFFFFF' },
   secondaryBtn: { height: 42, borderRadius: 14, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
   secondaryBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13, color: '#334155' },
   btnRow: { flexDirection: 'row', gap: 8 },

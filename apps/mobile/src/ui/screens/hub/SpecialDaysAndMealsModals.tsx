@@ -128,8 +128,8 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
                 style={{ flex: 1, paddingVertical: 7, borderRadius: 11, alignItems: 'center', backgroundColor: viewMode === mode ? '#FFFFFF' : 'transparent' }}
                 onPress={() => setViewMode(mode)}
               >
-                <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: viewMode === mode ? '#17203A' : '#64748B' }}>
-                  {mode === 'list' ? '⏳ Countdowns' : '📅 Calendar View'}
+                <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: viewMode === mode ? '#17203A' : '#64748B' }}>
+                  {mode === 'list' ? 'Countdowns' : 'Calendar View'}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -386,8 +386,8 @@ export const MealsModal: React.FC<
                 style={{ flex: 1, paddingVertical: 7, borderRadius: 11, alignItems: 'center', backgroundColor: viewMode === mode ? '#FFFFFF' : 'transparent' }}
                 onPress={() => setViewMode(mode)}
               >
-                <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: viewMode === mode ? '#17203A' : '#64748B' }}>
-                  {mode === 'day' ? `✏️ Edit ${selectedDay}` : '📅 Full Week Grid'}
+                <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: viewMode === mode ? '#17203A' : '#64748B' }}>
+                  {mode === 'day' ? `Edit ${selectedDay}` : 'Full Week Grid'}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -407,21 +407,21 @@ export const MealsModal: React.FC<
                     }}
                   >
                     <Text style={[styles.cardTitle, { color: '#0284C7' }]}>{d}</Text>
-                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' }}>🌅 {plan.breakfast || '—'}</Text>
-                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' }}>☀️ {plan.lunch || '—'}</Text>
-                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#17203A' }}>🌙 {plan.dinner || '—'}</Text>
+                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' }}>Breakfast: {plan.breakfast || '—'}</Text>
+                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' }}>Lunch: {plan.lunch || '—'}</Text>
+                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#17203A' }}>Dinner: {plan.dinner || '—'}</Text>
                   </TouchableOpacity>
                 );
               })}
               <TouchableOpacity style={styles.groceryBtn} onPress={handleSendWeekToGroceries}>
-                <Text style={styles.groceryBtnText}>🛒 Send Full Week to Grocery List</Text>
+                <Text style={styles.groceryBtnText}>Send Full Week to Grocery List</Text>
               </TouchableOpacity>
             </View>
           ) : (
             <View style={styles.card}>
             <Text style={styles.cardTitle}>{selectedDay} Menu</Text>
 
-            <Text style={styles.mealLabel}>🌅 Breakfast</Text>
+            <Text style={styles.mealLabel}>Breakfast</Text>
             <TextInput
               style={styles.fullInput}
               placeholder="Enter breakfast..."
@@ -430,7 +430,7 @@ export const MealsModal: React.FC<
               onChangeText={(txt) => handleUpdateMeal('breakfast', txt)}
             />
 
-            <Text style={styles.mealLabel}>☀️ Lunch</Text>
+            <Text style={styles.mealLabel}>Lunch</Text>
             <TextInput
               style={styles.fullInput}
               placeholder="Enter lunch..."
@@ -439,7 +439,7 @@ export const MealsModal: React.FC<
               onChangeText={(txt) => handleUpdateMeal('lunch', txt)}
             />
 
-            <Text style={styles.mealLabel}>🌙 Dinner</Text>
+            <Text style={styles.mealLabel}>Dinner</Text>
             <TextInput
               style={styles.fullInput}
               placeholder="Enter dinner..."
@@ -449,12 +449,12 @@ export const MealsModal: React.FC<
             />
 
             <TouchableOpacity style={styles.groceryBtn} onPress={handleSendDayToGroceries}>
-              <Text style={styles.groceryBtnText}>🛒 Send {selectedDay} Menu to Grocery List</Text>
+              <Text style={styles.groceryBtnText}>Send {selectedDay} Menu to Grocery List</Text>
             </TouchableOpacity>
 
             {recipes.length > 0 && (
               <View style={{ gap: 6, marginTop: 4 }}>
-                <Text style={styles.mealLabel}>📖 Quick Fill Dinner from Recipes</Text>
+                <Text style={styles.mealLabel}>Quick Fill Dinner from Recipes</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
                   {recipes.map((r) => (
                     <TouchableOpacity

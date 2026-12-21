@@ -32,6 +32,39 @@
       android:name="expo.modules.location.services.LocationTaskService"
       android:exported="false"
       android:foregroundServiceType="location" />
+    <receiver
+      android:name=".widgets.SafetySosWidgetProvider"
+      android:label="OUR NEST Safety &amp; SOS"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_safety_info" />
+    </receiver>
+    <receiver
+      android:name=".widgets.TasksWidgetProvider"
+      android:label="OUR NEST Tasks"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_tasks_info" />
+    </receiver>
+    <receiver
+      android:name=".widgets.ListsWidgetProvider"
+      android:label="OUR NEST Lists"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_lists_info" />
+    </receiver>
     <activity android:name=".MainActivity" android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:theme="@style/Theme.App.SplashScreen" android:exported="true" android:screenOrientation="portrait">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>

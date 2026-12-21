@@ -319,8 +319,11 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
                 sendOfflineSmsSOS();
               }}
             >
+              <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={isSOSActive ? '#FFFFFF' : '#B91C1C'} strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </Svg>
               <Text style={[styles.fallbackBtnText, isSOSActive && styles.fallbackBtnTextActiveSOS]}>
-                💬 Offline SMS SOS
+                Offline SMS SOS
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -331,8 +334,11 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
                 setIsIceOpen(true);
               }}
             >
+              <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={isSOSActive ? '#FFFFFF' : '#B91C1C'} strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="M12 5v14M5 12h14" />
+              </Svg>
               <Text style={[styles.fallbackBtnText, isSOSActive && styles.fallbackBtnTextActiveSOS]}>
-                🪪 Medical ICE Card
+                Medical ICE Card
               </Text>
             </TouchableOpacity>
           </View>
@@ -562,6 +568,8 @@ const styles = StyleSheet.create({
   },
   fallbackBtn: {
     flex: 1,
+    flexDirection: 'row',
+    gap: 6,
     paddingVertical: 10,
     paddingHorizontal: 10,
     borderRadius: 14,

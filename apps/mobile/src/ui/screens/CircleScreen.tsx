@@ -32,6 +32,8 @@ import { SpecialDaysModal, MealsModal } from './hub/SpecialDaysAndMealsModals';
 import { TimetableModal, RecipesModal, GalleryModal } from './hub/TimetableRecipesGalleryModals';
 import { AppControlModal, TasksModal } from './hub/AppControlAndTasksModals';
 import { NotesModal } from './hub/NotesModal';
+import { WidgetsModal } from './hub/WidgetsModal';
+import { WidgetSyncService } from '../../core/WidgetSyncService';
 import {
   WalkHomeTimerModal,
   GuestPassPrivacyModal,
@@ -104,12 +106,16 @@ interface CircleScreenProps {
   onSelectMember?: (member: CircleMember) => void;
   onEditZoneOnMap?: (zone: GeofenceZone) => void;
   onAddPlaceOnMap?: () => void;
+  pendingHubTool?: 'tasks' | 'lists' | null;
+  onClearPendingHubTool?: () => void;
 }
 
 export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   onSelectMember,
   onEditZoneOnMap,
   onAddPlaceOnMap,
+  pendingHubTool,
+  onClearPendingHubTool,
 }) => {
   const {
     circleId,
@@ -163,6 +169,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     | 'appControl'
     | 'tasks'
     | 'notes'
+    | 'widgets'
     | 'walkHome'
     | 'guestPasses'
     | 'elderlyCare'
@@ -187,6 +194,29 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
       unsub();
     };
   }, [circleId]);
+
+  useEffect(() => {
+    if (pendingHubTool) {
+      setActiveHubTool(pendingHubTool);
+      onClearPendingHubTool?.();
+    }
+  }, [pendingHubTool]);
+
+  useEffect(() => {
+    const activeGuards = safetyTimers.filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED').length;
+    const openTasks = (hubData?.tasks || []).filter((t) => !t.done).map((t) => t.title);
+    const firstList = hubData?.lists?.[0];
+    const pendingItems = (firstList?.items || []).filter((i) => !i.done).map((i) => i.text);
+    WidgetSyncService.sync({
+      circleName: circleName || 'OUR NEST',
+      safetyStatus: activeGuards > 0 ? `${activeGuards} Walk-Home Guard active` : `${members.length + 1} members protected`,
+      weatherLabel: liveWeather ? `${liveWeather.temperatureC}°C` : 'Live',
+      tasks: openTasks.slice(0, 4),
+      listTitle: firstList?.title || 'Weekly Groceries',
+      listPendingCount: pendingItems.length,
+      listItems: pendingItems.slice(0, 4),
+    });
+  }, [hubData, circleName, members.length, liveWeather, safetyTimers]);
 
   // Circle Edit & Settings Modal State
   const [isEditCircleModalOpen, setIsEditCircleModalOpen] = useState(false);
@@ -699,7 +729,12 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               iconBg: '#FEF3C7',
               stroke: '#D97706',
               onPress: () => setActiveHubTool('walkHome'),
-              icon: <Text style={{ fontSize: 22 }}>🛡️</Text>,
+              icon: (
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <Path d="M9 12l2 2 4-4" />
+                </Svg>
+              ),
             },
             {
               key: 'elderlyCare',
@@ -708,7 +743,11 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               iconBg: '#DCFCE7',
               stroke: '#059669',
               onPress: () => setActiveHubTool('elderlyCare'),
-              icon: <Text style={{ fontSize: 22 }}>👵</Text>,
+              icon: (
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                </Svg>
+              ),
             },
             {
               key: 'guestPasses',
@@ -717,7 +756,12 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               iconBg: '#EDE9FE',
               stroke: '#7C3AED',
               onPress: () => setActiveHubTool('guestPasses'),
-              icon: <Text style={{ fontSize: 22 }}>🎟️</Text>,
+              icon: (
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Rect x="3" y="11" width="18" height="11" rx="2" />
+                  <Path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </Svg>
+              ),
             },
             {
               key: 'iceCards',
@@ -726,7 +770,12 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               iconBg: '#FEE2E2',
               stroke: '#DC2626',
               onPress: () => setActiveHubTool('iceCards'),
-              icon: <Text style={{ fontSize: 22 }}>🪪</Text>,
+              icon: (
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Rect x="3" y="3" width="18" height="18" rx="4" />
+                  <Path d="M12 8v8M8 12h8" />
+                </Svg>
+              ),
             },
             {
               key: 'notes',
@@ -735,18 +784,43 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               iconBg: '#FEF3C7',
               stroke: '#D97706',
               onPress: () => setActiveHubTool('notes'),
-              icon: <Text style={{ fontSize: 22 }}>📝</Text>,
+              icon: (
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <Path d="M14 2v6h6M8 13h8M8 17h5" />
+                </Svg>
+              ),
             },
             {
               key: 'weatherRadar',
               title: 'Weather & Radar',
               subtitle: liveWeather
-                ? `${liveWeather.emoji} ${liveWeather.temperatureC}°C · ${hazards.length} alert${hazards.length === 1 ? '' : 's'}`
+                ? `${liveWeather.temperatureC}°C ${liveWeather.condition} · ${hazards.length} alert${hazards.length === 1 ? '' : 's'}`
                 : `${hazards.length} active advisor${hazards.length === 1 ? 'y' : 'ies'}`,
               iconBg: '#DBEAFE',
               stroke: '#2563EB',
               onPress: () => setActiveHubTool('weatherRadar'),
-              icon: <Text style={{ fontSize: 22 }}>⛈️</Text>,
+              icon: (
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#2563EB" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+                </Svg>
+              ),
+            },
+            {
+              key: 'widgets',
+              title: 'Widgets',
+              subtitle: 'Home screen SOS, Tasks & Lists',
+              iconBg: '#E0F2FE',
+              stroke: '#0284C7',
+              onPress: () => setActiveHubTool('widgets'),
+              icon: (
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0284C7" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Rect x="3" y="3" width="7" height="7" rx="1.5" />
+                  <Rect x="14" y="3" width="7" height="7" rx="1.5" />
+                  <Rect x="3" y="14" width="7" height="7" rx="1.5" />
+                  <Rect x="14" y="14" width="7" height="7" rx="1.5" />
+                </Svg>
+              ),
             },
           ].map((tile) => (
             <TouchableOpacity
@@ -1385,6 +1459,15 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
       />
       <WeatherRadarModal
         visible={activeHubTool === 'weatherRadar'}
+        onClose={() => setActiveHubTool(null)}
+      />
+      <WidgetsModal
+        visible={activeHubTool === 'widgets'}
+        circleName={circleName || 'OUR NEST'}
+        memberCount={members.length + 1}
+        liveWeather={liveWeather}
+        hubData={hubData}
+        activeGuardCount={safetyTimers.filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED').length}
         onClose={() => setActiveHubTool(null)}
       />
 

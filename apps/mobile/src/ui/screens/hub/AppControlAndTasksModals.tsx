@@ -197,17 +197,17 @@ export const AppControlModal: React.FC<
               </View>
 
               {/* Quick Parent Controls: Pause All / Daily Cap Stepper / Bonus +15m */}
-              <View style={{ flexDirection: 'row', gap: 8 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 <TouchableOpacity
-                  style={[styles.chip, { flex: 1, alignItems: 'center', backgroundColor: activeProfile.apps.some((a) => a.isAllowed) ? '#FEE2E2' : '#DCFCE7' }]}
+                  style={[styles.chip, { backgroundColor: activeProfile.apps.some((a) => a.isAllowed) ? '#FEE2E2' : '#DCFCE7' }]}
                   onPress={() => {
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                     const anyAllowed = activeProfile.apps.some((a) => a.isAllowed);
                     updateProfile((p) => ({ ...p, apps: p.apps.map((a) => ({ ...a, isAllowed: !anyAllowed })) }));
                   }}
                 >
-                  <Text style={[styles.chipText, { color: activeProfile.apps.some((a) => a.isAllowed) ? '#DC2626' : '#059669', fontSize: 11.5 }]}>
-                    {activeProfile.apps.some((a) => a.isAllowed) ? '⏸ Pause All' : '▶ Resume All'}
+                  <Text style={[styles.chipText, { color: activeProfile.apps.some((a) => a.isAllowed) ? '#DC2626' : '#059669' }]}>
+                    {activeProfile.apps.some((a) => a.isAllowed) ? 'Pause All' : 'Resume All'}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -256,7 +256,7 @@ export const AppControlModal: React.FC<
               {/* Bedtime Lock Toggle */}
               <View style={styles.bedtimeRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.bedtimeTitle}>🌙 Bedtime Device Lock</Text>
+                  <Text style={styles.bedtimeTitle}>Bedtime Device Lock</Text>
                   <Text style={styles.bedtimeSub}>Blocks non-essential apps ({activeProfile.bedtimeWindow})</Text>
                 </View>
                 <Switch
@@ -487,43 +487,43 @@ export const TasksModal: React.FC<
                 </TouchableOpacity>
               ))}
             </ScrollView>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {(['normal', 'urgent'] as const).map((p) => (
                 <TouchableOpacity
                   key={p}
-                  style={[styles.chip, priority === p && styles.chipActive, { flex: 1, alignItems: 'center' }]}
+                  style={[styles.chip, priority === p && (p === 'urgent' ? { backgroundColor: '#DC2626' } : styles.chipActive)]}
                   onPress={() => setPriority(p)}
                 >
                   <Text style={[styles.chipText, priority === p && styles.chipTextActive]}>
-                    {p === 'urgent' ? '🔥 Urgent Reminder' : 'Normal Task'}
+                    {p === 'urgent' ? 'Urgent' : 'Normal Task'}
                   </Text>
                 </TouchableOpacity>
               ))}
             </View>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {([
                 { key: 'none' as const, label: 'No Reward' },
-                { key: 'allowance' as const, label: '💵 Allowance' },
-                { key: 'screen_time' as const, label: '⏱️ Screen Time' },
+                { key: 'allowance' as const, label: 'Allowance' },
+                { key: 'screen_time' as const, label: 'Screen Time' },
               ]).map((r) => (
                 <TouchableOpacity
                   key={r.key}
-                  style={[styles.chip, rewardType === r.key && styles.chipActive, { flex: 1, alignItems: 'center' }]}
+                  style={[styles.chip, rewardType === r.key && styles.chipActive]}
                   onPress={() => {
                     setRewardType(r.key);
                     setRewardAmount(r.key === 'allowance' ? 10 : 15);
                   }}
                 >
-                  <Text style={[styles.chipText, rewardType === r.key && styles.chipTextActive, { fontSize: 11 }]}>{r.label}</Text>
+                  <Text style={[styles.chipText, rewardType === r.key && styles.chipTextActive]}>{r.label}</Text>
                 </TouchableOpacity>
               ))}
             </View>
             {rewardType !== 'none' && (
-              <View style={{ flexDirection: 'row', gap: 8 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {(rewardType === 'allowance' ? [5, 10, 20] : [15, 30, 45]).map((amt) => (
                   <TouchableOpacity
                     key={amt}
-                    style={[styles.chip, rewardAmount === amt && { backgroundColor: '#DCFCE7', borderColor: '#10B981' }, { flex: 1, alignItems: 'center' }]}
+                    style={[styles.chip, rewardAmount === amt && { backgroundColor: '#DCFCE7' }]}
                     onPress={() => setRewardAmount(amt)}
                   >
                     <Text style={[styles.chipText, rewardAmount === amt && { color: '#047857' }]}>
@@ -539,18 +539,18 @@ export const TasksModal: React.FC<
           </View>
 
           {/* Segmented Filter */}
-          <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 14, padding: 3, gap: 3 }}>
+          <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 12, padding: 3, gap: 3 }}>
             {([
               { id: 'all' as const, label: `All (${tasks.length})` },
-              { id: 'mine' as const, label: `For You / By You (${myTasks.length})` },
+              { id: 'mine' as const, label: `Yours (${myTasks.length})` },
               { id: 'others' as const, label: `Others (${otherTasks.length})` },
             ]).map((f) => (
               <TouchableOpacity
                 key={f.id}
-                style={{ flex: 1, paddingVertical: 7, borderRadius: 11, alignItems: 'center', backgroundColor: filterMode === f.id ? '#FFFFFF' : 'transparent' }}
+                style={{ flex: 1, paddingVertical: 6, borderRadius: 10, alignItems: 'center', backgroundColor: filterMode === f.id ? '#FFFFFF' : 'transparent' }}
                 onPress={() => setFilterMode(f.id)}
               >
-                <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11, color: filterMode === f.id ? '#17203A' : '#64748B' }}>{f.label}</Text>
+                <Text numberOfLines={1} style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: filterMode === f.id ? '#17203A' : '#64748B' }}>{f.label}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -576,12 +576,12 @@ export const TasksModal: React.FC<
                     <View style={{ flex: 1, gap: 3 }}>
                       <Text style={[styles.rowTitle, t.done && styles.taskDoneText]}>{t.title}</Text>
                       <Text style={styles.rowSub}>
-                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime} {t.priority === 'urgent' ? '· 🔥 Urgent' : ''}
+                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime} {t.priority === 'urgent' ? '· Urgent' : ''}
                       </Text>
                       {(t.rewardType === 'allowance' || t.rewardType === 'screen_time') && (t.rewardAmount || 0) > 0 && (
                         <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: t.rewardClaimed ? '#059669' : '#7C3AED' }}>
-                          {t.rewardType === 'allowance' ? `💵 +$${t.rewardAmount} Allowance` : `⏱️ +${t.rewardAmount}m Screen Time`}
-                          {t.rewardClaimed ? ' · GRANTED ✓' : ' · Tap check to approve & grant'}
+                          {t.rewardType === 'allowance' ? `+$${t.rewardAmount} Allowance` : `+${t.rewardAmount}m Screen Time`}
+                          {t.rewardClaimed ? ' · Granted' : ' · Tap check to grant'}
                         </Text>
                       )}
                     </View>
@@ -617,12 +617,12 @@ export const TasksModal: React.FC<
                     <View style={{ flex: 1, gap: 3 }}>
                       <Text style={[styles.rowTitle, t.done && styles.taskDoneText]}>{t.title}</Text>
                       <Text style={styles.rowSub}>
-                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime} {t.priority === 'urgent' ? '· 🔥 Urgent' : ''}
+                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime} {t.priority === 'urgent' ? '· Urgent' : ''}
                       </Text>
                       {(t.rewardType === 'allowance' || t.rewardType === 'screen_time') && (t.rewardAmount || 0) > 0 && (
                         <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: t.rewardClaimed ? '#059669' : '#7C3AED' }}>
-                          {t.rewardType === 'allowance' ? `💵 +$${t.rewardAmount} Allowance` : `⏱️ +${t.rewardAmount}m Screen Time`}
-                          {t.rewardClaimed ? ' · GRANTED ✓' : ' · Tap check to approve & grant'}
+                          {t.rewardType === 'allowance' ? `+$${t.rewardAmount} Allowance` : `+${t.rewardAmount}m Screen Time`}
+                          {t.rewardClaimed ? ' · Granted' : ' · Tap check to grant'}
                         </Text>
                       )}
                     </View>
@@ -723,9 +723,9 @@ const styles = StyleSheet.create({
   miniBarFill: { height: '100%', borderRadius: 3 },
   usageSubText: { fontFamily: 'Nunito-Bold', fontSize: 11.5, color: '#64748B' },
   limitTapText: { fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#2F5FD0' },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 14, backgroundColor: '#F1F5F9' },
+  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, backgroundColor: '#F1F5F9', alignSelf: 'flex-start' },
   chipActive: { backgroundColor: '#2F5FD0' },
-  chipText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' },
+  chipText: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#475569' },
   chipTextActive: { color: '#FFFFFF' },
   fullInput: {
     backgroundColor: '#F8FAFC',

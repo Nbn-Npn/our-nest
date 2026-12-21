@@ -18,6 +18,8 @@ interface MapScreenProps {
   pendingZoneEdit?: GeofenceZone | null;
   pendingAddPlace?: boolean;
   onClearPendingZone?: () => void;
+  pendingQuickAction?: 'sos' | 'walkhome' | null;
+  onClearPendingQuickAction?: () => void;
 }
 
 const ScrollingMarqueeText: React.FC<{
@@ -83,6 +85,8 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
   pendingZoneEdit,
   pendingAddPlace,
   onClearPendingZone,
+  pendingQuickAction,
+  onClearPendingQuickAction,
 }) => {
   const {
     circleId,
@@ -150,6 +154,17 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
       osmRef.current?.setZonePreview(userLat, userLng, 150, '#10B981');
     }
   }, [pendingAddPlace]);
+
+  // Handle widget deep links (SOS / Walk-Home Guard)
+  useEffect(() => {
+    if (pendingQuickAction === 'sos') {
+      setIsSendHelpOpen(true);
+      onClearPendingQuickAction?.();
+    } else if (pendingQuickAction === 'walkhome') {
+      setIsWalkHomeOpen(true);
+      onClearPendingQuickAction?.();
+    }
+  }, [pendingQuickAction]);
 
   // Notify parent to hide bottom nav bar when member detail or zone setup is open
   useEffect(() => {
@@ -354,7 +369,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
             requestLocationPermission().then(() => refreshGpsNow());
           }}
         >
-          <Text style={styles.gpsPermPillText}>📍 Tap to enable Live GPS tracking</Text>
+          <Text style={styles.gpsPermPillText}>Tap to enable Live GPS tracking</Text>
         </TouchableOpacity>
       )}
 
@@ -401,7 +416,10 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
               setIsWalkHomeOpen(true);
             }}
           >
-            <Text style={{ fontSize: 21 }}>🛡️</Text>
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={hasActiveGuard ? '#B45309' : '#17203A'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+              <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <Path d="M9 12l2 2 4-4" />
+            </Svg>
           </TouchableOpacity>
 
           {/* Weather & Hazards Radar Toggle Button */}
@@ -420,7 +438,9 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
               setIsWeatherOpen(true);
             }}
           >
-            <Text style={{ fontSize: 21 }}>⛈️</Text>
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={showRadarOverlay ? '#1D4ED8' : '#17203A'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+              <Path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
+            </Svg>
           </TouchableOpacity>
 
           {/* Layer Button */}

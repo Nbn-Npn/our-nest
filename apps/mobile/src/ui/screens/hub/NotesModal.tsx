@@ -186,9 +186,9 @@ export const NotesModal: React.FC<NotesModalProps> = ({
   };
 
   const shareBadge = (n: FamilyNote) => {
-    if (n.sharedWith.includes('PRIVATE')) return '🔒 Private';
-    if (n.sharedWith.includes('ALL')) return '👨‍👩‍👧‍👦 All Family';
-    return `👥 ${n.sharedWith.join(', ')}`;
+    if (n.sharedWith.includes('PRIVATE')) return 'Private';
+    if (n.sharedWith.includes('ALL')) return 'All Family';
+    return n.sharedWith.join(', ');
   };
 
   const renderCard = (n: FamilyNote) => (
@@ -202,9 +202,11 @@ export const NotesModal: React.FC<NotesModalProps> = ({
         <View style={styles.visPill}>
           <Text style={styles.visText}>{shareBadge(n)}</Text>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <TouchableOpacity onPress={() => handleTogglePin(n.id)}>
-            <Text style={{ fontSize: 16 }}>{n.pinned ? '📌' : '📍'}</Text>
+            <Svg width={16} height={16} viewBox="0 0 24 24" fill={n.pinned ? '#D97706' : 'none'} stroke={n.pinned ? '#D97706' : '#64748B'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+              <Path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+            </Svg>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => handleShareExternal(n)}>
             <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#2F5FD0' }}>Share</Text>
@@ -318,15 +320,15 @@ export const NotesModal: React.FC<NotesModalProps> = ({
               </ScrollView>
 
               <Text style={styles.fieldLabel}>WHO CAN SEE THIS NOTE?</Text>
-              <View style={{ flexDirection: 'row', gap: 6 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {([
-                  { id: 'PRIVATE' as const, label: '🔒 Private' },
-                  { id: 'ALL' as const, label: '👨‍👩‍👧‍👦 All Family' },
-                  { id: 'SPECIFIC' as const, label: '👥 Specific' },
+                  { id: 'PRIVATE' as const, label: 'Private' },
+                  { id: 'ALL' as const, label: 'All Family' },
+                  { id: 'SPECIFIC' as const, label: 'Specific' },
                 ]).map((s) => (
                   <TouchableOpacity
                     key={s.id}
-                    style={[styles.chip, shareScope === s.id && styles.chipActive, { flex: 1, alignItems: 'center' }]}
+                    style={[styles.chip, shareScope === s.id && styles.chipActive]}
                     onPress={() => setShareScope(s.id)}
                   >
                     <Text style={[styles.chipText, shareScope === s.id && styles.chipTextActive]}>{s.label}</Text>
@@ -344,19 +346,19 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                         style={[styles.chip, picked && { backgroundColor: '#10B981', borderColor: '#059669' }]}
                         onPress={() => toggleMember(m)}
                       >
-                        <Text style={[styles.chipText, picked && { color: '#FFFFFF' }]}>{picked ? `✓ ${m}` : m}</Text>
+                        <Text style={[styles.chipText, picked && { color: '#FFFFFF' }]}>{m}</Text>
                       </TouchableOpacity>
                     );
                   })}
                 </View>
               )}
 
-              <View style={{ flexDirection: 'row', gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <TouchableOpacity
                   style={[styles.chip, pinned && { backgroundColor: '#FEF3C7', borderColor: '#F59E0B' }]}
                   onPress={() => setPinned(!pinned)}
                 >
-                  <Text style={styles.chipText}>{pinned ? '📌 Pinned' : '📍 Pin Note'}</Text>
+                  <Text style={styles.chipText}>{pinned ? 'Pinned' : 'Pin Note'}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.primaryBtn, { flex: 1 }]} onPress={handleSave}>
                   <Text style={styles.primaryBtnText}>{editingId ? 'Save Changes' : 'Save Note'}</Text>

@@ -12,7 +12,7 @@ import {
   Image,
   Share,
 } from 'react-native';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -33,7 +33,7 @@ const BUDGET_CATEGORIES = ['Food', 'Transport', 'Household', 'Health', 'Educatio
 const DONUT_COLORS = ['#10B981', '#2F5FD0', '#F59E0B', '#EC4899', '#8B5CF6', '#0EA5E9', '#EF4444', '#64748B'];
 
 /* ============================================================================
- * 3. FAMILY BUDGET MODAL (SVG DONUT CHART, MEMBER SPEND, SEARCH & SHARE)
+ * 3. FAMILY BUDGET MODAL (Hooks safely before early return!)
  * ==========================================================================*/
 export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetData }> = ({
   visible,
@@ -51,55 +51,57 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
   const [searchQuery, setSearchQuery] = useState('');
   const [isAdding, setIsAdding] = useState(false);
 
-  if (!visible) return null;
-
-  const totalSpent = budget.transactions
-    .filter((t) => t.type === 'expense')
-    .reduce((acc, t) => acc + t.amount, 0);
-  const totalIncome = budget.transactions
-    .filter((t) => t.type === 'income')
-    .reduce((acc, t) => acc + t.amount, 0);
-  const totalBudgetPool = Math.max(1, budget.monthlyLimit + totalIncome);
-  const remaining = Math.max(0, budget.monthlyLimit + totalIncome - totalSpent);
-  const pct = Math.min(100, Math.round((totalSpent / Math.max(1, budget.monthlyLimit)) * 100));
+  const transactions = budget?.transactions || [];
+  const monthlyLimit = Number(budget?.monthlyLimit) || 2500;
 
   const categoryEntries = useMemo(() => {
     const map: Record<string, number> = {};
-    budget.transactions
+    transactions
       .filter((t) => t.type === 'expense')
       .forEach((t) => {
         const cat = t.category || 'Other';
-        map[cat] = (map[cat] || 0) + t.amount;
+        map[cat] = (map[cat] || 0) + (Number(t.amount) || 0);
       });
     return Object.entries(map).sort((a, b) => b[1] - a[1]);
-  }, [budget.transactions]);
+  }, [transactions]);
 
   const memberSpendEntries = useMemo(() => {
     const map: Record<string, number> = {};
-    budget.transactions
+    transactions
       .filter((t) => t.type === 'expense')
       .forEach((t) => {
         const m = t.memberName || 'Family';
-        map[m] = (map[m] || 0) + t.amount;
+        map[m] = (map[m] || 0) + (Number(t.amount) || 0);
       });
     return Object.entries(map).sort((a, b) => b[1] - a[1]);
-  }, [budget.transactions]);
+  }, [transactions]);
 
-  const visibleTransactions = budget.transactions.filter((tx) => {
+  if (!visible) return null;
+
+  const totalSpent = transactions
+    .filter((t) => t.type === 'expense')
+    .reduce((acc, t) => acc + (Number(t.amount) || 0), 0);
+  const totalIncome = transactions
+    .filter((t) => t.type === 'income')
+    .reduce((acc, t) => acc + (Number(t.amount) || 0), 0);
+  const totalBudgetPool = Math.max(1, monthlyLimit + totalIncome);
+  const remaining = Math.max(0, monthlyLimit + totalIncome - totalSpent);
+  const pct = Math.min(100, Math.round((totalSpent / Math.max(1, monthlyLimit)) * 100));
+
+  const visibleTransactions = transactions.filter((tx) => {
     if (txFilter !== 'all' && tx.type !== txFilter) return false;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
-      tx.title.toLowerCase().includes(q) ||
-      tx.category.toLowerCase().includes(q) ||
-      tx.memberName.toLowerCase().includes(q)
+      (tx.title || '').toLowerCase().includes(q) ||
+      (tx.category || '').toLowerCase().includes(q) ||
+      (tx.memberName || '').toLowerCase().includes(q)
     );
   });
 
-  // Donut Chart geometry
-  const DONUT_SIZE = 132;
-  const RADIUS = 48;
-  const STROKE = 18;
+  const DONUT_SIZE = 128;
+  const RADIUS = 46;
+  const STROKE = 16;
   const CIRC = 2 * Math.PI * RADIUS;
   let runningOffset = 0;
 
@@ -109,7 +111,7 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
     try {
       await Share.share({
         title: 'OUR NEST Monthly Budget Summary',
-        message: `Monthly Budget Summary\nLimit: $${budget.monthlyLimit.toFixed(2)}\nSpent: $${totalSpent.toFixed(2)}\nExtra Income: $${totalIncome.toFixed(2)}\nRemaining: $${remaining.toFixed(2)}\n\nTop Categories:\n${cats || 'No expenses yet'}\n\n— OUR NEST`,
+        message: `Monthly Budget Summary\nLimit: $${monthlyLimit.toFixed(2)}\nSpent: $${totalSpent.toFixed(2)}\nExtra Income: $${totalIncome.toFixed(2)}\nRemaining: $${remaining.toFixed(2)}\n\nTop Categories:\n${cats || 'No expenses yet'}\n\n— OUR NEST`,
       });
     } catch {}
   };
@@ -119,7 +121,7 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
       title: 'Monthly Budget Limit',
       message: 'Enter new monthly budget target ($):',
       type: 'prompt',
-      inputPlaceholder: String(budget.monthlyLimit),
+      inputPlaceholder: String(monthlyLimit),
       buttons: [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -190,7 +192,10 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
           </View>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#EFF6FF' }]} onPress={handleShareSummary}>
-              <Text style={{ fontSize: 15 }}>↗</Text>
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                <Path d="M16 6l-4-4-4 4M12 2v13" />
+              </Svg>
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.iconCircleBtn, { backgroundColor: '#DCFCE7' }]}
@@ -204,7 +209,6 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
         </View>
 
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
-          {/* Hero Summary + Income vs Expense */}
           <View style={styles.card}>
             <View style={styles.cardHeaderRow}>
               <View>
@@ -212,7 +216,7 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
                 <Text style={styles.bigAmount}>${remaining.toFixed(0)}</Text>
               </View>
               <TouchableOpacity style={styles.limitPill} onPress={handleEditLimit}>
-                <Text style={styles.limitPillText}>Limit: ${budget.monthlyLimit} ✎</Text>
+                <Text style={styles.limitPillText}>Limit: ${monthlyLimit}</Text>
               </TouchableOpacity>
             </View>
 
@@ -228,7 +232,6 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
               />
             </View>
 
-            {/* Income vs Expense Visual Comparison */}
             <View style={styles.compareRow}>
               <View style={[styles.compareBox, { backgroundColor: '#FEF2F2' }]}>
                 <Text style={[styles.compareLabel, { color: '#DC2626' }]}>EXPENSES ({pct}%)</Text>
@@ -247,21 +250,13 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
             </View>
           </View>
 
-          {/* SVG Category Donut Chart Card */}
           {categoryEntries.length > 0 && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Spending Breakdown</Text>
               <View style={styles.donutWrap}>
                 <View style={{ width: DONUT_SIZE, height: DONUT_SIZE, alignItems: 'center', justifyContent: 'center' }}>
                   <Svg width={DONUT_SIZE} height={DONUT_SIZE}>
-                    <Circle
-                      cx={DONUT_SIZE / 2}
-                      cy={DONUT_SIZE / 2}
-                      r={RADIUS}
-                      stroke="#E2E8F0"
-                      strokeWidth={STROKE}
-                      fill="none"
-                    />
+                    <Circle cx={DONUT_SIZE / 2} cy={DONUT_SIZE / 2} r={RADIUS} stroke="#E2E8F0" strokeWidth={STROKE} fill="none" />
                     {categoryEntries.slice(0, 6).map(([catName, catAmt], idx) => {
                       const frac = catAmt / Math.max(0.01, totalSpent);
                       const segLen = frac * CIRC;
@@ -288,7 +283,6 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
                     <Text style={styles.donutCenterVal}>${totalSpent.toFixed(0)}</Text>
                   </View>
                 </View>
-
                 <View style={{ flex: 1, gap: 6 }}>
                   {categoryEntries.slice(0, 6).map(([catName, catAmt], idx) => {
                     const sharePct = Math.round((catAmt / Math.max(0.01, totalSpent)) * 100);
@@ -305,7 +299,6 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
             </View>
           )}
 
-          {/* Member Spend Breakdown */}
           {memberSpendEntries.length > 0 && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Spending by Member</Text>
@@ -329,11 +322,11 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
           {isAdding && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Record Entry</Text>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
+              <View style={styles.chipWrapRow}>
                 {(['expense', 'income'] as const).map((t) => (
                   <TouchableOpacity
                     key={t}
-                    style={[styles.chip, type === t && styles.chipActive, { flex: 1, alignItems: 'center' }]}
+                    style={[styles.chip, type === t && styles.chipActive]}
                     onPress={() => setType(t)}
                   >
                     <Text style={[styles.chipText, type === t && styles.chipTextActive]}>
@@ -375,17 +368,16 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
             </View>
           )}
 
-          {/* Filter & Search */}
           <TextInput
             style={styles.fullInput}
-            placeholder="Search transactions by name, category, or member..."
+            placeholder="Search transactions..."
             placeholderTextColor="#94A3B8"
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
-          <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={styles.chipWrapRow}>
             {([
-              { id: 'all', label: 'All Entries' },
+              { id: 'all', label: 'All' },
               { id: 'expense', label: 'Expenses' },
               { id: 'income', label: 'Income' },
             ] as const).map((f) => (
@@ -427,9 +419,15 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
 };
 
 /* ============================================================================
- * 4. FAMILY DOCUMENTS MODAL (FOLDERS, EXPIRY ALERTS, CAMERA SCAN & PREVIEW)
+ * 4. FAMILY DOCUMENTS MODAL (FOLDERS, EXPIRY, LINE-ART ICONS & PREVIEW)
  * ==========================================================================*/
 const DEFAULT_FOLDERS = ['IDs & Passports', 'Medical & Health', 'Insurance', 'Home & Car', 'School'];
+
+const FolderSvg: React.FC<{ color?: string; size?: number }> = ({ color = '#4F46E5', size = 20 }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+    <Path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+  </Svg>
+);
 
 export const DocumentsModal: React.FC<
   HubModalBaseProps & { documents: FamilyDocument[]; folders?: string[] }
@@ -610,11 +608,10 @@ export const DocumentsModal: React.FC<
             onChangeText={setSearchQuery}
           />
 
-          {/* Breadcrumb / Folders Grid */}
           {selectedFolder ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <TouchableOpacity style={styles.backFolderBtn} onPress={() => setSelectedFolder(null)}>
-                <Text style={styles.backFolderText}>← All Folders</Text>
+                <Text style={styles.backFolderText}>All Folders</Text>
               </TouchableOpacity>
               {!DEFAULT_FOLDERS.includes(selectedFolder) && (
                 <TouchableOpacity onPress={() => handleDeleteFolder(selectedFolder)}>
@@ -625,7 +622,7 @@ export const DocumentsModal: React.FC<
           ) : (
             <View style={{ gap: 8 }}>
               <View style={styles.cardHeaderRow}>
-                <Text style={styles.subLabel}>FOLDERS</Text>
+                <Text style={styles.subLabel}>Folders</Text>
                 <TouchableOpacity onPress={handleCreateFolder}>
                   <Text style={styles.shareLink}>+ New Folder</Text>
                 </TouchableOpacity>
@@ -642,7 +639,7 @@ export const DocumentsModal: React.FC<
                         setSelectedFolder(folderName);
                       }}
                     >
-                      <Text style={{ fontSize: 22 }}>📁</Text>
+                      <FolderSvg size={22} />
                       <Text style={styles.folderName} numberOfLines={1}>{folderName}</Text>
                       <Text style={styles.folderCount}>{count} file{count === 1 ? '' : 's'}</Text>
                     </TouchableOpacity>
@@ -670,7 +667,7 @@ export const DocumentsModal: React.FC<
                     style={[styles.chip, targetFolder === f && styles.chipActive]}
                     onPress={() => setTargetFolder(f)}
                   >
-                    <Text style={[styles.chipText, targetFolder === f && styles.chipTextActive]}>📁 {f}</Text>
+                    <Text style={[styles.chipText, targetFolder === f && styles.chipTextActive]}>{f}</Text>
                   </TouchableOpacity>
                 ))}
               </ScrollView>
@@ -700,12 +697,21 @@ export const DocumentsModal: React.FC<
                 value={notes}
                 onChangeText={setNotes}
               />
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <TouchableOpacity style={[styles.secondaryBtn, { flex: 1 }]} onPress={() => handlePickPhoto(true)}>
-                  <Text style={styles.secondaryBtnText}>📷 Scan</Text>
+              <View style={styles.chipWrapRow}>
+                <TouchableOpacity style={styles.secondaryBtn} onPress={() => handlePickPhoto(true)}>
+                  <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                    <Path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                    <Circle cx="12" cy="13" r="4" />
+                  </Svg>
+                  <Text style={styles.secondaryBtnText}>Scan Camera</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[styles.secondaryBtn, { flex: 1 }]} onPress={() => handlePickPhoto(false)}>
-                  <Text style={styles.secondaryBtnText}>{imageUri ? 'Scan Added ✓' : '🖼 Library'}</Text>
+                <TouchableOpacity style={styles.secondaryBtn} onPress={() => handlePickPhoto(false)}>
+                  <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                    <Rect x="3" y="3" width="18" height="18" rx="2" />
+                    <Circle cx="8.5" cy="8.5" r="1.5" />
+                    <Path d="M21 15l-5-5L5 21" />
+                  </Svg>
+                  <Text style={styles.secondaryBtnText}>{imageUri ? 'Scan Added' : 'Library'}</Text>
                 </TouchableOpacity>
               </View>
               <TouchableOpacity style={styles.primaryBtn} onPress={handleSaveDoc}>
@@ -730,11 +736,11 @@ export const DocumentsModal: React.FC<
                   <View style={styles.cardHeaderRow}>
                     <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                       <View style={styles.docCatPill}>
-                        <Text style={styles.docCatText}>📁 {getDocFolder(doc)}</Text>
+                        <Text style={styles.docCatText}>{getDocFolder(doc)}</Text>
                       </View>
                       {expSoon && (
                         <View style={[styles.docCatPill, { backgroundColor: '#FEE2E2' }]}>
-                          <Text style={[styles.docCatText, { color: '#DC2626' }]}>⚠️ Expiring Soon</Text>
+                          <Text style={[styles.docCatText, { color: '#DC2626' }]}>Expiring Soon</Text>
                         </View>
                       )}
                     </View>
@@ -860,21 +866,25 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#17203A',
   },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 14, backgroundColor: '#F1F5F9' },
+  chipWrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, backgroundColor: '#F1F5F9' },
   chipActive: { backgroundColor: '#2F5FD0' },
-  chipText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' },
+  chipText: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#475569' },
   chipTextActive: { color: '#FFFFFF' },
   primaryBtn: { backgroundColor: '#2F5FD0', borderRadius: 14, paddingVertical: 12, alignItems: 'center' },
   primaryBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 14.5, color: '#FFFFFF' },
   secondaryBtn: {
+    flexDirection: 'row',
+    gap: 6,
     backgroundColor: '#EFF6FF',
-    borderRadius: 14,
-    paddingVertical: 10,
+    borderRadius: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#BFDBFE',
   },
-  secondaryBtnText: { fontFamily: 'Nunito-Bold', fontSize: 13, color: '#2F5FD0' },
+  secondaryBtnText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#2F5FD0' },
   rowCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -916,7 +926,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 12,
     alignItems: 'center',
-    gap: 3,
+    gap: 5,
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },

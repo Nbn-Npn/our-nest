@@ -51,7 +51,7 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
           const esc = t.status === 'ESCALATED';
           slides.push({
             id: `imp-timer-${t.id}`,
-            badge: esc ? '🚨 TIMER ESCALATED' : '🛡️ ACTIVE WALK-HOME',
+            badge: esc ? 'TIMER ESCALATED' : 'ACTIVE WALK-HOME',
             title: `${t.userName} → ${t.destinationName}`,
             subtitle: esc ? 'Missed ETA — tap to view live status' : 'Dynamic transit guard monitoring',
             bg: esc ? '#FEF2F2' : '#FFFBEB',
@@ -65,7 +65,7 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
         .forEach((c) => {
           slides.push({
             id: `imp-elder-${c.id}`,
-            badge: '👵 CHECK-IN OVERDUE',
+            badge: 'CHECK-IN OVERDUE',
             title: `${c.memberName} hasn't checked in yet`,
             subtitle: 'Tap to send a gentle nudge or call',
             bg: '#FEF2F2',
@@ -77,7 +77,7 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
       if (liveWeather?.isSevere && liveWeather.severeAlert) {
         slides.push({
           id: 'imp-weather',
-          badge: `${liveWeather.emoji} WEATHER ALERT`,
+          badge: 'WEATHER ALERT',
           title: `${liveWeather.condition} · ${liveWeather.temperatureC}°C`,
           subtitle: liveWeather.severeAlert,
           bg: '#EFF6FF',
@@ -100,7 +100,7 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
           slides.push({
             id: `imp-task-${t.id}`,
             badge: isForMe
-              ? isUrgent ? '🔥 URGENT FOR YOU' : 'FOR YOU'
+              ? isUrgent ? 'URGENT FOR YOU' : 'FOR YOU'
               : 'ASSIGNED BY YOU',
             title: t.title,
             subtitle: isForMe
@@ -120,7 +120,7 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
         .forEach((evt) => {
           slides.push({
             id: `imp-cal-${evt.id}`,
-            badge: '📅 TODAY',
+            badge: 'TODAY',
             title: evt.title,
             subtitle: `${evt.time} · ${evt.memberName}`,
             bg: '#ECFDF5',
@@ -132,10 +132,10 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
       if (slides.length === 0) {
         slides.push({
           id: 'imp-empty',
-          badge: '✨ ALL CLEAR FOR YOU',
+          badge: 'ALL CLEAR',
           title: 'No urgent alerts or personal tasks right now',
           subtitle: liveWeather
-            ? `${liveWeather.emoji} ${liveWeather.temperatureC}°C ${liveWeather.condition} · Tap to manage your tasks`
+            ? `${liveWeather.temperatureC}°C ${liveWeather.condition} · Tap to manage your tasks`
             : 'Tap + Assign Task to add a reminder for yourself or family',
           bg: '#EFF6FF',
           accent: '#2F5FD0',
