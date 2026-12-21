@@ -12,7 +12,20 @@
           "package_name": "com.guardiannet.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "970547700503-o8bh9u98jqt8sjtdre1veg9dvu9p91i2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.guardiannet.app",
+            "certificate_hash": "5e8f16062ea3cd2c4a0d547876baa6f38cabf625"
+          }
+        },
+        {
+          "client_id": "970547700503-ofld4ihiaos3p02fr4lbsfp00jlg70eh.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDjTKjnJbNUR21r-FkA51uLif9dWM2seLI"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "970547700503-ofld4ihiaos3p02fr4lbsfp00jlg70eh.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

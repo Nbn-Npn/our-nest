@@ -49,7 +49,7 @@ export const firebaseConfig = {
  * in Firebase Console -> Authentication -> Sign-in method -> Google (and adding your
  * Android SHA-1 / SHA-256 fingerprint in Project Settings).
  */
-export const GOOGLE_WEB_CLIENT_ID = '';
+export const GOOGLE_WEB_CLIENT_ID = '970547700503-ofld4ihiaos3p02fr4lbsfp00jlg70eh.apps.googleusercontent.com';
 
 // Singleton App, Auth (with RN AsyncStorage persistence), Firestore & Storage
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
