@@ -26,6 +26,7 @@ import { FamilyHubService } from '../core/FamilyHubService';
 import { OfflineSmsFallback } from '../core/OfflineSmsFallback';
 import { WeatherService, LiveWeatherData } from '../core/WeatherService';
 import { NotificationService } from '../core/NotificationService';
+import { AppBlockerService } from '../core/AppBlockerService';
 import { VoipCallEngine, VoipConnectionState } from '../core/VoipCallEngine';
 import {
   FirebaseService,
@@ -849,6 +850,15 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     telemetry.setOnHubUpdated((payload) => {
       if (payload?.circleId === circleId && payload?.hub) {
         FamilyHubService.getInstance().applyRemoteHubData(circleId, payload.hub).catch(() => {});
+        if (AppBlockerService.isSupported() && Array.isArray(payload.hub.kidAppControls)) {
+          AppBlockerService.getEnforcedKidName().then((enforcedName) => {
+            if (!enforcedName) return;
+            const match = payload.hub.kidAppControls.find(
+              (p: any) => String(p?.kidName || '').toLowerCase() === enforcedName.toLowerCase()
+            );
+            AppBlockerService.syncChildProfileToNative(match || null, Boolean(match)).catch(() => {});
+          }).catch(() => {});
+        }
       }
     });
 
@@ -1213,6 +1223,15 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       unsubHub = FirebaseService.listenHubData(circleId, (remoteHub) => {
         if (remoteHub) {
           FamilyHubService.getInstance().applyRemoteHubData(circleId, remoteHub).catch(() => {});
+          if (AppBlockerService.isSupported() && Array.isArray(remoteHub.kidAppControls)) {
+            AppBlockerService.getEnforcedKidName().then((enforcedName) => {
+              if (!enforcedName) return;
+              const match = remoteHub.kidAppControls.find(
+                (p: any) => String(p?.kidName || '').toLowerCase() === enforcedName.toLowerCase()
+              );
+              AppBlockerService.syncChildProfileToNative(match || null, Boolean(match)).catch(() => {});
+            }).catch(() => {});
+          }
         }
       });
 

@@ -152,6 +152,7 @@ export interface FamilyIceCard {
 export interface KidAppRule {
   id: string;
   name: string;
+  packageName?: string;
   category: 'Social' | 'Video' | 'Games' | 'Education' | 'Browser';
   emoji: string;
   usedMinutesToday: number;

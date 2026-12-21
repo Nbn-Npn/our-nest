@@ -19,15 +19,74 @@ import { db } from './firebase';
 
 export type VoipConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'failed' | 'closed';
 
-const RTC_CONFIG = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun3.l.google.com:19302' },
-  ],
-  iceCandidatePoolSize: 4,
-};
+interface IceServerConfig {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+const DEFAULT_STUN_SERVERS: IceServerConfig[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+];
+
+const OPENRELAY_TURN_FALLBACK: IceServerConfig[] = [
+  {
+    urls: [
+      'turn:openrelay.metered.ca:80',
+      'turn:openrelay.metered.ca:443',
+      'turn:openrelay.metered.ca:443?transport=tcp',
+      'turns:openrelay.metered.ca:443?transport=tcp',
+    ],
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+];
+
+let cachedDynamicIce: { servers: IceServerConfig[]; expiresAt: number } | null = null;
+
+async function resolveIceServers(): Promise<IceServerConfig[]> {
+  const servers: IceServerConfig[] = [...DEFAULT_STUN_SERVERS];
+
+  const envTurnUrl = process.env.EXPO_PUBLIC_TURN_URL?.trim();
+  const envTurnUser = process.env.EXPO_PUBLIC_TURN_USERNAME?.trim();
+  const envTurnCred = process.env.EXPO_PUBLIC_TURN_CREDENTIAL?.trim();
+  if (envTurnUrl && envTurnUser && envTurnCred) {
+    servers.push({
+      urls: envTurnUrl.includes(',')
+        ? envTurnUrl.split(',').map((u: string) => u.trim()).filter(Boolean)
+        : envTurnUrl,
+      username: envTurnUser,
+      credential: envTurnCred,
+    });
+    return servers;
+  }
+
+  const endpoint = process.env.EXPO_PUBLIC_TURN_ENDPOINT?.trim();
+  if (endpoint) {
+    if (cachedDynamicIce && Date.now() < cachedDynamicIce.expiresAt) {
+      return [...servers, ...cachedDynamicIce.servers];
+    }
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3000);
+      const res = await fetch(endpoint, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        const rawList = Array.isArray(data) ? data : Array.isArray(data?.iceServers) ? data.iceServers : [];
+        const valid = rawList.filter((s: any) => s && s.urls);
+        if (valid.length > 0) {
+          cachedDynamicIce = { servers: valid, expiresAt: Date.now() + 10 * 60 * 1000 };
+          return [...servers, ...valid];
+        }
+      }
+    } catch {}
+  }
+
+  return [...servers, ...OPENRELAY_TURN_FALLBACK];
+}
 
 class VoipCallEngineImpl {
   private pc: RTCPeerConnection | null = null;
@@ -36,6 +95,8 @@ class VoipCallEngineImpl {
   private activeCallId: string | null = null;
   private onState: ((s: VoipConnectionState) => void) | null = null;
   private isMuted = false;
+  private iceRestartAttempted = false;
+  private lastOfferSdp = '';
 
   private emit(state: VoipConnectionState) {
     this.onState?.(state);
@@ -63,6 +124,31 @@ class VoipCallEngineImpl {
     return stream as MediaStream;
   }
 
+  private async attemptIceRestart(pc: RTCPeerConnection, circleId: string, callId: string) {
+    if (this.iceRestartAttempted || this.activeCallId !== callId || this.pc !== pc) return;
+    this.iceRestartAttempted = true;
+    this.emit('reconnecting');
+    try {
+      const offer = await pc.createOffer({
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: false,
+        iceRestart: true,
+      } as any);
+      await pc.setLocalDescription(offer);
+      const callRef = doc(db, 'circles', circleId, 'calls', callId);
+      await updateDoc(callRef, {
+        offer: {
+          type: 'offer',
+          sdp: offer.sdp || '',
+          restartedAt: Date.now(),
+        },
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      this.emit('failed');
+    }
+  }
+
   private bindPeerConnectionEvents(
     pc: RTCPeerConnection,
     circleId: string,
@@ -84,18 +170,38 @@ class VoipCallEngineImpl {
 
     (pc as any).addEventListener('connectionstatechange', () => {
       const state = String((pc as any).connectionState || '');
-      if (state === 'connected') this.emit('connected');
-      else if (state === 'connecting') this.emit('connecting');
-      else if (state === 'disconnected') this.emit('reconnecting');
-      else if (state === 'failed') this.emit('failed');
-      else if (state === 'closed') this.emit('closed');
+      if (state === 'connected') {
+        this.iceRestartAttempted = false;
+        this.emit('connected');
+      } else if (state === 'connecting') {
+        this.emit('connecting');
+      } else if (state === 'disconnected') {
+        this.emit('reconnecting');
+      } else if (state === 'failed') {
+        if (role === 'caller' && !this.iceRestartAttempted) {
+          this.attemptIceRestart(pc, circleId, callId);
+        } else {
+          this.emit('failed');
+        }
+      } else if (state === 'closed') {
+        this.emit('closed');
+      }
     });
 
     (pc as any).addEventListener('iceconnectionstatechange', () => {
       const ice = String((pc as any).iceConnectionState || '');
-      if (ice === 'connected' || ice === 'completed') this.emit('connected');
-      else if (ice === 'disconnected') this.emit('reconnecting');
-      else if (ice === 'failed') this.emit('failed');
+      if (ice === 'connected' || ice === 'completed') {
+        this.iceRestartAttempted = false;
+        this.emit('connected');
+      } else if (ice === 'disconnected') {
+        this.emit('reconnecting');
+      } else if (ice === 'failed') {
+        if (role === 'caller' && !this.iceRestartAttempted) {
+          this.attemptIceRestart(pc, circleId, callId);
+        } else {
+          this.emit('failed');
+        }
+      }
     });
   }
 
@@ -107,14 +213,21 @@ class VoipCallEngineImpl {
     await this.endCall();
     this.activeCallId = callId;
     this.isMuted = false;
+    this.iceRestartAttempted = false;
+    this.lastOfferSdp = '';
     this.onState = onStateChange || null;
     this.emit('connecting');
 
+    const iceServers = await resolveIceServers();
     await this.prepareAudioSession(false);
     const stream = await this.acquireLocalAudio();
     this.localStream = stream;
 
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const pc = new RTCPeerConnection({
+      iceServers,
+      iceTransportPolicy: 'all',
+      iceCandidatePoolSize: 4,
+    } as any);
     this.pc = pc;
     stream.getTracks().forEach((track) => pc.addTrack(track, stream));
     this.bindPeerConnectionEvents(pc, circleId, callId, 'caller');
@@ -134,6 +247,7 @@ class VoipCallEngineImpl {
       updatedAt: serverTimestamp(),
     });
 
+    let lastAnswerSdp = '';
     let remoteSet = false;
     const queuedCandidates: any[] = [];
 
@@ -141,12 +255,14 @@ class VoipCallEngineImpl {
       if (!this.pc || this.activeCallId !== callId) return;
       const data = snap.data();
       if (!data) return;
-      if (!remoteSet && data.answer?.sdp) {
-        remoteSet = true;
+      const answerSdp = data.answer?.sdp;
+      if (answerSdp && answerSdp !== lastAnswerSdp) {
+        lastAnswerSdp = answerSdp;
         try {
           await pc.setRemoteDescription(
-            new RTCSessionDescription({ type: 'answer', sdp: data.answer.sdp })
+            new RTCSessionDescription({ type: 'answer', sdp: answerSdp })
           );
+          remoteSet = true;
           while (queuedCandidates.length > 0) {
             const c = queuedCandidates.shift();
             await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
@@ -187,26 +303,32 @@ class VoipCallEngineImpl {
     await this.endCall();
     this.activeCallId = callId;
     this.isMuted = false;
+    this.iceRestartAttempted = false;
+    this.lastOfferSdp = '';
     this.onState = onStateChange || null;
     this.emit('connecting');
 
+    const iceServers = await resolveIceServers();
     await this.prepareAudioSession(false);
     const stream = await this.acquireLocalAudio();
     this.localStream = stream;
 
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const pc = new RTCPeerConnection({
+      iceServers,
+      iceTransportPolicy: 'all',
+      iceCandidatePoolSize: 4,
+    } as any);
     this.pc = pc;
     stream.getTracks().forEach((track) => pc.addTrack(track, stream));
     this.bindPeerConnectionEvents(pc, circleId, callId, 'callee');
 
     const callRef = doc(db, 'circles', circleId, 'calls', callId);
-    let answered = false;
     let remoteSet = false;
     const queuedCandidates: any[] = [];
 
     const processOffer = async (offerSdp: string) => {
-      if (answered || !this.pc || this.activeCallId !== callId) return;
-      answered = true;
+      if (!offerSdp || offerSdp === this.lastOfferSdp || !this.pc || this.activeCallId !== callId) return;
+      this.lastOfferSdp = offerSdp;
       await pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: offerSdp }));
       remoteSet = true;
       while (queuedCandidates.length > 0) {
@@ -219,6 +341,7 @@ class VoipCallEngineImpl {
         answer: {
           type: 'answer',
           sdp: answer.sdp || '',
+          restartedAt: Date.now(),
         },
         status: 'ACCEPTED',
         updatedAt: serverTimestamp(),
@@ -229,15 +352,16 @@ class VoipCallEngineImpl {
     const initialOffer = initialSnap?.data()?.offer?.sdp;
     if (initialOffer) {
       await processOffer(initialOffer);
-    } else {
-      const unsubOffer = onSnapshot(callRef, async (snap) => {
-        const offerSdp = snap.data()?.offer?.sdp;
-        if (offerSdp && !answered) {
-          await processOffer(offerSdp).catch(() => {});
-        }
-      });
-      this.unsubs.push(unsubOffer);
     }
+
+    // Keep listening for updated offers (supports ICE restart recovery from caller)
+    const unsubOffer = onSnapshot(callRef, async (snap) => {
+      const offerSdp = snap.data()?.offer?.sdp;
+      if (offerSdp && offerSdp !== this.lastOfferSdp) {
+        await processOffer(offerSdp).catch(() => {});
+      }
+    });
+    this.unsubs.push(unsubOffer);
 
     const callerCandCol = collection(db, 'circles', circleId, 'calls', callId, 'callerCandidates');
     const unsubCands = onSnapshot(callerCandCol, (snap) => {
@@ -303,6 +427,8 @@ class VoipCallEngineImpl {
 
     this.activeCallId = null;
     this.isMuted = false;
+    this.iceRestartAttempted = false;
+    this.lastOfferSdp = '';
     this.emit('idle');
     this.onState = null;
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   Switch,
   Platform,
   StatusBar,
+  AppState,
 } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
@@ -19,6 +20,12 @@ import {
   FamilyTaskItem,
   FamilyHubService,
 } from '../../../core/FamilyHubService';
+import {
+  AppBlockerService,
+  AppBlockerPermissions,
+  InstalledAppInfo,
+  resolveKnownPackageName,
+} from '../../../core/AppBlockerService';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -50,8 +57,48 @@ export const AppControlModal: React.FC<
   const [newKidName, setNewKidName] = useState('');
   const [isAddingApp, setIsAddingApp] = useState(false);
   const [newAppName, setNewAppName] = useState('');
+  const [newAppPkg, setNewAppPkg] = useState('');
   const [newAppLimit, setNewAppLimit] = useState('30');
   const [newAppCat, setNewAppCat] = useState<KidAppRule['category']>('Games');
+  const [enforcedKidName, setEnforcedKidName] = useState<string | null>(null);
+  const [blockerPerms, setBlockerPerms] = useState<AppBlockerPermissions>({
+    accessibilityEnabled: false,
+    usageStatsEnabled: false,
+    overlayEnabled: false,
+  });
+  const [installedApps, setInstalledApps] = useState<InstalledAppInfo[]>([]);
+  const [syncingUsage, setSyncingUsage] = useState(false);
+  const [usageNotice, setUsageNotice] = useState<string | null>(null);
+
+  const refreshBlockerState = useCallback(async () => {
+    if (!AppBlockerService.isSupported()) return;
+    const [perms, kid] = await Promise.all([
+      AppBlockerService.getPermissionsStatus(),
+      AppBlockerService.getEnforcedKidName(),
+    ]);
+    setBlockerPerms(perms);
+    setEnforcedKidName(kid);
+  }, []);
+
+  useEffect(() => {
+    if (!visible || !AppBlockerService.isSupported()) return;
+    refreshBlockerState();
+    AppBlockerService.getInstalledUserApps().then(setInstalledApps).catch(() => {});
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        refreshBlockerState();
+      }
+    });
+    return () => sub.remove();
+  }, [visible, refreshBlockerState]);
+
+  useEffect(() => {
+    if (!visible || !AppBlockerService.isSupported() || !enforcedKidName) return;
+    const match = profiles.find((p) => p.kidName.toLowerCase() === enforcedKidName.toLowerCase());
+    if (match) {
+      AppBlockerService.syncChildProfileToNative(match, true).catch(() => {});
+    }
+  }, [visible, profiles, enforcedKidName]);
 
   if (!visible) return null;
 
@@ -74,10 +121,10 @@ export const AppControlModal: React.FC<
       bedtimeLockEnabled: true,
       bedtimeWindow: '9:30 PM – 6:30 AM',
       apps: [
-        { id: `app-yt-${Date.now()}`, name: 'YouTube', category: 'Video', emoji: 'YT', usedMinutesToday: 0, dailyLimitMinutes: 45, isAllowed: true },
-        { id: `app-ig-${Date.now()}`, name: 'Instagram', category: 'Social', emoji: 'IG', usedMinutesToday: 0, dailyLimitMinutes: 30, isAllowed: true },
-        { id: `app-gm-${Date.now()}`, name: 'Games', category: 'Games', emoji: 'GM', usedMinutesToday: 0, dailyLimitMinutes: 30, isAllowed: true },
-        { id: `app-br-${Date.now()}`, name: 'Chrome Browser', category: 'Browser', emoji: 'BR', usedMinutesToday: 0, dailyLimitMinutes: 60, isAllowed: true },
+        { id: `app-yt-${Date.now()}`, name: 'YouTube', packageName: 'com.google.android.youtube', category: 'Video', emoji: 'YT', usedMinutesToday: 0, dailyLimitMinutes: 45, isAllowed: true },
+        { id: `app-ig-${Date.now()}`, name: 'Instagram', packageName: 'com.instagram.android', category: 'Social', emoji: 'IG', usedMinutesToday: 0, dailyLimitMinutes: 30, isAllowed: true },
+        { id: `app-gm-${Date.now()}`, name: 'Roblox', packageName: 'com.roblox.client', category: 'Games', emoji: 'GM', usedMinutesToday: 0, dailyLimitMinutes: 30, isAllowed: true },
+        { id: `app-br-${Date.now()}`, name: 'Chrome Browser', packageName: 'com.android.chrome', category: 'Browser', emoji: 'BR', usedMinutesToday: 0, dailyLimitMinutes: 60, isAllowed: true },
         { id: `app-ed-${Date.now()}`, name: 'Education Apps', category: 'Education', emoji: 'ED', usedMinutesToday: 0, dailyLimitMinutes: 0, isAllowed: true },
       ],
     };
@@ -100,11 +147,73 @@ export const AppControlModal: React.FC<
 
   const handleDeleteKidProfile = async (kidName: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (enforcedKidName && enforcedKidName.toLowerCase() === kidName.toLowerCase()) {
+      await AppBlockerService.setEnforcedKidName(null);
+      await AppBlockerService.syncChildProfileToNative(null, false);
+      setEnforcedKidName(null);
+    }
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
       ...prev,
       kidAppControls: (prev.kidAppControls || []).filter((k) => k.kidName !== kidName),
     }));
     setSelectedKid('');
+  };
+
+  const isEnforcedHere =
+    Boolean(activeProfile && enforcedKidName) &&
+    activeProfile!.kidName.toLowerCase() === enforcedKidName!.toLowerCase();
+
+  const handleToggleDeviceEnforcement = async (enabled: boolean) => {
+    if (!activeProfile) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (enabled) {
+      await AppBlockerService.setEnforcedKidName(activeProfile.kidName);
+      setEnforcedKidName(activeProfile.kidName);
+      await AppBlockerService.syncChildProfileToNative(activeProfile, true);
+      setUsageNotice(`Active on this device for ${activeProfile.kidName}. Enable Accessibility Guard below to block apps.`);
+    } else {
+      await AppBlockerService.setEnforcedKidName(null);
+      setEnforcedKidName(null);
+      await AppBlockerService.syncChildProfileToNative(null, false);
+      setUsageNotice('Device enforcement paused on this phone.');
+    }
+  };
+
+  const handleSyncRealUsage = async () => {
+    if (!activeProfile) return;
+    if (!blockerPerms.usageStatsEnabled) {
+      AppBlockerService.openUsageAccessSettings();
+      return;
+    }
+    setSyncingUsage(true);
+    setUsageNotice(null);
+    try {
+      const pkgs = activeProfile.apps
+        .map((a) => a.packageName || resolveKnownPackageName(a.name) || '')
+        .filter(Boolean);
+      const usageMap = await AppBlockerService.getTodayUsageStats(pkgs);
+      let updatedCount = 0;
+      await updateProfile((p) => ({
+        ...p,
+        apps: p.apps.map((a) => {
+          const pkg = a.packageName || resolveKnownPackageName(a.name);
+          if (pkg && typeof usageMap[pkg] === 'number') {
+            updatedCount += 1;
+            return { ...a, packageName: pkg, usedMinutesToday: usageMap[pkg] };
+          }
+          return a;
+        }),
+      }));
+      setUsageNotice(
+        updatedCount > 0
+          ? `Synced real Android usage for ${updatedCount} app${updatedCount === 1 ? '' : 's'}.`
+          : 'No usage recorded today for the mapped package names.'
+      );
+    } catch {
+      setUsageNotice('Could not read Android usage stats.');
+    } finally {
+      setSyncingUsage(false);
+    }
   };
 
   const totalUsedToday = activeProfile
@@ -115,6 +224,14 @@ export const AppControlModal: React.FC<
 
   const updateProfile = async (updater: (p: KidAppControlProfile) => KidAppControlProfile) => {
     if (!activeProfile) return;
+    const nextProfile = updater(activeProfile);
+    if (
+      AppBlockerService.isSupported() &&
+      enforcedKidName &&
+      enforcedKidName.toLowerCase() === nextProfile.kidName.toLowerCase()
+    ) {
+      AppBlockerService.syncChildProfileToNative(nextProfile, true).catch(() => {});
+    }
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
       ...prev,
       kidAppControls: prev.kidAppControls.map((k) =>
@@ -158,12 +275,14 @@ export const AppControlModal: React.FC<
       Education: '📖',
       Browser: '🌐',
     };
+    const resolvedPkg = (newAppPkg.trim() || resolveKnownPackageName(newAppName.trim()) || undefined);
     await updateProfile((p) => ({
       ...p,
       apps: [
         {
           id: `app-${Date.now()}`,
           name: newAppName.trim(),
+          packageName: resolvedPkg,
           category: newAppCat,
           emoji: emojiMap[newAppCat],
           usedMinutesToday: 0,
@@ -174,6 +293,7 @@ export const AppControlModal: React.FC<
       ],
     }));
     setNewAppName('');
+    setNewAppPkg('');
     setIsAddingApp(false);
   };
 
@@ -360,16 +480,163 @@ export const AppControlModal: React.FC<
             </View>
           )}
 
+          {/* Native Android OS App Blocking & Screen Time Enforcement Card */}
+          {activeProfile && (
+            <View style={styles.card}>
+              <View style={styles.cardHeaderRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardTitle}>Android OS Enforcement</Text>
+                  <Text style={styles.usageSubText}>
+                    {AppBlockerService.isSupported()
+                      ? 'Block apps & enforce daily limits system-wide on this phone'
+                      : 'System-wide app blocking is supported on Android child devices.'}
+                  </Text>
+                </View>
+                {AppBlockerService.isSupported() && (
+                  <Switch
+                    value={isEnforcedHere}
+                    onValueChange={handleToggleDeviceEnforcement}
+                    trackColor={{ false: '#CBD5E1', true: '#BFDBFE' }}
+                    thumbColor={isEnforcedHere ? '#2F5FD0' : '#FFFFFF'}
+                  />
+                )}
+              </View>
+
+              {AppBlockerService.isSupported() && (
+                <>
+                  <View style={styles.bedtimeRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.bedtimeTitle}>Accessibility Guard</Text>
+                      <Text style={styles.bedtimeSub}>
+                        {blockerPerms.accessibilityEnabled ? 'Active · Blocking blocked/expired apps' : 'Required to pause blocked apps'}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[
+                        styles.chip,
+                        blockerPerms.accessibilityEnabled
+                          ? { backgroundColor: '#DCFCE7' }
+                          : { backgroundColor: '#EFF6FF' },
+                      ]}
+                      onPress={() => AppBlockerService.openAccessibilitySettings()}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          { color: blockerPerms.accessibilityEnabled ? '#059669' : '#2F5FD0' },
+                        ]}
+                      >
+                        {blockerPerms.accessibilityEnabled ? 'Enabled' : 'Enable'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={styles.bedtimeRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.bedtimeTitle}>Usage Access</Text>
+                      <Text style={styles.bedtimeSub}>
+                        {blockerPerms.usageStatsEnabled ? 'Active · Reading real daily screen time' : 'Required for real screen-time tracking'}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[
+                        styles.chip,
+                        blockerPerms.usageStatsEnabled
+                          ? { backgroundColor: '#DCFCE7' }
+                          : { backgroundColor: '#EFF6FF' },
+                      ]}
+                      onPress={() => AppBlockerService.openUsageAccessSettings()}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          { color: blockerPerms.usageStatsEnabled ? '#059669' : '#2F5FD0' },
+                        ]}
+                      >
+                        {blockerPerms.usageStatsEnabled ? 'Enabled' : 'Enable'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, { backgroundColor: '#F3F7FF', borderWidth: 1, borderColor: '#BFDBFE' }]}
+                    onPress={handleSyncRealUsage}
+                    disabled={syncingUsage}
+                  >
+                    <Text style={[styles.primaryBtnText, { color: '#2F5FD0' }]}>
+                      {syncingUsage
+                        ? 'Syncing Screen Time...'
+                        : blockerPerms.usageStatsEnabled
+                        ? 'Sync Real Screen Time'
+                        : 'Grant Usage Access to Sync'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {usageNotice ? (
+                    <Text style={[styles.usageSubText, { color: '#2F5FD0' }]}>{usageNotice}</Text>
+                  ) : null}
+                </>
+              )}
+            </View>
+          )}
+
           {/* Add Custom App Rule Form */}
           {isAddingApp && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Add App Rule</Text>
+              {installedApps.length > 0 && (
+                <View style={{ gap: 6 }}>
+                  <Text style={styles.subLabel}>Pick from installed apps</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    {installedApps
+                      .filter((ia) => {
+                        const q = newAppName.trim().toLowerCase();
+                        return !q || ia.name.toLowerCase().includes(q) || ia.packageName.toLowerCase().includes(q);
+                      })
+                      .slice(0, 25)
+                      .map((ia) => (
+                        <TouchableOpacity
+                          key={ia.packageName}
+                          style={[
+                            styles.chip,
+                            newAppPkg === ia.packageName && styles.chipActive,
+                          ]}
+                          onPress={() => {
+                            setNewAppName(ia.name);
+                            setNewAppPkg(ia.packageName);
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              newAppPkg === ia.packageName && styles.chipTextActive,
+                            ]}
+                          >
+                            {ia.name}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                  </ScrollView>
+                </View>
+              )}
               <TextInput
                 style={styles.fullInput}
                 placeholder="App name (e.g. Discord, Snapchat)"
                 placeholderTextColor="#94A3B8"
                 value={newAppName}
-                onChangeText={setNewAppName}
+                onChangeText={(txt) => {
+                  setNewAppName(txt);
+                  const guessed = resolveKnownPackageName(txt);
+                  if (guessed && !newAppPkg) setNewAppPkg(guessed);
+                }}
+              />
+              <TextInput
+                style={styles.fullInput}
+                placeholder="Android package (e.g. com.google.android.youtube)"
+                placeholderTextColor="#94A3B8"
+                autoCapitalize="none"
+                value={newAppPkg}
+                onChangeText={setNewAppPkg}
               />
               <TextInput
                 style={styles.fullInput}

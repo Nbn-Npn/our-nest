@@ -2,4 +2,5 @@
   <string name="app_name">OUR NEST</string>
   <string name="expo_splash_screen_resize_mode" translatable="false">contain</string>
   <string name="expo_splash_screen_status_bar_translucent" translatable="false">false</string>
+  <string name="app_blocker_service_description">Enforces parent-configured app blocking, bedtime locks, and daily screen time limits on this child device.</string>
 </resources>

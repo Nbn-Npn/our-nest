@@ -31,6 +31,7 @@ apps/mobile/ios/Pods/
 # Server & Env
 services/server/dist/
 services/server/node_modules/
+functions/node_modules/
 .env
 .env.local
 .firebase/
