@@ -19,6 +19,7 @@ import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useGuardian } from '../../context/GuardianContext';
 import { useAppDialog } from '../components/AppDialog';
+import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 
 const getImagePicker = () => {
   try {
@@ -79,9 +80,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     members,
     activeInviteCode,
     simulateTamperEvent,
+    signOut,
+    deleteAccount,
   } = useGuardian();
 
   const { showDialog } = useAppDialog();
+  const [showPrivacyModal, setShowPrivacyModal] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -778,11 +782,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               style={styles.cardRow}
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                showDialog({
-                  title: 'Privacy & Security Shield',
-                  message: '• End-to-End Encryption: Location coordinates are encrypted with AES-GCM.\n\n• Zero Data Selling: Safe Family never sells your location data or shares driving habits.\n\n• Local On-Device AI: Crash detection runs entirely inside hardware ring buffers on your device.',
-                  type: 'info',
-                });
+                setShowPrivacyModal(true);
               }}
               activeOpacity={0.7}
             >
@@ -942,10 +942,125 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </TouchableOpacity>
           </View>
 
+          {/* Section: Account & Privacy (Play Console Compliant) */}
+          <Text style={styles.sectionHeader}>Account & Privacy</Text>
+          <View style={styles.cardGroup}>
+            <TouchableOpacity
+              style={styles.cardRow}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setShowPrivacyModal(true);
+              }}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.iconCircle, { backgroundColor: '#ECFDF5' }]}>
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <Path d="m9 12 2 2 4-4" />
+                </Svg>
+              </View>
+              <View style={styles.rowTextContainer}>
+                <Text style={styles.rowTitle}>Privacy Policy & Data Safety</Text>
+                <Text style={styles.rowSubtext}>Location, mic & family data transparency</Text>
+              </View>
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                <Path d="m9 5 7 7-7 7" stroke="#4A5372" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
+              </Svg>
+            </TouchableOpacity>
+
+            <View style={styles.rowDivider} />
+
+            <TouchableOpacity
+              style={styles.cardRow}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                showDialog({
+                  title: 'Sign Out',
+                  message: 'Sign out of your OUR NEST account on this device?',
+                  type: 'info',
+                  buttons: [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Sign Out',
+                      style: 'destructive',
+                      onPress: async () => {
+                        onClose();
+                        await signOut().catch(() => {});
+                      },
+                    },
+                  ],
+                });
+              }}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.iconCircle, { backgroundColor: '#F3F7FF' }]}>
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                  <Path d="m16 17 5-5-5-5" />
+                  <Path d="M21 12H9" />
+                </Svg>
+              </View>
+              <View style={styles.rowTextContainer}>
+                <Text style={styles.rowTitle}>Sign Out</Text>
+                <Text style={styles.rowSubtext}>Switch to another family account</Text>
+              </View>
+            </TouchableOpacity>
+
+            <View style={styles.rowDivider} />
+
+            <TouchableOpacity
+              style={styles.cardRow}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                showDialog({
+                  title: 'Delete Account Permanently',
+                  message:
+                    'This will permanently delete your OUR NEST profile, remove you from all family circles, and delete your sign-in account. This cannot be undone.',
+                  type: 'danger',
+                  buttons: [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Delete Account',
+                      style: 'destructive',
+                      onPress: async () => {
+                        try {
+                          await deleteAccount();
+                          onClose();
+                        } catch (err: any) {
+                          const msg = String(err?.code || '').includes('requires-recent-login')
+                            ? 'For security, please sign out and sign back in, then try deleting your account again.'
+                            : err?.message || 'Could not delete account. Please try again.';
+                          showDialog({
+                            title: 'Delete Account Failed',
+                            message: msg,
+                            type: 'danger',
+                          });
+                        }
+                      },
+                    },
+                  ],
+                });
+              }}
+              activeOpacity={0.7}
+            >
+              <View style={[styles.iconCircle, { backgroundColor: '#FEF2F2' }]}>
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M3 6h18" />
+                  <Path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                  <Path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                </Svg>
+              </View>
+              <View style={styles.rowTextContainer}>
+                <Text style={[styles.rowTitle, { color: '#DC2626' }]}>Delete Account</Text>
+                <Text style={styles.rowSubtext}>Permanently remove profile & credentials</Text>
+              </View>
+            </TouchableOpacity>
+          </View>
+
           {/* Bottom Branding */}
           <View style={styles.footerBranding}>
-            <Text style={styles.brandTitle}>Safe Family</Text>
-            <Text style={styles.brandSubtitle}>Version 1.2.0 (Build 105)</Text>
+            <Text style={styles.brandTitle}>OUR NEST</Text>
+            <Text style={styles.brandSubtitle}>Version 1.2.0 (Build 2)</Text>
           </View>
 
           <View style={{ height: 40 }} />
@@ -1149,6 +1264,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </View>
           </View>
         </Modal>
+        <PrivacyPolicyModal visible={showPrivacyModal} onClose={() => setShowPrivacyModal(false)} />
       </View>
   );
 };

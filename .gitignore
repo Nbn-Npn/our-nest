@@ -19,6 +19,8 @@ apps/mobile/android/local.properties
 *.ap_
 *.dex
 *.keystore
+*.jks
+apps/mobile/android/app/my-upload-key.keystore
 !apps/mobile/android/app/debug.keystore
 
 # iOS

@@ -193,6 +193,9 @@ rules_version = '2';
 //      - senderRole: string (optional, max 50 chars)
 //      - text: string (optional, max 2000 chars)
 //      - imageUrl: string (optional, max 1000 chars, null allowed)
+//      - messageType: string (optional, max 20 chars, enum: text | image | voice)
+//      - audioUrl: string (optional, max 700000 chars, null allowed; https/http URL or data:audio/... URI)
+//      - audioDurationSec: number (optional, 0-600)
 //      - avatarColor: string (optional, max 30 chars)
 //      - avatarInitial: string (optional, max 10 chars)
 //      - timestamp: number (optional)
@@ -319,6 +322,23 @@ rules_version = '2';
 //      - createdAt: timestamp (optional, immutable)
 //      - updatedAt: timestamp (optional)
 //
+// 17. Subcollection: member-to-member voice calls
+//    Path: /circles/{circleId}/calls/{callId}
+//    Fields:
+//      - id: string (optional, max 128 chars, immutable)
+//      - circleId: string (optional, matches circleId, immutable)
+//      - callerId: string (required, 1-128 chars, equals request.auth.uid on create, immutable)
+//      - callerName: string (optional, max 100 chars, immutable)
+//      - calleeId: string (required, 1-128 chars, immutable)
+//      - calleeName: string (optional, max 100 chars, immutable)
+//      - callerPhone: string (optional, max 30 chars, null allowed, immutable)
+//      - calleePhone: string (optional, max 30 chars, null allowed, immutable)
+//      - callType: string (required, 'voice', immutable)
+//      - status: string (required, 'RINGING' on create; enum: RINGING | ACCEPTED | DECLINED | ENDED | MISSED)
+//      - timestamp: number (optional)
+//      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -364,6 +384,17 @@ service cloud.firestore {
       return isAuthenticated() &&
         circleExists(circleId) &&
         getCircleData(circleId).createdById == request.auth.uid;
+    }
+
+    // Check if user is the circle creator or a designated organizer
+    function isCircleOrganizer(circleId) {
+      return isAuthenticated() &&
+        circleExists(circleId) && (
+          getCircleData(circleId).createdById == request.auth.uid ||
+          ('organizerIds' in getCircleData(circleId) &&
+           getCircleData(circleId).organizerIds is list &&
+           request.auth.uid in getCircleData(circleId).organizerIds)
+        );
     }
 
     // Check if user is an authenticated member of the circle (via members subcollection, creator, or memberIds list)
@@ -674,8 +705,9 @@ service cloud.firestore {
     function isValidChatMessage(data) {
       let allowedKeys = [
         'id', 'circleId', 'threadId', 'recipientId', 'senderId', 'senderName',
-        'senderRole', 'text', 'imageUrl', 'avatarColor', 'avatarInitial',
-        'timestamp', 'createdAt', 'updatedAt'
+        'senderRole', 'text', 'imageUrl', 'messageType', 'audioUrl',
+        'audioDurationSec', 'avatarColor', 'avatarInitial', 'timestamp',
+        'createdAt', 'updatedAt'
       ];
 
       return data.keys().hasOnly(allowedKeys) &&
@@ -688,6 +720,17 @@ service cloud.firestore {
         (!('senderRole' in data) || (data.senderRole is string && data.senderRole.size() <= 50)) &&
         (!('text' in data) || (data.text is string && data.text.size() <= 2000)) &&
         (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+        (!('messageType' in data) || (data.messageType is string && data.messageType.size() <= 20 && data.messageType in ['text', 'image', 'voice'])) &&
+        (!('audioUrl' in data) || data.audioUrl == null || (
+          data.audioUrl is string &&
+          data.audioUrl.size() <= 700000 && (
+            data.audioUrl.size() == 0 ||
+            (data.audioUrl.size() >= 8 && data.audioUrl[0:8] == 'https://') ||
+            (data.audioUrl.size() >= 7 && data.audioUrl[0:7] == 'http://') ||
+            (data.audioUrl.size() >= 11 && data.audioUrl[0:11] == 'data:audio/')
+          )
+        )) &&
+        (!('audioDurationSec' in data) || (data.audioDurationSec is number && data.audioDurationSec >= 0 && data.audioDurationSec <= 600)) &&
         (!('avatarColor' in data) || (data.avatarColor is string && data.avatarColor.size() <= 30)) &&
         (!('avatarInitial' in data) || (data.avatarInitial is string && data.avatarInitial.size() <= 10)) &&
         (!('timestamp' in data) || data.timestamp is number) &&
@@ -876,6 +919,37 @@ service cloud.firestore {
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    // Domain Validator: Circle Voice Call Document (/circles/{circleId}/calls/{callId})
+    function isValidCall(data, circleId) {
+      let allowedKeys = [
+        'id', 'circleId', 'callerId', 'callerName', 'calleeId', 'calleeName',
+        'callerPhone', 'calleePhone', 'callType', 'status',
+        'timestamp', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.callerId is string && data.callerId.size() > 0 && data.callerId.size() <= 128 &&
+        data.calleeId is string && data.calleeId.size() > 0 && data.calleeId.size() <= 128 &&
+        data.callType == 'voice' &&
+        data.status in ['RINGING', 'ACCEPTED', 'DECLINED', 'ENDED', 'MISSED'] &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId == circleId)) &&
+        (!('callerName' in data) || (data.callerName is string && data.callerName.size() <= 100)) &&
+        (!('calleeName' in data) || (data.calleeName is string && data.calleeName.size() <= 100)) &&
+        (!('callerPhone' in data) || data.callerPhone == null || (data.callerPhone is string && data.callerPhone.size() <= 30)) &&
+        (!('calleePhone' in data) || data.calleePhone == null || (data.calleePhone is string && data.calleePhone.size() <= 30)) &&
+        (!('timestamp' in data) || data.timestamp is number) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Validate allowed state transitions for circle calls
+    function isValidCallStatusTransition(prevStatus, nextStatus) {
+      return nextStatus == prevStatus ||
+        (prevStatus == 'RINGING' && nextStatus in ['ACCEPTED', 'DECLINED', 'ENDED', 'MISSED']) ||
+        (prevStatus == 'ACCEPTED' && nextStatus == 'ENDED');
+    }
+
     // ===============================================================
     // Collection 1: Users
     // Path: /users/{userId}
@@ -974,10 +1048,9 @@ service cloud.firestore {
           areImmutableFieldsUnchanged(['id', 'createdAt', 'circleId', 'userId', 'user_id']) &&
           (isCircleCreator(circleId) || areImmutableFieldsUnchanged(['isOrganizer']));
 
-        // Delete: The member leaving or the circle creator removing them
-        allow delete: if isAuthenticated() && (
-          request.auth.uid == memberId ||
-          isCircleCreator(circleId)
+        // Delete: The member leaving / deleting their own account, or the circle creator removing them
+        allow delete: if isOwner(memberId) || (
+          isAuthenticated() && isCircleCreator(circleId)
         );
       }
 
@@ -1230,6 +1303,36 @@ service cloud.firestore {
 
         // Delete: Verified circle member
         allow delete: if isMemberOfCircle(circleId);
+      }
+
+      // =============================================================
+      // Subcollection 17: Member-to-Member Voice Calls
+      // Path: /circles/{circleId}/calls/{callId}
+      // =============================================================
+      match /calls/{callId} {
+        // Read: Authenticated circle members only (get and list)
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Authenticated circle member initiating a voice call as caller
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidCall(request.resource.data, circleId) &&
+          request.resource.data.callerId == request.auth.uid &&
+          request.resource.data.status == 'RINGING';
+
+        // Update: Caller or callee within the circle; immutable metadata; valid status transition
+        allow update: if isMemberOfCircle(circleId) &&
+          (resource.data.callerId == request.auth.uid || resource.data.calleeId == request.auth.uid) &&
+          isValidCall(request.resource.data, circleId) &&
+          areImmutableFieldsUnchanged(['id', 'callerId', 'calleeId', 'circleId', 'callType', 'createdAt', 'callerName', 'calleeName', 'callerPhone', 'calleePhone']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'timestamp']) &&
+          isValidCallStatusTransition(resource.data.status, request.resource.data.status);
+
+        // Delete: Caller or callee (within circle), or circle organizer
+        allow delete: if isAuthenticated() && (
+          (isMemberOfCircle(circleId) &&
+           (resource.data.callerId == request.auth.uid || resource.data.calleeId == request.auth.uid)) ||
+          isCircleOrganizer(circleId)
+        );
       }
     }
 

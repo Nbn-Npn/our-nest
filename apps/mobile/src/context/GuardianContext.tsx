@@ -28,6 +28,7 @@ import { WeatherService, LiveWeatherData } from '../core/WeatherService';
 import {
   FirebaseService,
   CloudAlert,
+  CloudCallSession,
   CloudChatMessage,
   UserCircleItem,
 } from '../core/firebase';
@@ -119,9 +120,33 @@ export interface GuardianContextValue {
   dismissAlert: (alertId: string) => void;
   publishAlert: (alert: Omit<CloudAlert, 'id'>) => Promise<void>;
 
+  // Real-time Auth & Account
+  authUser: { uid: string; email: string | null; displayName: string | null } | null;
+  authLoading: boolean;
+  needsCircleSetup: boolean;
+  signUpWithEmail: (params: { name: string; email: string; password: string; role: string; phone?: string; avatarColor?: string }) => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
+  signOut: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
+
+  // In-App Voice Call Signaling
+  activeCall: CloudCallSession | null;
+  startMemberCall: (member: CircleMember) => Promise<void>;
+  acceptIncomingCall: () => Promise<void>;
+  declineIncomingCall: () => Promise<void>;
+  endActiveCall: () => Promise<void>;
+
   // Real-time Chat
   messages: CloudChatMessage[];
-  sendMessage: (text: string, imageUrl?: string, threadId?: string, recipientId?: string) => Promise<void>;
+  sendMessage: (
+    text: string,
+    imageUrl?: string,
+    threadId?: string,
+    recipientId?: string,
+    media?: { messageType?: 'text' | 'image' | 'voice'; audioUrl?: string; audioDurationSec?: number }
+  ) => Promise<void>;
   clearMessages: (threadId?: string) => Promise<void>;
 
   // Travel Timeline
@@ -472,8 +497,11 @@ function normalizeServerMessage(m: any, circleId: string): CloudChatMessage {
     recipientId: m.recipientId || undefined,
     avatarColor: m.avatarColor || m.sender?.avatarColor,
     avatarInitial: m.avatarInitial || m.sender?.initial,
+    messageType: m.messageType || (m.audioUrl ? 'voice' : m.imageUrl ? 'image' : 'text'),
     text: m.text || '',
     imageUrl: m.imageUrl || undefined,
+    audioUrl: m.audioUrl || undefined,
+    audioDurationSec: typeof m.audioDurationSec === 'number' ? m.audioDurationSec : undefined,
     timestamp: ts,
   };
 }
@@ -502,34 +530,46 @@ function normalizeServerGeofence(g: any): GeofenceZone {
 }
 
 export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [deviceId, setDeviceId] = useState('00000000-0000-4000-8000-000000000001');
-  const [circleId, setCircleId] = useState('circle-family-1');
-  const [circleName, setCircleName] = useState('Our Family');
-  const [activeInviteCode, setActiveInviteCode] = useState('SAFE-8921');
+  const [authUser, setAuthUser] = useState<{ uid: string; email: string | null; displayName: string | null } | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [circlesResolved, setCirclesResolved] = useState(false);
+
+  const [deviceId, setDeviceId] = useState('');
+  const [circleId, setCircleId] = useState('');
+  const [circleName, setCircleName] = useState('');
+  const [activeInviteCode, setActiveInviteCode] = useState('');
   const [userRole] = useState<UserRole>(UserRole.PARENT);
   const [currentMotionState, setCurrentMotionState] = useState<MotionState>(MotionState.STATIONARY);
   const [currentLocation, setCurrentLocation] = useState<DeviceLocationPing | null>(null);
   const [telemetryLatencyMs, setTelemetryLatencyMs] = useState<number>(45);
 
-  const [members, setMembers] = useState<CircleMember[]>(DEFAULT_MEMBERS);
-  const [geofences, setGeofences] = useState<GeofenceZone[]>(DEFAULT_GEOFENCES);
-  const [devices, setDevices] = useState<ConnectedDeviceItem[]>(DEFAULT_DEVICES);
+  const [members, setMembers] = useState<CircleMember[]>([]);
+  const [geofences, setGeofences] = useState<GeofenceZone[]>([]);
+  const [devices, setDevices] = useState<ConnectedDeviceItem[]>([]);
 
-  const geofencesRef = useRef<GeofenceZone[]>(DEFAULT_GEOFENCES);
+  const geofencesRef = useRef<GeofenceZone[]>([]);
   geofencesRef.current = geofences;
 
-  const [userCircles, setUserCircles] = useState<UserCircleItem[]>([
-    { id: 'circle-family-1', name: 'Our Family', memberCount: 4, description: 'Primary circle · Family network', inviteCode: 'SAFE-8921', role: 'Mom' },
-  ]);
+  const [userCircles, setUserCircles] = useState<UserCircleItem[]>([]);
   const [alerts, setAlerts] = useState<CloudAlert[]>([]);
   const [messages, setMessages] = useState<CloudChatMessage[]>([]);
+  const [activeCall, setActiveCall] = useState<CloudCallSession | null>(null);
   const dismissedAlertIdsRef = useRef<Set<string>>(new Set());
 
   const [latestTrip, setLatestTrip] = useState<any | null>(null);
   const [activeTrip, setActiveTrip] = useState<LiveDrivingTrip | null>(null);
 
-  const [userProfile, setUserProfile] = useState<UserProfile>(DEFAULT_USER_PROFILE);
-  const userProfileRef = useRef<UserProfile>(DEFAULT_USER_PROFILE);
+  const emptyProfile: UserProfile = {
+    name: '',
+    phone: '',
+    email: '',
+    role: 'Parent',
+    avatarColor: '#2F5FD0',
+    initial: 'M',
+    statusText: 'Active now',
+  };
+  const [userProfile, setUserProfile] = useState<UserProfile>(emptyProfile);
+  const userProfileRef = useRef<UserProfile>(emptyProfile);
   userProfileRef.current = userProfile;
 
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -627,35 +667,113 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     } catch {}
   };
 
-  // Load persisted state on startup
+  // Firebase Auth Session Listener — single source of truth for real user identity & circles
+  useEffect(() => {
+    let unsubUserCircles: (() => void) | null = null;
+
+    const unsubAuth = FirebaseService.onAuthStateChanged(async (fbUser) => {
+      if (unsubUserCircles) {
+        unsubUserCircles();
+        unsubUserCircles = null;
+      }
+
+      if (!fbUser) {
+        setAuthUser(null);
+        setDeviceId('');
+        setCircleId('');
+        setCircleName('');
+        setActiveInviteCode('');
+        setMembers([]);
+        setGeofences([]);
+        setDevices([]);
+        setUserCircles([]);
+        setAlerts([]);
+        setMessages([]);
+        setActiveCall(null);
+        setUserProfile(emptyProfile);
+        userProfileRef.current = emptyProfile;
+        setCirclesResolved(true);
+        setAuthLoading(false);
+        return;
+      }
+
+      setAuthUser({
+        uid: fbUser.uid,
+        email: fbUser.email,
+        displayName: fbUser.displayName,
+      });
+      setDeviceId(fbUser.uid);
+
+      // Load real user profile from Firestore (/users/{uid})
+      const cloudProfile = await FirebaseService.getUserProfile(fbUser.uid).catch(() => null);
+      const nextName = cloudProfile?.name || fbUser.displayName || (fbUser.email ? fbUser.email.split('@')[0] : 'Member');
+      const loadedProfile: UserProfile = {
+        name: nextName,
+        phone: cloudProfile?.phone || fbUser.phoneNumber || '',
+        email: cloudProfile?.email || fbUser.email || '',
+        role: cloudProfile?.role || 'Parent',
+        avatarColor: cloudProfile?.avatarColor || '#2F5FD0',
+        initial: cloudProfile?.initial || nextName.charAt(0).toUpperCase(),
+        statusText: cloudProfile?.statusText || 'Active now',
+        avatar_url: cloudProfile?.avatarUrl || fbUser.photoURL || undefined,
+        birthday: cloudProfile?.birthday || undefined,
+      };
+      setUserProfile(loadedProfile);
+      userProfileRef.current = loadedProfile;
+      AsyncStorage.setItem('@safefamily_user_profile', JSON.stringify(loadedProfile)).catch(() => {});
+
+      const savedCircleId = await AsyncStorage.getItem(`@safefamily_active_circle_id_${fbUser.uid}`).catch(() => null);
+
+      unsubUserCircles = FirebaseService.listenUserCircles(fbUser.uid, (cloudCircles) => {
+        setUserCircles(cloudCircles);
+        setCirclesResolved(true);
+        if (cloudCircles.length === 0) {
+          setCircleId('');
+          setCircleName('');
+          setActiveInviteCode('');
+          return;
+        }
+        setCircleId((prevCid) => {
+          const stillMember = prevCid && cloudCircles.some((c) => c.id === prevCid);
+          if (stillMember) {
+            const match = cloudCircles.find((c) => c.id === prevCid)!;
+            setCircleName(match.name);
+            if (match.inviteCode) setActiveInviteCode(match.inviteCode);
+            return prevCid;
+          }
+          const preferred = (savedCircleId && cloudCircles.find((c) => c.id === savedCircleId)) || cloudCircles[0];
+          setCircleName(preferred.name);
+          setActiveInviteCode(preferred.inviteCode || '');
+          AsyncStorage.setItem(`@safefamily_active_circle_id_${fbUser.uid}`, preferred.id).catch(() => {});
+          return preferred.id;
+        });
+      });
+
+      setAuthLoading(false);
+    });
+
+    return () => {
+      unsubAuth();
+      if (unsubUserCircles) unsubUserCircles();
+    };
+  }, []);
+
+  // Load persisted non-account settings on startup
   useEffect(() => {
     (async () => {
       try {
         const [
-          storedProfile,
           storedSettings,
           storedGhost,
-          storedCircleId,
-          storedCircleName,
-          storedInviteCode,
           storedTrip,
-          storedGeofences,
-          storedDevices,
           storedDismissed,
         ] = await Promise.all([
-          AsyncStorage.getItem('@safefamily_user_profile'),
           AsyncStorage.getItem('@safefamily_app_settings'),
           AsyncStorage.getItem('@safefamily_ghost_mode'),
-          AsyncStorage.getItem('@safefamily_active_circle_id'),
-          AsyncStorage.getItem('@safefamily_active_circle_name'),
-          AsyncStorage.getItem('@safefamily_active_invite_code'),
           AsyncStorage.getItem('@safefamily_latest_user_trip'),
-          AsyncStorage.getItem('@safefamily_saved_geofences'),
-          AsyncStorage.getItem('@safefamily_saved_devices'),
           AsyncStorage.getItem('@safefamily_dismissed_alerts'),
         ]);
 
-        if (storedProfile) setUserProfile(JSON.parse(storedProfile));
         if (storedSettings) setSettings(JSON.parse(storedSettings));
         if (storedGhost) {
           const parsedGhost: GhostModeSettings = JSON.parse(storedGhost);
@@ -665,18 +783,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           }
           setGhostModeState(parsedGhost);
         }
-        if (storedCircleId) setCircleId(storedCircleId);
-        if (storedCircleName) setCircleName(storedCircleName);
-        if (storedInviteCode) setActiveInviteCode(storedInviteCode);
         if (storedTrip) setLatestTrip(JSON.parse(storedTrip));
-        if (storedGeofences) {
-          const parsed = JSON.parse(storedGeofences);
-          if (Array.isArray(parsed) && parsed.length > 0) setGeofences(parsed);
-        }
-        if (storedDevices) {
-          const parsed = JSON.parse(storedDevices);
-          if (Array.isArray(parsed) && parsed.length > 0) setDevices(parsed);
-        }
         if (storedDismissed) {
           const arr = JSON.parse(storedDismissed);
           if (Array.isArray(arr)) dismissedAlertIdsRef.current = new Set(arr);
@@ -685,7 +792,6 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         const { status } = await Location.getForegroundPermissionsAsync();
         setLocationPermission(status === 'granted' ? 'granted' : 'denied');
 
-        // Restore last known real GPS ping & cached weather for instant cold-start display
         AsyncStorage.getItem('@safefamily_last_gps_ping').then((raw) => {
           if (raw) {
             try {
@@ -794,8 +900,10 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     Linking.openSettings();
   };
 
-  // Main real-time subsystem effect
+  // Main real-time subsystem effect (runs only when signed in AND inside a real circle)
   useEffect(() => {
+    if (!deviceId || !circleId) return;
+
     const wsBase = ApiConfig.getWsUrl();
     const httpBase = ApiConfig.getBaseUrl();
 
@@ -1124,95 +1232,116 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       });
 
     // Firebase Cloud Real-Time Synchronization
+    let unsubMembers: (() => void) | null = null;
     let unsubLocations: (() => void) | null = null;
     let unsubGeofences: (() => void) | null = null;
     let unsubAlerts: (() => void) | null = null;
     let unsubMessages: (() => void) | null = null;
-    let unsubUserCircles: (() => void) | null = null;
     let unsubHub: (() => void) | null = null;
     let unsubDevices: (() => void) | null = null;
+    let unsubCalls: (() => void) | null = null;
 
-    (async () => {
-      try {
-        const authUser = await FirebaseService.ensureAuthenticated();
-        if (authUser?.uid && authUser.uid !== deviceId) {
-          setDeviceId(authUser.uid);
-          return; // Effect will re-run with authenticated UID
-        }
+    try {
+      const prof = userProfileRef.current;
+      FirebaseService.syncUserProfile(deviceId, {
+        name: prof.name,
+        phone: prof.phone,
+        email: prof.email,
+        role: prof.role,
+        birthday: prof.birthday,
+        avatarColor: prof.avatarColor,
+        avatarUrl: prof.avatar_url,
+        initial: prof.initial,
+      }).catch(() => {});
 
-        const prof = userProfileRef.current;
-        FirebaseService.syncUserProfile(authUser.uid, {
-          name: prof.name,
-          phone: prof.phone,
-          email: prof.email,
-          role: prof.role,
-          birthday: prof.birthday,
-          avatarColor: prof.avatarColor,
-          avatarUrl: prof.avatar_url,
-          initial: prof.initial,
-        }).catch(() => {});
-
-        unsubLocations = FirebaseService.listenCircleLocations(circleId, (cloudMembers) => {
-          if (cloudMembers.length > 0) {
-            setMembers((prev) => {
-              const updated = [...prev];
-              cloudMembers.forEach((cm) => {
-                if (cm.user_id === authUser.uid) return;
-                const idx = updated.findIndex((m) => m.user_id === cm.user_id);
-                if (idx >= 0) {
-                  updated[idx] = { ...updated[idx], ...cm, last_location: cm.last_location || updated[idx].last_location };
-                } else {
-                  updated.push(cm);
-                }
-              });
-              return updated;
+      unsubMembers = FirebaseService.listenCircleMembers(circleId, (cloudMembers) => {
+        setMembers((prev) => {
+          const map = new Map<string, CircleMember>();
+          prev.forEach((m) => {
+            if (m.user_id !== deviceId) map.set(m.user_id, m);
+          });
+          cloudMembers.forEach((cm) => {
+            if (cm.user_id === deviceId) return;
+            const existing = map.get(cm.user_id);
+            map.set(cm.user_id, {
+              ...(existing || {}),
+              ...cm,
+              name: cm.name || existing?.name || 'Family Member',
+              phone_number: cm.phone_number || existing?.phone_number || '',
+              last_location: existing?.last_location || cm.last_location,
             });
-          }
+          });
+          return Array.from(map.values());
         });
+      });
 
-        unsubGeofences = FirebaseService.listenGeofences(circleId, (cloudZones) => {
-          if (cloudZones.length > 0) {
-            setGeofences(cloudZones);
-          }
+      unsubLocations = FirebaseService.listenCircleLocations(circleId, (cloudLocMembers) => {
+        setMembers((prev) => {
+          const map = new Map<string, CircleMember>();
+          prev.forEach((m) => {
+            if (m.user_id !== deviceId) map.set(m.user_id, m);
+          });
+          cloudLocMembers.forEach((cm) => {
+            if (cm.user_id === deviceId) return;
+            const existing = map.get(cm.user_id);
+            map.set(cm.user_id, {
+              ...(existing || {}),
+              ...cm,
+              phone_number: existing?.phone_number || cm.phone_number || '',
+              email: existing?.email || cm.email || '',
+              last_location: cm.last_location || existing?.last_location,
+            });
+          });
+          return Array.from(map.values());
         });
+      });
 
-        unsubAlerts = FirebaseService.listenCircleAlerts(circleId, (cloudAlerts) => {
-          if (cloudAlerts.length > 0) {
-            mergeAlerts(cloudAlerts);
-          }
-        });
+      unsubGeofences = FirebaseService.listenGeofences(circleId, (cloudZones) => {
+        setGeofences(cloudZones);
+      });
 
-        unsubMessages = FirebaseService.listenCircleMessages(circleId, (cloudMsgs) => {
-          if (cloudMsgs.length > 0) {
-            mergeMessages(cloudMsgs);
-          }
-        });
+      unsubAlerts = FirebaseService.listenCircleAlerts(circleId, (cloudAlerts) => {
+        if (cloudAlerts.length > 0) {
+          mergeAlerts(cloudAlerts);
+        }
+      });
 
-        unsubUserCircles = FirebaseService.listenUserCircles(authUser.uid, (cloudCircles) => {
-          if (cloudCircles.length > 0) {
-            setUserCircles(cloudCircles);
-            const active = cloudCircles.find((c) => c.id === circleId);
-            if (active?.inviteCode) {
-              setActiveInviteCode(active.inviteCode);
+      unsubMessages = FirebaseService.listenCircleMessages(circleId, (cloudMsgs) => {
+        setMessages(cloudMsgs);
+      });
+
+      unsubHub = FirebaseService.listenHubData(circleId, (remoteHub) => {
+        if (remoteHub) {
+          FamilyHubService.getInstance().applyRemoteHubData(circleId, remoteHub).catch(() => {});
+        }
+      });
+
+      unsubDevices = FirebaseService.listenDevices(circleId, (cloudDevs) => {
+        setDevices(cloudDevs as ConnectedDeviceItem[]);
+      });
+
+      unsubCalls = FirebaseService.listenCircleCalls(circleId, (cloudCalls) => {
+        const now = Date.now();
+        // Surface the newest active RINGING/ACCEPTED call involving this user (within last 2 min for RINGING)
+        const live = cloudCalls.find(
+          (c) =>
+            (c.callerId === deviceId || c.calleeId === deviceId) &&
+            (c.status === 'ACCEPTED' || (c.status === 'RINGING' && now - (c.timestamp || 0) < 120000))
+        );
+        setActiveCall((prev) => {
+          if (live) return live;
+          if (prev) {
+            const matched = cloudCalls.find((c) => c.id === prev.id);
+            if (matched && matched.status !== 'RINGING' && matched.status !== 'ACCEPTED') {
+              return null;
             }
           }
+          return null;
         });
-
-        unsubHub = FirebaseService.listenHubData(circleId, (remoteHub) => {
-          if (remoteHub) {
-            FamilyHubService.getInstance().applyRemoteHubData(circleId, remoteHub).catch(() => {});
-          }
-        });
-
-        unsubDevices = FirebaseService.listenDevices(circleId, (cloudDevs) => {
-          if (cloudDevs.length > 0) {
-            setDevices(cloudDevs as ConnectedDeviceItem[]);
-          }
-        });
-      } catch (e) {
-        console.log('[GuardianContext] Firebase sync setup error:', e);
-      }
-    })();
+      });
+    } catch (e) {
+      console.log('[GuardianContext] Firebase sync setup error:', e);
+    }
 
     // 2. TravelTrackingService — SINGLE source of truth for driving trips & route breadcrumbs
     const travelService = TravelTrackingService.getInstance();
@@ -1355,11 +1484,8 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         { isGhost: effectivePrivacyMode !== 'exact', ghostRadiusMeters: currentGhost.diameterMeters }
       ).catch(() => {});
 
-      // Seed initial home once on brand new installs
-      if (!hasAdaptedToUserLocation && ping.latitude && ping.longitude) {
-        hasAdaptedToUserLocation = true;
-        FirebaseService.seedDummyCloudData(circleId, ping.latitude, ping.longitude).catch(() => {});
-      }
+      // Do not auto-seed dummy geofences for real authenticated users
+      hasAdaptedToUserLocation = true;
 
       // Live Geofence Evaluation (respecting settings.notifyPlaces) with 25m hysteresis
       const activeGeofences = geofencesRef.current;
@@ -1574,13 +1700,14 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     return () => {
       unsubTripChange();
       unsubTripFinalized();
+      if (unsubMembers) unsubMembers();
       if (unsubLocations) unsubLocations();
       if (unsubGeofences) unsubGeofences();
       if (unsubAlerts) unsubAlerts();
       if (unsubMessages) unsubMessages();
-      if (unsubUserCircles) unsubUserCircles();
       if (unsubHub) unsubHub();
       if (unsubDevices) unsubDevices();
+      if (unsubCalls) unsubCalls();
       telemetry.disconnect();
       rtc.disconnectSignaling();
       locEngine.stopTracking();
@@ -1592,49 +1719,156 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     };
   }, [deviceId, circleId]);
 
+  // Auth & Account Actions
+  const signUpWithEmail = async (params: {
+    name: string;
+    email: string;
+    password: string;
+    role: string;
+    phone?: string;
+    avatarColor?: string;
+  }) => {
+    setCirclesResolved(false);
+    await FirebaseService.signUpWithEmail(params);
+  };
+
+  const signInWithEmail = async (email: string, password: string) => {
+    setCirclesResolved(false);
+    await FirebaseService.signInWithEmail(email, password);
+  };
+
+  const sendPasswordReset = async (email: string) => {
+    await FirebaseService.sendPasswordReset(email);
+  };
+
+  const signInWithGoogle = async () => {
+    throw new Error('Google Sign-In requires enabling the Google provider and Web Client ID in Firebase Console.');
+  };
+
+  const signOut = async () => {
+    await FirebaseService.signOutUser();
+    setCirclesResolved(false);
+    setActiveCall(null);
+    await AsyncStorage.multiRemove([
+      '@safefamily_user_profile',
+      '@safefamily_active_circle_id',
+      '@safefamily_active_circle_name',
+      '@safefamily_active_invite_code',
+      '@safefamily_saved_geofences',
+      '@safefamily_saved_devices',
+    ]).catch(() => {});
+  };
+
+  const deleteAccount = async () => {
+    const cids = userCircles.map((c) => c.id);
+    if (circleId && !cids.includes(circleId)) cids.push(circleId);
+    await FirebaseService.deleteCurrentAccount(cids);
+    await AsyncStorage.multiRemove([
+      '@safefamily_user_profile',
+      '@safefamily_active_circle_id',
+      '@safefamily_active_circle_name',
+      '@safefamily_active_invite_code',
+      '@safefamily_saved_geofences',
+      '@safefamily_saved_devices',
+      '@safefamily_dismissed_alerts',
+      ...(deviceId ? [`@safefamily_active_circle_id_${deviceId}`] : []),
+    ]).catch(() => {});
+  };
+
+  // Member-to-Member Call Signaling Actions
+  const startMemberCall = async (member: CircleMember) => {
+    if (!circleId || !deviceId) throw new Error('Join a family circle first to call members.');
+    const session = await FirebaseService.startCall(circleId, {
+      callerId: deviceId,
+      callerName: userProfileRef.current.name || 'Member',
+      calleeId: member.user_id,
+      calleeName: member.name || 'Family Member',
+      callerPhone: userProfileRef.current.phone || undefined,
+      calleePhone: member.phone_number || undefined,
+    });
+    setActiveCall(session);
+  };
+
+  const acceptIncomingCall = async () => {
+    if (!activeCall || !circleId) return;
+    setActiveCall({ ...activeCall, status: 'ACCEPTED' });
+    await FirebaseService.updateCallStatus(circleId, activeCall.id, 'ACCEPTED');
+  };
+
+  const declineIncomingCall = async () => {
+    if (!activeCall || !circleId) return;
+    const callId = activeCall.id;
+    setActiveCall(null);
+    await FirebaseService.updateCallStatus(circleId, callId, 'DECLINED');
+  };
+
+  const endActiveCall = async () => {
+    if (!activeCall || !circleId) return;
+    const callId = activeCall.id;
+    setActiveCall(null);
+    await FirebaseService.updateCallStatus(circleId, callId, 'ENDED');
+  };
+
   // Circle CRUD Actions
   const switchCircle = async (newCircleId: string, newCircleName: string, inviteCode?: string) => {
     setCircleId(newCircleId);
     setCircleName(newCircleName);
+    setMembers([]);
+    setMessages([]);
+    setAlerts([]);
+    setGeofences([]);
+    setDevices([]);
     if (inviteCode) {
       setActiveInviteCode(inviteCode);
       await AsyncStorage.setItem('@safefamily_active_invite_code', inviteCode);
+    }
+    if (deviceId) {
+      await AsyncStorage.setItem(`@safefamily_active_circle_id_${deviceId}`, newCircleId);
     }
     await AsyncStorage.setItem('@safefamily_active_circle_id', newCircleId);
     await AsyncStorage.setItem('@safefamily_active_circle_name', newCircleName);
   };
 
   const createCircle = async (name: string) => {
+    if (!deviceId) throw new Error('Please sign in first.');
     const trimmed = name.trim() || 'Our Family';
     let serverRes: any = null;
     try {
       serverRes = await ApiService.createCircle(trimmed, deviceId, userProfileRef.current.role, userProfileRef.current.name);
     } catch {}
 
-    let fbRes: any = null;
-    try {
-      fbRes = await FirebaseService.createCircle(
-        trimmed,
-        deviceId,
-        userProfileRef.current.role,
-        serverRes?.circle?.inviteCode
-      );
-    } catch {}
+    const prof = userProfileRef.current;
+    const fbRes = await FirebaseService.createCircle(
+      trimmed,
+      deviceId,
+      prof.role,
+      serverRes?.circle?.inviteCode,
+      {
+        name: prof.name,
+        email: prof.email,
+        phone: prof.phone,
+        avatarColor: prof.avatarColor,
+        avatarUrl: prof.avatar_url,
+        initial: prof.initial,
+      }
+    );
 
-    const finalId = fbRes?.circleId || serverRes?.circle?.id || `circle-${Date.now()}`;
-    const finalCode = fbRes?.inviteCode || serverRes?.circle?.inviteCode || 'SAFE-8921';
-    const finalName = fbRes?.name || serverRes?.circle?.name || trimmed;
+    const finalId = fbRes.circleId;
+    const finalCode = fbRes.inviteCode;
+    const finalName = fbRes.name;
 
     setCircleId(finalId);
     setCircleName(finalName);
     setActiveInviteCode(finalCode);
+    setCirclesResolved(true);
     setUserCircles((prev) => {
       if (prev.some((c) => c.id === finalId)) return prev;
       return [
-        { id: finalId, name: finalName, memberCount: 1, description: `Family Network · ${userProfileRef.current.role}`, inviteCode: finalCode, role: userProfileRef.current.role },
+        { id: finalId, name: finalName, memberCount: 1, description: `Family Network · ${prof.role}`, inviteCode: finalCode, role: prof.role },
         ...prev,
       ];
     });
+    await AsyncStorage.setItem(`@safefamily_active_circle_id_${deviceId}`, finalId);
     await AsyncStorage.setItem('@safefamily_active_circle_id', finalId);
     await AsyncStorage.setItem('@safefamily_active_circle_name', finalName);
     await AsyncStorage.setItem('@safefamily_active_invite_code', finalCode);
@@ -1642,30 +1876,44 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   };
 
   const joinCircle = async (inviteCode: string) => {
+    if (!deviceId) throw new Error('Please sign in first.');
     const code = inviteCode.trim().toUpperCase();
+    const prof = userProfileRef.current;
     let result: { circleId: string; name: string; inviteCode: string } | null = null;
     let lastError: any = null;
 
     try {
-      const serverRes = await ApiService.joinCircle(code, deviceId, userProfileRef.current.role, userProfileRef.current.name);
-      if (serverRes?.circle?.id) {
-        result = {
-          circleId: serverRes.circle.id,
-          name: serverRes.circle.name,
-          inviteCode: serverRes.circle.inviteCode || code,
-        };
-      }
+      const fbRes = await FirebaseService.joinCircleByCode(
+        code,
+        deviceId,
+        prof.role,
+        prof.name,
+        {
+          email: prof.email,
+          phone: prof.phone,
+          avatarColor: prof.avatarColor,
+          avatarUrl: prof.avatar_url,
+          initial: prof.initial,
+        }
+      );
+      if (fbRes?.circleId) result = fbRes;
     } catch (e) {
       lastError = e;
     }
 
-    try {
-      const fbRes = await FirebaseService.joinCircleByCode(code, deviceId, userProfileRef.current.role, userProfileRef.current.name);
-      if (fbRes?.circleId && !result) {
-        result = fbRes;
+    if (!result) {
+      try {
+        const serverRes = await ApiService.joinCircle(code, deviceId, prof.role, prof.name);
+        if (serverRes?.circle?.id) {
+          result = {
+            circleId: serverRes.circle.id,
+            name: serverRes.circle.name,
+            inviteCode: serverRes.circle.inviteCode || code,
+          };
+        }
+      } catch (e) {
+        if (!lastError) lastError = e;
       }
-    } catch (e) {
-      if (!lastError) lastError = e;
     }
 
     if (!result) {
@@ -1675,13 +1923,15 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     setCircleId(result.circleId);
     setCircleName(result.name);
     setActiveInviteCode(result.inviteCode);
+    setCirclesResolved(true);
     setUserCircles((prev) => {
       if (prev.some((c) => c.id === result!.circleId)) return prev;
       return [
-        { id: result!.circleId, name: result!.name, memberCount: 2, description: `Family Network · ${userProfileRef.current.role}`, inviteCode: result!.inviteCode, role: userProfileRef.current.role },
+        { id: result!.circleId, name: result!.name, memberCount: 2, description: `Family Network · ${prof.role}`, inviteCode: result!.inviteCode, role: prof.role },
         ...prev,
       ];
     });
+    await AsyncStorage.setItem(`@safefamily_active_circle_id_${deviceId}`, result.circleId);
     await AsyncStorage.setItem('@safefamily_active_circle_id', result.circleId);
     await AsyncStorage.setItem('@safefamily_active_circle_name', result.name);
     await AsyncStorage.setItem('@safefamily_active_invite_code', result.inviteCode);
@@ -1706,15 +1956,24 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       ApiService.deleteCircle(oldCircleId, deviceId).catch(() => {}),
       FirebaseService.deleteCircle(oldCircleId, deviceId).catch(() => {}),
     ]);
-    setUserCircles((prev) => prev.filter((c) => c.id !== oldCircleId));
-    const fallbackId = 'circle-family-1';
-    const fallbackName = 'Our Family';
-    setCircleId(fallbackId);
-    setCircleName(fallbackName);
-    setActiveInviteCode('SAFE-8921');
-    await AsyncStorage.setItem('@safefamily_active_circle_id', fallbackId);
-    await AsyncStorage.setItem('@safefamily_active_circle_name', fallbackName);
-    await AsyncStorage.setItem('@safefamily_active_invite_code', 'SAFE-8921');
+    const remaining = userCircles.filter((c) => c.id !== oldCircleId);
+    setUserCircles(remaining);
+    if (remaining.length > 0) {
+      const next = remaining[0];
+      setCircleId(next.id);
+      setCircleName(next.name);
+      setActiveInviteCode(next.inviteCode || '');
+      if (deviceId) await AsyncStorage.setItem(`@safefamily_active_circle_id_${deviceId}`, next.id);
+    } else {
+      setCircleId('');
+      setCircleName('');
+      setActiveInviteCode('');
+      setMembers([]);
+      setGeofences([]);
+      setDevices([]);
+      setMessages([]);
+      setAlerts([]);
+    }
   };
 
   // Alert Actions
@@ -1755,17 +2014,60 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     text: string,
     imageUrl?: string,
     threadId: string = 'group',
-    recipientId?: string
+    recipientId?: string,
+    media?: { messageType?: 'text' | 'image' | 'voice'; audioUrl?: string; audioDurationSec?: number }
   ) => {
-    if (!text?.trim() && !imageUrl) return;
-    const cleanText = (text || (imageUrl ? '📷 Photo' : '')).trim();
+    if (!circleId || !deviceId) throw new Error('Join a family circle before sending messages.');
+    if (!text?.trim() && !imageUrl && !media?.audioUrl) return;
+    const messageType: 'text' | 'image' | 'voice' =
+      media?.messageType || (media?.audioUrl ? 'voice' : imageUrl ? 'image' : 'text');
+    const cleanText = (text || (messageType === 'voice' ? 'Voice note' : imageUrl ? 'Photo' : '')).trim();
     const prof = userProfileRef.current;
 
     const optimistic: CloudChatMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       circleId,
       senderId: deviceId,
-      senderName: prof.name,
+      senderName: prof.name || 'Member',
+      senderRole: prof.role,
+      threadId,
+      recipientId,
+      avatarColor: prof.avatarColor,
+      avatarInitial: prof.initial,
+      messageType,
+      text: cleanText,
+      imageUrl,
+      audioUrl: media?.audioUrl,
+      audioDurationSec: media?.audioDurationSec,
+      timestamp: Date.now(),
+    };
+    mergeMessages([optimistic]);
+
+    // Firebase Firestore is the authoritative real-time backend for chat
+    const fbMsgId = await FirebaseService.sendChatMessage(circleId, {
+      senderId: deviceId,
+      senderName: prof.name || 'Member',
+      senderRole: prof.role,
+      threadId,
+      recipientId,
+      avatarColor: prof.avatarColor,
+      avatarInitial: prof.initial,
+      messageType,
+      text: cleanText,
+      imageUrl,
+      audioUrl: media?.audioUrl,
+      audioDurationSec: media?.audioDurationSec,
+    });
+    if (fbMsgId && fbMsgId !== optimistic.id) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === optimistic.id ? { ...m, id: fbMsgId } : m))
+      );
+    }
+
+    // Mirror to REST API best-effort (never blocks or breaks chat)
+    ApiService.sendMessage(circleId, {
+      senderId: deviceId,
+      senderName: prof.name || 'Member',
       senderRole: prof.role,
       threadId,
       recipientId,
@@ -1773,34 +2075,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       avatarInitial: prof.initial,
       text: cleanText,
       imageUrl,
-      timestamp: Date.now(),
-    };
-    mergeMessages([optimistic]);
-
-    await Promise.all([
-      FirebaseService.sendChatMessage(circleId, {
-        senderId: deviceId,
-        senderName: prof.name,
-        senderRole: prof.role,
-        threadId,
-        recipientId,
-        avatarColor: prof.avatarColor,
-        avatarInitial: prof.initial,
-        text: cleanText,
-        imageUrl,
-      }).catch(() => {}),
-      ApiService.sendMessage(circleId, {
-        senderId: deviceId,
-        senderName: prof.name,
-        senderRole: prof.role,
-        threadId,
-        recipientId,
-        avatarColor: prof.avatarColor,
-        avatarInitial: prof.initial,
-        text: cleanText,
-        imageUrl,
-      }).catch(() => {}),
-    ]);
+    }).catch(() => {});
   };
 
   const clearMessages = async (threadId?: string) => {
@@ -2495,8 +2770,24 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     } catch {}
   };
 
+  const needsCircleSetup = Boolean(authUser && circlesResolved && userCircles.length === 0 && !circleId);
+
   const contextValue = useMemo(
     () => ({
+      authUser,
+      authLoading,
+      needsCircleSetup,
+      signUpWithEmail,
+      signInWithEmail,
+      sendPasswordReset,
+      signInWithGoogle,
+      signOut,
+      deleteAccount,
+      activeCall,
+      startMemberCall,
+      acceptIncomingCall,
+      declineIncomingCall,
+      endActiveCall,
       deviceId,
       circleId,
       circleName,
@@ -2584,6 +2875,10 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       sendDeviceTelemetry,
     }),
     [
+      authUser,
+      authLoading,
+      needsCircleSetup,
+      activeCall,
       deviceId,
       circleId,
       circleName,

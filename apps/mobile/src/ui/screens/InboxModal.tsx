@@ -13,13 +13,15 @@ import {
   Switch,
   Image,
   ActivityIndicator,
+  Linking,
 } from 'react-native';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
+import { Audio } from 'expo-av';
 import { useAppDialog } from '../components/AppDialog';
 import { useGuardian } from '../../context/GuardianContext';
-import { FirebaseService } from '../../core/firebase';
+import { FirebaseService, getDmThreadId } from '../../core/firebase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 interface InboxModalProps {
@@ -33,8 +35,11 @@ interface ChatMessage {
   senderName: string;
   senderInitial: string;
   avatarColor: string;
+  messageType?: 'text' | 'image' | 'voice';
   text: string;
   imageUrl?: string;
+  audioUrl?: string;
+  audioDurationSec?: number;
   timestamp: string;
   isMe: boolean;
 }
@@ -43,6 +48,8 @@ interface ChatThread {
   id: string;
   name: string;
   isGroup: boolean;
+  peerUserId?: string;
+  peerPhone?: string;
   memberCount?: number;
   initial: string;
   avatarColor: string;
@@ -51,161 +58,20 @@ interface ChatThread {
   messages: ChatMessage[];
 }
 
-const INITIAL_CHATS: ChatThread[] = [
-  {
-    id: 'chat-group-family',
-    name: 'Our Family Group',
-    isGroup: true,
-    memberCount: 4,
-    initial: '👨‍👩‍👧‍👦',
-    avatarColor: '#2F5FD0',
-    statusText: '4 members · All online',
-    unreadCount: 2,
-    messages: [
-      {
-        id: 'm-g-1',
-        senderId: 'dad',
-        senderName: 'Dad',
-        senderInitial: 'D',
-        avatarColor: '#8B5CF6',
-        text: 'Morning everyone! Drive safe on the freeway today.',
-        timestamp: '7:40 AM',
-        isMe: false,
-      },
-      {
-        id: 'm-g-2',
-        senderId: 'me',
-        senderName: 'YOU',
-        senderInitial: 'YOU',
-        avatarColor: '#2F5FD0',
-        text: 'Just checked in at home. Maya, did you remember your track shoes?',
-        timestamp: '8:05 AM',
-        isMe: true,
-      },
-      {
-        id: 'm-g-3',
-        senderId: 'maya',
-        senderName: 'Maya',
-        senderInitial: 'M',
-        avatarColor: '#2F5FD0',
-        text: 'Yes mom, they are in my locker! School finishes at 3:15 today!',
-        timestamp: '12:10 PM',
-        isMe: false,
-      },
-    ],
-  },
-  {
-    id: 'chat-maya',
-    name: 'Maya',
-    isGroup: false,
-    initial: 'M',
-    avatarColor: '#2F5FD0',
-    statusText: 'Active now · Lincoln High School',
-    unreadCount: 1,
-    messages: [
-      {
-        id: 'm-m-1',
-        senderId: 'maya',
-        senderName: 'Maya',
-        senderInitial: 'M',
-        avatarColor: '#2F5FD0',
-        text: 'Hey mom, I arrived safely at high school!',
-        timestamp: '8:12 AM',
-        isMe: false,
-      },
-      {
-        id: 'm-m-2',
-        senderId: 'me',
-        senderName: 'YOU',
-        senderInitial: 'YOU',
-        avatarColor: '#2F5FD0',
-        text: 'Have a wonderful day sweetheart! Let me know when track practice starts.',
-        timestamp: '8:15 AM',
-        isMe: true,
-      },
-      {
-        id: 'm-m-3',
-        senderId: 'maya',
-        senderName: 'Maya',
-        senderInitial: 'M',
-        avatarColor: '#2F5FD0',
-        text: 'Hey, can you pick me up after track practice today around 4:30?',
-        timestamp: '11:45 AM',
-        isMe: false,
-      },
-    ],
-  },
-  {
-    id: 'chat-sam',
-    name: 'Sam',
-    isGroup: false,
-    initial: 'S',
-    avatarColor: '#F59E0B',
-    statusText: 'Active now · Driving (24 mph)',
-    unreadCount: 0,
-    messages: [
-      {
-        id: 'm-s-1',
-        senderId: 'me',
-        senderName: 'YOU',
-        senderInitial: 'YOU',
-        avatarColor: '#2F5FD0',
-        text: 'Sam, please drive carefully on Oak Street.',
-        timestamp: '9:50 AM',
-        isMe: true,
-      },
-      {
-        id: 'm-s-2',
-        senderId: 'sam',
-        senderName: 'Sam',
-        senderInitial: 'S',
-        avatarColor: '#F59E0B',
-        text: 'Understood mom! Heading to the library now with friends.',
-        timestamp: '10:20 AM',
-        isMe: false,
-      },
-    ],
-  },
-  {
-    id: 'chat-dad',
-    name: 'Dad',
-    isGroup: false,
-    initial: 'D',
-    avatarColor: '#8B5CF6',
-    statusText: 'Away · At Office',
-    unreadCount: 0,
-    messages: [
-      {
-        id: 'm-d-1',
-        senderId: 'dad',
-        senderName: 'Dad',
-        senderInitial: 'D',
-        avatarColor: '#8B5CF6',
-        text: "I'll grab groceries on the way home 👍",
-        timestamp: '9:15 AM',
-        isMe: false,
-      },
-      {
-        id: 'm-d-2',
-        senderId: 'me',
-        senderName: 'YOU',
-        senderInitial: 'YOU',
-        avatarColor: '#2F5FD0',
-        text: 'Thank you! Grab some fresh fruit too please.',
-        timestamp: '9:20 AM',
-        isMe: true,
-      },
-    ],
-  },
+const SUGGESTED_REPLIES = [
+  'On my way',
+  'Where are you?',
+  'Love you',
+  'Call me when free',
+  'Safe and sound',
 ];
 
-const SUGGESTED_REPLIES = [
-  'On my way! 🚗',
-  'Where are you?',
-  'Love you! ❤️',
-  'Call me when free 📞',
-  'Safe and sound 👍',
-];
+function formatDurationSec(sec: number): string {
+  const safe = Math.max(0, Math.round(sec || 0));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
 
 export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
   const { showDialog } = useAppDialog();
@@ -218,13 +84,37 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
     clearMessages: clearLiveMessages,
     userProfile,
     circleName,
+    startMemberCall,
   } = useGuardian();
 
-  const [chats, setChats] = useState<ChatThread[]>(INITIAL_CHATS);
+  const [chats, setChats] = useState<ChatThread[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [inputText, setInputText] = useState('');
   const [showChatSettings, setShowChatSettings] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
+
+  // Voice Note Recording & Playback state (ALL hooks before early return)
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [isSendingVoice, setIsSendingVoice] = useState(false);
+  const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
+  const recordingRef = useRef<Audio.Recording | null>(null);
+  const recordingTimerRef = useRef<any>(null);
+  const soundRef = useRef<Audio.Sound | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+      if (recordingRef.current) {
+        recordingRef.current.stopAndUnloadAsync().catch(() => {});
+        recordingRef.current = null;
+      }
+      if (soundRef.current) {
+        soundRef.current.unloadAsync().catch(() => {});
+        soundRef.current = null;
+      }
+    };
+  }, []);
 
   const formatMsgTime = (rawTs: any): string => {
     const num =
@@ -241,24 +131,23 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
     return `${hours}:${minutes} ${ampm}`;
   };
 
-  // Build real threads dynamically from active circle members + real-time messages
+  // Build real threads dynamically from active circle members + real-time Firebase messages
   useEffect(() => {
     const mapCloudMsg = (m: any): ChatMessage => {
-      const isMe =
-        m.senderId === deviceId ||
-        m.senderId === 'me' ||
-        m.senderName === 'YOU' ||
-        m.senderName === userProfile?.name;
+      const isMe = m.senderId === deviceId;
       return {
         id: m.id,
         senderId: m.senderId,
-        senderName: isMe ? 'YOU' : m.senderName,
+        senderName: isMe ? 'YOU' : (m.senderName || 'Member'),
         senderInitial:
           m.avatarInitial ||
           (isMe ? (userProfile?.initial || 'M') : (m.senderName || 'M').charAt(0).toUpperCase()),
         avatarColor: m.avatarColor || (isMe ? (userProfile?.avatarColor || '#2F5FD0') : '#2F5FD0'),
-        text: m.text,
+        messageType: m.messageType || (m.audioUrl ? 'voice' : m.imageUrl ? 'image' : 'text'),
+        text: m.text || '',
         imageUrl: m.imageUrl,
+        audioUrl: m.audioUrl,
+        audioDurationSec: typeof m.audioDurationSec === 'number' ? m.audioDurationSec : undefined,
         timestamp: formatMsgTime(m.timestamp || m.createdAt),
         isMe,
       };
@@ -270,30 +159,39 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
 
     const groupThread: ChatThread = {
       id: 'group',
-      name: circleName ? `${circleName} Group` : 'Our Family Group',
+      name: circleName ? `${circleName} Group` : 'Family Group Chat',
       isGroup: true,
       memberCount: members.length + 1,
-      initial: '👨‍👩‍👧‍👦',
+      initial: 'G',
       avatarColor: '#2F5FD0',
-      statusText: `${members.length + 1} members · Active`,
+      statusText: `${members.length + 1} ${members.length === 0 ? 'member' : 'members'} · Firebase Live`,
       unreadCount: 0,
       messages: groupMsgs,
     };
 
     const directThreads: ChatThread[] = members
-      .filter((m) => m.user_id !== deviceId && m.name !== 'YOU')
+      .filter((m) => m.user_id && m.user_id !== deviceId)
       .map((m) => {
-        const threadId = `dm_${m.user_id}`;
+        const canonicalId = getDmThreadId(deviceId || 'me', m.user_id);
+        const legacyIdA = `dm_${m.user_id}`;
+        const legacyIdB = `dm_${deviceId}`;
         const threadMsgs = (liveCircleMessages || [])
-          .filter((msg) => msg.threadId === threadId)
+          .filter(
+            (msg) =>
+              msg.threadId === canonicalId ||
+              (msg.threadId === legacyIdA && (msg.senderId === deviceId || msg.senderId === m.user_id)) ||
+              (msg.threadId === legacyIdB && (msg.senderId === m.user_id || msg.recipientId === m.user_id))
+          )
           .map(mapCloudMsg);
         return {
-          id: threadId,
+          id: canonicalId,
+          peerUserId: m.user_id,
+          peerPhone: m.phone_number || undefined,
           name: m.name,
           isGroup: false,
-          initial: m.avatar_initial || m.name.charAt(0).toUpperCase(),
+          initial: m.avatar_initial || (m.name || 'M').charAt(0).toUpperCase(),
           avatarColor: m.color || '#2F5FD0',
-          statusText: m.status_text || m.location_name || 'Online',
+          statusText: m.status_text || m.location_name || 'In Circle',
           unreadCount: 0,
           messages: threadMsgs,
         };
@@ -426,7 +324,12 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
         const localUri = result.assets[0].uri;
         setIsUploadingImage(true);
 
-        const targetCircleId = circleId || 'circle-family-1';
+        const targetCircleId = circleId;
+        if (!targetCircleId) {
+          setIsUploadingImage(false);
+          showDialog({ title: 'No Active Circle', message: 'Create or join a circle first.', type: 'warning' });
+          return;
+        }
         const cloudUrl = await FirebaseService.uploadChatImage(targetCircleId, localUri);
 
         await handleSendMessage(undefined, cloudUrl);
@@ -434,8 +337,180 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
       }
     } catch (err: any) {
       setIsUploadingImage(false);
-      console.log('Error picking/uploading chat image:', err);
+      showDialog({
+        title: 'Photo Upload Failed',
+        message: err?.message || 'Could not send photo. Please try again.',
+        type: 'danger',
+      });
     }
+  };
+
+  const handleStartVoiceRecording = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      const perm = await Audio.requestPermissionsAsync();
+      if (!perm.granted) {
+        showDialog({
+          title: 'Microphone Permission Needed',
+          message: 'Allow microphone access to record and send voice notes in family chat.',
+          type: 'warning',
+        });
+        return;
+      }
+      await Audio.setAudioModeAsync({
+        allowsRecordingIOS: true,
+        playsInSilentModeIOS: true,
+      });
+      const { recording } = await Audio.Recording.createAsync(
+        Audio.RecordingOptionsPresets.LOW_QUALITY
+      );
+      recordingRef.current = recording;
+      setRecordingSec(0);
+      setIsRecording(true);
+      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = setInterval(() => {
+        setRecordingSec((s) => s + 1);
+      }, 1000);
+    } catch (err: any) {
+      setIsRecording(false);
+      showDialog({
+        title: 'Could Not Start Recording',
+        message: err?.message || 'Please check microphone permissions and try again.',
+        type: 'danger',
+      });
+    }
+  };
+
+  const handleCancelVoiceRecording = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (recordingRef.current) {
+      await recordingRef.current.stopAndUnloadAsync().catch(() => {});
+      recordingRef.current = null;
+    }
+    setIsRecording(false);
+    setRecordingSec(0);
+  };
+
+  const handleSendVoiceNote = async () => {
+    if (!recordingRef.current || !activeChatId || !circleId) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    const duration = Math.max(1, recordingSec);
+    setIsRecording(false);
+    setRecordingSec(0);
+    setIsSendingVoice(true);
+
+    try {
+      const rec = recordingRef.current;
+      recordingRef.current = null;
+      await rec.stopAndUnloadAsync();
+      const uri = rec.getURI();
+      await Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true });
+      if (!uri) throw new Error('No audio recorded.');
+
+      const audioUrl = await FirebaseService.uploadChatAudio(circleId, uri);
+      const targetChat = chats.find((c) => c.id === activeChatId);
+      const threadId = targetChat?.isGroup ? 'group' : (targetChat?.id || 'group');
+      const recipientId = targetChat?.isGroup ? undefined : targetChat?.peerUserId;
+
+      await sendLiveMessage('Voice note', undefined, threadId, recipientId, {
+        messageType: 'voice',
+        audioUrl,
+        audioDurationSec: duration,
+      });
+      setTimeout(() => {
+        chatScrollRef.current?.scrollToEnd({ animated: true });
+      }, 150);
+    } catch (err: any) {
+      showDialog({
+        title: 'Voice Note Failed',
+        message: err?.message || 'Could not send voice note. Please try again.',
+        type: 'danger',
+      });
+    } finally {
+      setIsSendingVoice(false);
+    }
+  };
+
+  const handleTogglePlayVoice = async (msg: ChatMessage) => {
+    if (!msg.audioUrl) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    try {
+      if (playingMessageId === msg.id && soundRef.current) {
+        await soundRef.current.stopAsync().catch(() => {});
+        await soundRef.current.unloadAsync().catch(() => {});
+        soundRef.current = null;
+        setPlayingMessageId(null);
+        return;
+      }
+      if (soundRef.current) {
+        await soundRef.current.unloadAsync().catch(() => {});
+        soundRef.current = null;
+      }
+      await Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true });
+      const { sound } = await Audio.Sound.createAsync(
+        { uri: msg.audioUrl },
+        { shouldPlay: true }
+      );
+      soundRef.current = sound;
+      setPlayingMessageId(msg.id);
+      sound.setOnPlaybackStatusUpdate((status: any) => {
+        if (status?.didJustFinish) {
+          setPlayingMessageId(null);
+          sound.unloadAsync().catch(() => {});
+          if (soundRef.current === sound) soundRef.current = null;
+        }
+      });
+    } catch (err: any) {
+      setPlayingMessageId(null);
+      showDialog({
+        title: 'Playback Error',
+        message: err?.message || 'Could not play this voice note.',
+        type: 'warning',
+      });
+    }
+  };
+
+  const handleCallPeer = () => {
+    if (!currentChat || currentChat.isGroup || !currentChat.peerUserId) return;
+    const peerMember = members.find((m) => m.user_id === currentChat.peerUserId);
+    if (!peerMember) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+
+    const buttons: any[] = [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'In-App Call',
+        onPress: async () => {
+          try {
+            await startMemberCall(peerMember);
+          } catch (err: any) {
+            showDialog({ title: 'Call Failed', message: err?.message || 'Could not place call.', type: 'danger' });
+          }
+        },
+      },
+    ];
+    if (peerMember.phone_number) {
+      buttons.push({
+        text: 'Phone Dial',
+        onPress: () => Linking.openURL(`tel:${peerMember.phone_number}`).catch(() => {}),
+      });
+    }
+    showDialog({
+      title: `Call ${peerMember.name}`,
+      message: peerMember.phone_number
+        ? `Choose how you want to reach ${peerMember.name}:`
+        : `Start an in-app OUR NEST voice call with ${peerMember.name}?`,
+      type: 'info',
+      buttons,
+    });
   };
 
   const handleSendMessage = async (textToSend?: string, imageUrl?: string) => {
@@ -447,13 +522,18 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
 
     const targetChat = chats.find((c) => c.id === activeChatId);
     const threadId = targetChat?.isGroup ? 'group' : (targetChat?.id || 'group');
-    const recipientId = targetChat?.isGroup ? undefined : targetChat?.id.replace(/^dm_/, '');
+    const recipientId = targetChat?.isGroup ? undefined : targetChat?.peerUserId;
 
-    // Persist both Group and 1-on-1 messages to live Firestore & Unified Server
     try {
-      await sendLiveMessage(msg || (imageUrl ? '📷 Photo' : ''), imageUrl, threadId, recipientId);
-    } catch (err) {
-      console.log('Live message error:', err);
+      await sendLiveMessage(msg || (imageUrl ? 'Photo' : ''), imageUrl, threadId, recipientId, {
+        messageType: imageUrl ? 'image' : 'text',
+      });
+    } catch (err: any) {
+      showDialog({
+        title: 'Message Not Sent',
+        message: err?.message || 'Could not send message. Please check your connection.',
+        type: 'danger',
+      });
     }
     setTimeout(() => {
       chatScrollRef.current?.scrollToEnd({ animated: true });
@@ -543,20 +623,34 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
               <Text style={styles.doneBtnText}>Done</Text>
             </TouchableOpacity>
           ) : (
-            <TouchableOpacity
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                setShowChatSettings(true);
-              }}
-              style={styles.settingsHeaderBtn}
-              activeOpacity={0.7}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Svg width={21} height={21} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                <Circle cx="12" cy="12" r="3" />
-                <Path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-              </Svg>
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {currentChat && !currentChat.isGroup && (
+                <TouchableOpacity
+                  onPress={handleCallPeer}
+                  style={styles.settingsHeaderBtn}
+                  activeOpacity={0.7}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                    <Path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z" />
+                  </Svg>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setShowChatSettings(true);
+                }}
+                style={styles.settingsHeaderBtn}
+                activeOpacity={0.7}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Svg width={21} height={21} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                  <Circle cx="12" cy="12" r="3" />
+                  <Path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </Svg>
+              </TouchableOpacity>
+            </View>
           )}
         </View>
 
@@ -577,7 +671,12 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
                   activeOpacity={0.85}
                 >
                   <View style={[styles.chatAvatarCircle, { backgroundColor: chat.avatarColor }]}>
-                    <Text style={{ fontSize: 24 }}>{chat.initial}</Text>
+                    <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+                      <Path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                      <Circle cx="9" cy="7" r="4" />
+                      <Path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                      <Path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                    </Svg>
                   </View>
 
                   <View style={styles.chatInfoCol}>
@@ -587,12 +686,20 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
                     </View>
 
                     <View style={styles.chatSnippetRow}>
-                      <Text style={styles.groupSnippetSender}>
-                        {lastMsg?.isMe ? 'You: ' : `${lastMsg?.senderName}: `}
-                      </Text>
-                      <Text style={styles.chatSnippetText} numberOfLines={1}>
-                        {lastMsg?.text || ''}
-                      </Text>
+                      {lastMsg ? (
+                        <>
+                          <Text style={styles.groupSnippetSender}>
+                            {lastMsg.isMe ? 'You: ' : `${lastMsg.senderName}: `}
+                          </Text>
+                          <Text style={styles.chatSnippetText} numberOfLines={1}>
+                            {lastMsg.messageType === 'voice' ? 'Voice note' : lastMsg.text}
+                          </Text>
+                        </>
+                      ) : (
+                        <Text style={styles.chatSnippetText} numberOfLines={1}>
+                          Tap to start chatting with your family
+                        </Text>
+                      )}
                     </View>
 
                     <Text style={styles.groupMetaText}>{members.length + 1} Circle Members · Active</Text>
@@ -609,7 +716,20 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
 
             {/* Section: Direct Messages */}
             <Text style={[styles.chatSectionHeader, { marginTop: 18 }]}>DIRECT MESSAGES</Text>
-            {chats.filter((c) => !c.isGroup).map((chat) => {
+            {chats.filter((c) => !c.isGroup).length === 0 ? (
+              <View style={styles.emptyDmCard}>
+                <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <Circle cx="9" cy="7" r="4" />
+                  <Path d="M19 8v6M22 11h-6" />
+                </Svg>
+                <Text style={styles.emptyDmTitle}>No other members yet</Text>
+                <Text style={styles.emptyDmSub}>
+                  Share your circle invite code so family members can join, chat, send voice notes, and call each other.
+                </Text>
+              </View>
+            ) : (
+              chats.filter((c) => !c.isGroup).map((chat) => {
               const lastMsg = chat.messages[chat.messages.length - 1];
               return (
                 <TouchableOpacity
@@ -645,7 +765,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
                   )}
                 </TouchableOpacity>
               );
-            })}
+            }))}
           </ScrollView>
         )}
 
@@ -675,7 +795,17 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
                 </Text>
               </View>
 
+              {currentChat.messages.length === 0 && (
+                <View style={styles.emptyThreadCard}>
+                  <Text style={styles.emptyThreadText}>
+                    No messages yet. Say hello or tap the mic to send a voice note.
+                  </Text>
+                </View>
+              )}
+
               {currentChat.messages.map((m) => {
+                const isVoice = m.messageType === 'voice' || Boolean(m.audioUrl);
+                const isPlaying = playingMessageId === m.id;
                 if (m.isMe) {
                   return (
                     <View key={m.id} style={styles.myBubbleRow}>
@@ -687,7 +817,33 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
                             resizeMode="cover"
                           />
                         ) : null}
-                        {m.text && m.text !== '📷 Photo' ? (
+                        {isVoice && m.audioUrl ? (
+                          <TouchableOpacity
+                            style={styles.voiceBubbleRow}
+                            onPress={() => handleTogglePlayVoice(m)}
+                            activeOpacity={0.8}
+                          >
+                            <View style={styles.voicePlayBtnMe}>
+                              <Svg width={14} height={14} viewBox="0 0 24 24" fill="#2F5FD0">
+                                {isPlaying ? (
+                                  <Path d="M6 4h4v16H6zM14 4h4v16h-4z" />
+                                ) : (
+                                  <Path d="M8 5v14l11-7z" />
+                                )}
+                              </Svg>
+                            </View>
+                            <View style={styles.voiceWaveRow}>
+                              {[8, 14, 18, 10, 16, 12, 19, 9, 13, 11].map((h, idx) => (
+                                <View
+                                  key={idx}
+                                  style={[styles.voiceBarMe, { height: h, opacity: isPlaying ? 1 : 0.72 }]}
+                                />
+                              ))}
+                            </View>
+                            <Text style={styles.voiceDurMe}>{formatDurationSec(m.audioDurationSec || 0)}</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                        {!isVoice && m.text && m.text !== 'Photo' && m.text !== '📷 Photo' ? (
                           <Text style={styles.myBubbleText}>{m.text}</Text>
                         ) : null}
                         <Text style={styles.myBubbleTime}>{m.timestamp}</Text>
@@ -715,7 +871,33 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
                           resizeMode="cover"
                         />
                       ) : null}
-                      {m.text && m.text !== '📷 Photo' ? (
+                      {isVoice && m.audioUrl ? (
+                        <TouchableOpacity
+                          style={styles.voiceBubbleRow}
+                          onPress={() => handleTogglePlayVoice(m)}
+                          activeOpacity={0.8}
+                        >
+                          <View style={styles.voicePlayBtnOther}>
+                            <Svg width={14} height={14} viewBox="0 0 24 24" fill="#FFFFFF">
+                              {isPlaying ? (
+                                <Path d="M6 4h4v16H6zM14 4h4v16h-4z" />
+                              ) : (
+                                <Path d="M8 5v14l11-7z" />
+                              )}
+                            </Svg>
+                          </View>
+                          <View style={styles.voiceWaveRow}>
+                            {[8, 14, 18, 10, 16, 12, 19, 9, 13, 11].map((h, idx) => (
+                              <View
+                                key={idx}
+                                style={[styles.voiceBarOther, { height: h, opacity: isPlaying ? 1 : 0.65 }]}
+                              />
+                            ))}
+                          </View>
+                          <Text style={styles.voiceDurOther}>{formatDurationSec(m.audioDurationSec || 0)}</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {!isVoice && m.text && m.text !== 'Photo' && m.text !== '📷 Photo' ? (
                         <Text style={styles.otherBubbleText}>{m.text}</Text>
                       ) : null}
                       <Text style={styles.otherBubbleTime}>{m.timestamp}</Text>
@@ -741,49 +923,91 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
               </ScrollView>
             </View>
 
-            {/* Input Row */}
+            {/* Input Row (Text + Photo + Voice Note Recording) */}
             <View style={styles.inputContainer}>
-              <TouchableOpacity
-                style={styles.attachButton}
-                onPress={handlePickImage}
-                activeOpacity={0.7}
-                disabled={isUploadingImage}
-              >
-                {isUploadingImage ? (
-                  <ActivityIndicator size="small" color="#2F5FD0" />
-                ) : (
-                  <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                    <Rect width="18" height="18" x="3" y="3" rx="4" ry="4" />
-                    <Circle cx="9" cy="9" r="2" />
-                    <Path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
-                  </Svg>
-                )}
-              </TouchableOpacity>
+              {isRecording ? (
+                <View style={styles.recordingBar}>
+                  <TouchableOpacity onPress={handleCancelVoiceRecording} style={styles.cancelRecBtn} activeOpacity={0.75}>
+                    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+                      <Path d="M18 6L6 18M6 6l12 12" />
+                    </Svg>
+                  </TouchableOpacity>
+                  <View style={styles.recStatusWrap}>
+                    <View style={styles.recPulseDot} />
+                    <Text style={styles.recTimerText}>Recording · {formatDurationSec(recordingSec)}</Text>
+                  </View>
+                  <TouchableOpacity onPress={handleSendVoiceNote} style={[styles.sendButton, styles.sendButtonActive]} activeOpacity={0.85}>
+                    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+                      <Path d="m22 2-7 20-4-9-9-4Z" />
+                      <Path d="M22 2 11 13" />
+                    </Svg>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <>
+                  <TouchableOpacity
+                    style={styles.attachButton}
+                    onPress={handlePickImage}
+                    activeOpacity={0.7}
+                    disabled={isUploadingImage || isSendingVoice}
+                  >
+                    {isUploadingImage ? (
+                      <ActivityIndicator size="small" color="#2F5FD0" />
+                    ) : (
+                      <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                        <Rect width="18" height="18" x="3" y="3" rx="4" ry="4" />
+                        <Circle cx="9" cy="9" r="2" />
+                        <Path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+                      </Svg>
+                    )}
+                  </TouchableOpacity>
 
-              <TextInput
-                style={styles.chatTextInput}
-                placeholder={isUploadingImage ? 'Uploading photo...' : `Message ${currentChat.name}...`}
-                placeholderTextColor="#94A3B8"
-                value={inputText}
-                onChangeText={setInputText}
-                onSubmitEditing={() => handleSendMessage()}
-                returnKeyType="send"
-              />
+                  <TextInput
+                    style={styles.chatTextInput}
+                    placeholder={
+                      isSendingVoice
+                        ? 'Sending voice note...'
+                        : isUploadingImage
+                        ? 'Uploading photo...'
+                        : `Message ${currentChat.name}...`
+                    }
+                    placeholderTextColor="#94A3B8"
+                    value={inputText}
+                    onChangeText={setInputText}
+                    onSubmitEditing={() => handleSendMessage()}
+                    returnKeyType="send"
+                  />
 
-              <TouchableOpacity
-                style={[
-                  styles.sendButton,
-                  inputText.trim().length > 0 && styles.sendButtonActive,
-                ]}
-                onPress={() => handleSendMessage()}
-                activeOpacity={0.8}
-                disabled={inputText.trim().length === 0}
-              >
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="m22 2-7 20-4-9-9-4Z" />
-                  <Path d="M22 2 11 13" />
-                </Svg>
-              </TouchableOpacity>
+                  {inputText.trim().length > 0 ? (
+                    <TouchableOpacity
+                      style={[styles.sendButton, styles.sendButtonActive]}
+                      onPress={() => handleSendMessage()}
+                      activeOpacity={0.8}
+                    >
+                      <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+                        <Path d="m22 2-7 20-4-9-9-4Z" />
+                        <Path d="M22 2 11 13" />
+                      </Svg>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      style={[styles.sendButton, { backgroundColor: '#0F7F72' }]}
+                      onPress={handleStartVoiceRecording}
+                      activeOpacity={0.8}
+                      disabled={isSendingVoice}
+                    >
+                      {isSendingVoice ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                          <Path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                          <Path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
+                        </Svg>
+                      )}
+                    </TouchableOpacity>
+                  )}
+                </>
+              )}
             </View>
           </KeyboardAvoidingView>
         )}
@@ -814,74 +1038,48 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
               </View>
             </View>
 
-            {/* IF GROUP CHAT: Show Group Members List */}
+            {/* IF GROUP CHAT: Show Real Circle Members List */}
             {currentChat.isGroup && (
               <View style={styles.settingsSection}>
-                <Text style={styles.settingsSectionTitle}>CIRCLE MEMBERS (4)</Text>
+                <Text style={styles.settingsSectionTitle}>
+                  CIRCLE MEMBERS ({members.length + 1})
+                </Text>
 
-                {/* YOU */}
                 <View style={styles.memberSettingCard}>
-                  <View style={[styles.miniAvatar, { backgroundColor: '#7A4CC2' }]}>
-                    <Text style={styles.miniAvatarText}>YOU</Text>
+                  <View style={[styles.miniAvatar, { backgroundColor: userProfile.avatarColor || '#2F5FD0' }]}>
+                    <Text style={styles.miniAvatarText}>{userProfile.initial || 'Y'}</Text>
                   </View>
                   <View style={{ flex: 1 }}>
                     <View style={styles.memberNameRow}>
-                      <Text style={styles.memberSettingName}>YOU (Mom)</Text>
+                      <Text style={styles.memberSettingName}>{userProfile.name || 'You'}</Text>
                       <View style={styles.roleAdminPill}>
-                        <Text style={styles.roleAdminPillText}>Organizer</Text>
+                        <Text style={styles.roleAdminPillText}>{userProfile.role || 'Member'}</Text>
                       </View>
                     </View>
-                    <Text style={styles.memberSettingSub}>Online · Live GPS</Text>
+                    <Text style={styles.memberSettingSub}>You · Connected</Text>
                   </View>
                 </View>
 
-                {/* Dad */}
-                <View style={styles.memberSettingCard}>
-                  <View style={[styles.miniAvatar, { backgroundColor: '#8B5CF6' }]}>
-                    <Text style={styles.miniAvatarText}>D</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.memberNameRow}>
-                      <Text style={styles.memberSettingName}>Dad</Text>
-                      <View style={styles.roleAdminPill}>
-                        <Text style={styles.roleAdminPillText}>Admin</Text>
-                      </View>
+                {members.map((mem) => (
+                  <View key={mem.user_id} style={styles.memberSettingCard}>
+                    <View style={[styles.miniAvatar, { backgroundColor: mem.color || '#2F5FD0' }]}>
+                      <Text style={styles.miniAvatarText}>
+                        {mem.avatar_initial || (mem.name || 'M').charAt(0).toUpperCase()}
+                      </Text>
                     </View>
-                    <Text style={styles.memberSettingSub}>At Office · Battery 92%</Text>
-                  </View>
-                </View>
-
-                {/* Maya */}
-                <View style={styles.memberSettingCard}>
-                  <View style={[styles.miniAvatar, { backgroundColor: '#2F5FD0' }]}>
-                    <Text style={styles.miniAvatarText}>M</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.memberNameRow}>
-                      <Text style={styles.memberSettingName}>Maya</Text>
-                      <View style={[styles.roleAdminPill, { backgroundColor: '#E0F2FE' }]}>
-                        <Text style={[styles.roleAdminPillText, { color: '#0369A1' }]}>Teen</Text>
+                    <View style={{ flex: 1 }}>
+                      <View style={styles.memberNameRow}>
+                        <Text style={styles.memberSettingName}>{mem.name}</Text>
+                        <View style={styles.roleAdminPill}>
+                          <Text style={styles.roleAdminPillText}>{String(mem.role || 'Member')}</Text>
+                        </View>
                       </View>
+                      <Text style={styles.memberSettingSub}>
+                        {mem.status_text || mem.location_name || 'In Circle'}
+                      </Text>
                     </View>
-                    <Text style={styles.memberSettingSub}>Lincoln High School · Battery 88%</Text>
                   </View>
-                </View>
-
-                {/* Sam */}
-                <View style={styles.memberSettingCard}>
-                  <View style={[styles.miniAvatar, { backgroundColor: '#F59E0B' }]}>
-                    <Text style={styles.miniAvatarText}>S</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.memberNameRow}>
-                      <Text style={styles.memberSettingName}>Sam</Text>
-                      <View style={[styles.roleAdminPill, { backgroundColor: '#FEF3C7' }]}>
-                        <Text style={[styles.roleAdminPillText, { color: '#B45309' }]}>Child</Text>
-                      </View>
-                    </View>
-                    <Text style={styles.memberSettingSub}>In Transit · Battery 74%</Text>
-                  </View>
-                </View>
+                ))}
               </View>
             )}
 
@@ -1577,5 +1775,127 @@ const styles = StyleSheet.create({
     fontFamily: 'Nunito-ExtraBold',
     fontSize: 13.5,
     color: '#EF4444',
+  },
+  emptyDmCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 18,
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  emptyDmTitle: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 15.5,
+    color: '#17203A',
+    marginTop: 2,
+  },
+  emptyDmSub: {
+    fontFamily: 'Nunito-Regular',
+    fontSize: 12.5,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  emptyThreadCard: {
+    backgroundColor: '#F3F7FF',
+    borderRadius: 14,
+    padding: 14,
+    alignItems: 'center',
+    marginVertical: 14,
+  },
+  emptyThreadText: {
+    fontFamily: 'Nunito-SemiBold',
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+  },
+  voiceBubbleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 155,
+    paddingVertical: 2,
+  },
+  voicePlayBtnMe: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voicePlayBtnOther: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#2F5FD0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceWaveRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    height: 22,
+  },
+  voiceBarMe: {
+    width: 3,
+    borderRadius: 2,
+    backgroundColor: '#FFFFFF',
+  },
+  voiceBarOther: {
+    width: 3,
+    borderRadius: 2,
+    backgroundColor: '#2F5FD0',
+  },
+  voiceDurMe: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: 'rgba(255,255,255,0.9)',
+  },
+  voiceDurOther: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#475569',
+  },
+  recordingBar: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#FEF2F2',
+    borderRadius: 24,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  cancelRecBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recStatusWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  recPulseDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#DC2626',
+  },
+  recTimerText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 13.5,
+    color: '#B91C1C',
   },
 });

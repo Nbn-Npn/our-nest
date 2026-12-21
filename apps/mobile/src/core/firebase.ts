@@ -1,4 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   getFirestore,
   collection,
@@ -16,7 +17,21 @@ import {
   updateDoc,
   arrayUnion,
 } from 'firebase/firestore';
-import { getAuth, signInAnonymously, User as FirebaseUser } from 'firebase/auth';
+import {
+  getAuth,
+  initializeAuth,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+  updateProfile as fbUpdateProfile,
+  GoogleAuthProvider,
+  signInWithCredential,
+  signOut as fbSignOut,
+  deleteUser,
+  onAuthStateChanged as fbOnAuthStateChanged,
+  User as FirebaseUser,
+  Auth,
+} from 'firebase/auth';
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { CircleMember, DeviceLocationPing, GeofenceZone, MotionState, UserRole } from '../types';
 
@@ -29,10 +44,34 @@ export const firebaseConfig = {
   appId: '1:970547700503:web:a65eb63aa25a537c5e8d52',
 };
 
-// Singleton App & Firestore Instance
+/**
+ * Paste your Firebase OAuth 2.0 Web Client ID here after enabling Google Sign-In
+ * in Firebase Console -> Authentication -> Sign-in method -> Google (and adding your
+ * Android SHA-1 / SHA-256 fingerprint in Project Settings).
+ */
+export const GOOGLE_WEB_CLIENT_ID = '';
+
+// Singleton App, Auth (with RN AsyncStorage persistence), Firestore & Storage
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+
+function createPersistentAuth(): Auth {
+  try {
+    // getReactNativePersistence is exposed on the React Native build of firebase/auth
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fbAuthPkg = require('firebase/auth');
+    if (typeof fbAuthPkg.getReactNativePersistence === 'function') {
+      return initializeAuth(app, {
+        persistence: fbAuthPkg.getReactNativePersistence(AsyncStorage),
+      });
+    }
+  } catch {
+    // Fallback if already initialized (e.g. Fast Refresh) or runtime doesn't expose RN persistence
+  }
+  return getAuth(app);
+}
+
 export const db = getFirestore(app);
-export const auth = getAuth(app);
+export const auth: Auth = createPersistentAuth();
 export const storage = getStorage(app);
 
 // Remove undefined keys so Firestore SDK never crashes on setDoc/updateDoc
@@ -87,11 +126,32 @@ export interface CloudChatMessage {
   senderRole?: string;
   threadId?: string;
   recipientId?: string;
+  messageType?: 'text' | 'image' | 'voice';
   text: string;
   imageUrl?: string;
+  audioUrl?: string;
+  audioDurationSec?: number;
   timestamp: number;
   avatarColor?: string;
   avatarInitial?: string;
+}
+
+export interface CloudCallSession {
+  id: string;
+  circleId: string;
+  callerId: string;
+  callerName: string;
+  calleeId: string;
+  calleeName: string;
+  callerPhone?: string;
+  calleePhone?: string;
+  callType: 'voice';
+  status: 'RINGING' | 'ACCEPTED' | 'DECLINED' | 'ENDED' | 'MISSED';
+  timestamp: number;
+}
+
+export function getDmThreadId(uidA: string, uidB: string): string {
+  return `dm_${[uidA, uidB].sort().join('__')}`;
 }
 
 export interface UserCircleItem {
@@ -114,11 +174,142 @@ export function generateCloudInviteCode(): string {
 }
 
 export const FirebaseService = {
-  // Ensure Authenticated User
-  async ensureAuthenticated(): Promise<FirebaseUser> {
-    if (auth.currentUser) return auth.currentUser;
-    const cred = await signInAnonymously(auth);
+  // Listen to Firebase Auth state changes
+  onAuthStateChanged(callback: (user: FirebaseUser | null) => void) {
+    return fbOnAuthStateChanged(auth, callback);
+  },
+
+  // Get current authenticated user without creating ghost anonymous accounts
+  getCurrentUser(): FirebaseUser | null {
+    return auth.currentUser;
+  },
+
+  async ensureAuthenticated(): Promise<FirebaseUser | null> {
+    return auth.currentUser;
+  },
+
+  // Create Account with Email & Password + write /users/{uid}
+  async signUpWithEmail(params: {
+    name: string;
+    email: string;
+    password: string;
+    role: string;
+    phone?: string;
+    avatarColor?: string;
+  }): Promise<FirebaseUser> {
+    const cleanEmail = params.email.trim().toLowerCase();
+    const cleanName = params.name.trim();
+    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, params.password);
+    if (cleanName) {
+      await fbUpdateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+    }
+    const avatarColor = params.avatarColor || '#2F5FD0';
+    const initial = (cleanName || cleanEmail || 'M').charAt(0).toUpperCase();
+    await setDoc(
+      doc(db, 'users', cred.user.uid),
+      stripUndefined({
+        id: cred.user.uid,
+        name: cleanName || 'Member',
+        email: cleanEmail,
+        phone: params.phone?.trim() || undefined,
+        role: params.role || 'Parent',
+        avatarColor,
+        initial,
+        statusText: 'Active now',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      { merge: true }
+    );
     return cred.user;
+  },
+
+  // Sign In with Email & Password
+  async signInWithEmail(email: string, password: string): Promise<FirebaseUser> {
+    const cred = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+    return cred.user;
+  },
+
+  // Password Reset Email
+  async sendPasswordReset(email: string): Promise<void> {
+    await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+  },
+
+  // Sign In / Up with Google ID token (requires Google provider enabled in Firebase Console)
+  async signInWithGoogleIdToken(idToken: string): Promise<FirebaseUser> {
+    const credential = GoogleAuthProvider.credential(idToken);
+    const cred = await signInWithCredential(auth, credential);
+    const userRef = doc(db, 'users', cred.user.uid);
+    const existing = await getDoc(userRef).catch(() => null);
+    if (!existing || !existing.exists()) {
+      const displayName = cred.user.displayName || 'Family Member';
+      await setDoc(
+        userRef,
+        stripUndefined({
+          id: cred.user.uid,
+          name: displayName,
+          email: cred.user.email || undefined,
+          phone: cred.user.phoneNumber || undefined,
+          role: 'Parent',
+          avatarColor: '#2F5FD0',
+          avatarUrl: cred.user.photoURL || undefined,
+          initial: displayName.charAt(0).toUpperCase(),
+          statusText: 'Active now',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+        { merge: true }
+      );
+    }
+    return cred.user;
+  },
+
+  // Fetch /users/{uid} profile
+  async getUserProfile(userId: string): Promise<any | null> {
+    if (!userId) return null;
+    try {
+      const snap = await getDoc(doc(db, 'users', userId));
+      return snap.exists() ? snap.data() : null;
+    } catch {
+      return null;
+    }
+  },
+
+  // Sign Out
+  async signOutUser(): Promise<void> {
+    await fbSignOut(auth);
+  },
+
+  // Delete Account (Play Console mandatory in-app account deletion)
+  async deleteCurrentAccount(circleIds: string[] = []): Promise<void> {
+    const user = auth.currentUser;
+    if (!user) throw new Error('No signed-in user found.');
+    const uid = user.uid;
+
+    // Remove memberships & user-circle links first while still authenticated
+    for (const cid of circleIds) {
+      if (!cid) continue;
+      await deleteDoc(doc(db, 'circles', cid, 'members', uid)).catch(() => {});
+      await deleteDoc(doc(db, 'users', uid, 'circles', cid)).catch(() => {});
+    }
+    // Delete any remaining docs in /users/{uid}/circles
+    const userCirclesSnap = await getDocs(collection(db, 'users', uid, 'circles')).catch(() => null);
+    if (userCirclesSnap) {
+      await Promise.all(
+        userCirclesSnap.docs.map(async (d) => {
+          const cid = d.data().circleId || d.id;
+          if (cid) {
+            await deleteDoc(doc(db, 'circles', cid, 'members', uid)).catch(() => {});
+          }
+          await deleteDoc(d.ref).catch(() => {});
+        })
+      );
+    }
+    // Delete user profile document
+    await deleteDoc(doc(db, 'users', uid)).catch(() => {});
+
+    // Finally delete the Firebase Auth account
+    await deleteUser(user);
   },
 
   // User Profile
@@ -150,7 +341,13 @@ export const FirebaseService = {
   },
 
   // Create Circle + exact-lookup invite code doc
-  async createCircle(name: string, userId: string, role: string = 'Mom', explicitInviteCode?: string) {
+  async createCircle(
+    name: string,
+    userId: string,
+    role: string = 'Mom',
+    explicitInviteCode?: string,
+    profileMeta?: { name?: string; email?: string; phone?: string; avatarColor?: string; avatarUrl?: string; initial?: string }
+  ) {
     const inviteCode = (explicitInviteCode || generateCloudInviteCode()).trim().toUpperCase();
     const circleRef = doc(collection(db, 'circles'));
     const circleId = circleRef.id;
@@ -168,10 +365,16 @@ export const FirebaseService = {
 
     // Add creator as organizer member in circle
     const memberRef = doc(db, 'circles', circleId, 'members', userId);
-    await setDoc(memberRef, {
+    await setDoc(memberRef, stripUndefined({
       id: userId,
       circleId,
       userId,
+      name: profileMeta?.name || 'Member',
+      email: profileMeta?.email || undefined,
+      phone_number: profileMeta?.phone || undefined,
+      color: profileMeta?.avatarColor || '#2F5FD0',
+      avatar_url: profileMeta?.avatarUrl || undefined,
+      avatar_initial: profileMeta?.initial || (profileMeta?.name ? profileMeta.name.trim().charAt(0).toUpperCase() : 'M'),
       role,
       isOrganizer: true,
       statusText: 'Active now',
@@ -179,7 +382,7 @@ export const FirebaseService = {
       createdAt: serverTimestamp(),
       joinedAt: serverTimestamp(),
       lastSeen: serverTimestamp(),
-    });
+    }));
 
     // Publish exact-lookup invite code document (no list queries needed by joiners)
     const codeRef = doc(db, 'inviteCodes', inviteCode);
@@ -206,7 +409,13 @@ export const FirebaseService = {
   },
 
   // Join Circle by exact Invite Code lookup
-  async joinCircleByCode(inviteCode: string, userId: string, role: string = 'Son', name: string = 'Member') {
+  async joinCircleByCode(
+    inviteCode: string,
+    userId: string,
+    role: string = 'Son',
+    name: string = 'Member',
+    profileMeta?: { email?: string; phone?: string; avatarColor?: string; avatarUrl?: string; initial?: string }
+  ) {
     const formattedCode = inviteCode.trim().toUpperCase();
     let circleId = '';
     let circleName = 'Family Circle';
@@ -231,18 +440,23 @@ export const FirebaseService = {
 
     // Create member document first so existsAfter(...) passes on circle memberIds update
     const memberRef = doc(db, 'circles', circleId, 'members', userId);
-    await setDoc(memberRef, {
+    await setDoc(memberRef, stripUndefined({
       id: userId,
       circleId,
       userId,
       role,
       name,
+      email: profileMeta?.email || undefined,
+      phone_number: profileMeta?.phone || undefined,
+      color: profileMeta?.avatarColor || '#2F5FD0',
+      avatar_url: profileMeta?.avatarUrl || undefined,
+      avatar_initial: profileMeta?.initial || (name ? name.trim().charAt(0).toUpperCase() : 'M'),
       isOrganizer: false,
       statusText: 'Joined circle',
       batteryPct: 100,
       joinedAt: serverTimestamp(),
       lastSeen: serverTimestamp(),
-    }, { merge: true });
+    }), { merge: true });
 
     // Append self to parent circle's memberIds
     const circleRef = doc(db, 'circles', circleId);
@@ -490,6 +704,39 @@ export const FirebaseService = {
     }).catch(() => {});
   },
 
+    // Real-time listener for circle members metadata (so newly joined members appear immediately)
+  listenCircleMembers(circleId: string, onUpdate: (members: CircleMember[]) => void) {
+    if (!circleId) return () => {};
+    const membersCol = collection(db, 'circles', circleId, 'members');
+    return onSnapshot(membersCol, (snapshot) => {
+      const list: CircleMember[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data();
+        const uid = data.userId || data.user_id || d.id;
+        const displayName = data.name || data.userName || 'Family Member';
+        list.push({
+          user_id: uid,
+          device_id: data.device_id || uid,
+          circle_id: circleId,
+          name: displayName,
+          email: data.email || '',
+          phone_number: data.phone_number || data.phoneNumber || '',
+          role: (data.role as UserRole) || UserRole.PARENT,
+          status: (data.status as any) || 'ONLINE',
+          avatar_initial: data.avatar_initial || data.avatarInitial || displayName.charAt(0).toUpperCase(),
+          avatar_url: data.avatar_url || data.avatarUrl || undefined,
+          color: data.color || data.avatarColor || '#2F5FD0',
+          status_text: data.ghostMode ? 'Ghost Mode · Approximate area' : (data.statusText || 'Joined circle'),
+          location_name: data.location_name || data.locationName || 'Location pending',
+          last_location: data.last_location || undefined,
+        });
+      });
+      onUpdate(list);
+    }, (err) => {
+      console.log('[FirebaseService] Members listener error:', err.message);
+    });
+  },
+
   // Real-time listener for circle members locations
   listenCircleLocations(circleId: string, onUpdate: (members: CircleMember[]) => void) {
     if (!circleId) return () => {};
@@ -621,6 +868,33 @@ export const FirebaseService = {
     }
   },
 
+  // Upload voice note (.m4a) to Firebase Storage, with base64 data URI fallback for short clips
+  async uploadChatAudio(circleId: string, uri: string): Promise<string> {
+    const response = await fetch(uri);
+    const blob = await response.blob();
+    try {
+      const filename = `voice_${Date.now()}_${Math.random().toString(36).substring(7)}.m4a`;
+      const fileRef = storageRef(storage, `circles/${circleId}/chat_audio/${filename}`);
+      await uploadBytes(fileRef, blob, { contentType: 'audio/mp4' });
+      return await getDownloadURL(fileRef);
+    } catch (e: any) {
+      console.log('[FirebaseService] Audio Storage upload failed, trying inline base64 fallback:', e?.message);
+      if (blob.size <= 450 * 1024) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            if (typeof reader.result === 'string') resolve(reader.result);
+            else reject(new Error('Could not encode voice note.'));
+          };
+          reader.onerror = () => reject(new Error('Could not read voice note file.'));
+          reader.readAsDataURL(blob);
+        });
+        return dataUrl;
+      }
+      throw new Error('Voice note is too large for inline fallback. Enable Firebase Storage to send longer clips.');
+    }
+  },
+
   async sendChatMessage(
     circleId: string,
     msg: {
@@ -629,14 +903,19 @@ export const FirebaseService = {
       senderRole?: string;
       text: string;
       imageUrl?: string;
+      audioUrl?: string;
+      audioDurationSec?: number;
+      messageType?: 'text' | 'image' | 'voice';
       threadId?: string;
       recipientId?: string;
       avatarColor?: string;
       avatarInitial?: string;
     }
   ) {
-    if (!circleId) return;
+    if (!circleId) throw new Error('No active circle selected.');
     const msgRef = doc(collection(db, 'circles', circleId, 'messages'));
+    const inferredType: 'text' | 'image' | 'voice' =
+      msg.messageType || (msg.audioUrl ? 'voice' : msg.imageUrl ? 'image' : 'text');
     const payload = stripUndefined({
       id: msgRef.id,
       circleId,
@@ -647,8 +926,11 @@ export const FirebaseService = {
       recipientId: msg.recipientId || null,
       avatarColor: msg.avatarColor,
       avatarInitial: msg.avatarInitial,
-      text: msg.text.trim(),
+      messageType: inferredType,
+      text: (msg.text || '').trim(),
       imageUrl: msg.imageUrl || null,
+      audioUrl: msg.audioUrl || null,
+      audioDurationSec: msg.audioDurationSec !== undefined ? Math.max(0, Math.min(600, Math.round(msg.audioDurationSec))) : undefined,
       timestamp: Date.now(),
       createdAt: serverTimestamp(),
     });
@@ -659,7 +941,8 @@ export const FirebaseService = {
   listenCircleMessages(circleId: string, onUpdate: (messages: CloudChatMessage[]) => void) {
     if (!circleId) return () => {};
     const msgsCol = collection(db, 'circles', circleId, 'messages');
-    const q = query(msgsCol, orderBy('timestamp', 'asc'), limit(100));
+    // Fetch newest 100 messages and reverse so chat displays oldest -> newest chronologically
+    const q = query(msgsCol, orderBy('timestamp', 'desc'), limit(100));
     return onSnapshot(q, (snapshot) => {
       const list: CloudChatMessage[] = [];
       snapshot.forEach((d) => {
@@ -674,14 +957,98 @@ export const FirebaseService = {
           recipientId: data.recipientId || undefined,
           avatarColor: data.avatarColor,
           avatarInitial: data.avatarInitial,
+          messageType: data.messageType || (data.audioUrl ? 'voice' : data.imageUrl ? 'image' : 'text'),
           text: data.text || '',
           imageUrl: data.imageUrl || undefined,
+          audioUrl: data.audioUrl || undefined,
+          audioDurationSec: typeof data.audioDurationSec === 'number' ? data.audioDurationSec : undefined,
+          timestamp: data.timestamp || Date.now(),
+        });
+      });
+      list.reverse();
+      onUpdate(list);
+    }, (err) => {
+      console.log('[FirebaseService] Messages listener error:', err.message);
+    });
+  },
+
+  // Member-to-Member Voice Call Signaling (/circles/{circleId}/calls/{callId})
+  async startCall(
+    circleId: string,
+    payload: {
+      callerId: string;
+      callerName: string;
+      calleeId: string;
+      calleeName: string;
+      callerPhone?: string;
+      calleePhone?: string;
+    }
+  ): Promise<CloudCallSession> {
+    if (!circleId) throw new Error('No active circle selected.');
+    const callRef = doc(collection(db, 'circles', circleId, 'calls'));
+    const session: CloudCallSession = {
+      id: callRef.id,
+      circleId,
+      callerId: payload.callerId,
+      callerName: payload.callerName,
+      calleeId: payload.calleeId,
+      calleeName: payload.calleeName,
+      callerPhone: payload.callerPhone || undefined,
+      calleePhone: payload.calleePhone || undefined,
+      callType: 'voice',
+      status: 'RINGING',
+      timestamp: Date.now(),
+    };
+    await setDoc(
+      callRef,
+      stripUndefined({
+        ...session,
+        callerPhone: payload.callerPhone || null,
+        calleePhone: payload.calleePhone || null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    return session;
+  },
+
+  async updateCallStatus(
+    circleId: string,
+    callId: string,
+    status: CloudCallSession['status']
+  ): Promise<void> {
+    if (!circleId || !callId) return;
+    await updateDoc(doc(db, 'circles', circleId, 'calls', callId), {
+      status,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  },
+
+  listenCircleCalls(circleId: string, onUpdate: (calls: CloudCallSession[]) => void) {
+    if (!circleId) return () => {};
+    const callsCol = collection(db, 'circles', circleId, 'calls');
+    const q = query(callsCol, orderBy('timestamp', 'desc'), limit(20));
+    return onSnapshot(q, (snapshot) => {
+      const list: CloudCallSession[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data();
+        list.push({
+          id: d.id,
+          circleId: data.circleId || circleId,
+          callerId: data.callerId,
+          callerName: data.callerName || 'Member',
+          calleeId: data.calleeId,
+          calleeName: data.calleeName || 'Member',
+          callerPhone: data.callerPhone || undefined,
+          calleePhone: data.calleePhone || undefined,
+          callType: 'voice',
+          status: data.status || 'ENDED',
           timestamp: data.timestamp || Date.now(),
         });
       });
       onUpdate(list);
     }, (err) => {
-      console.log('[FirebaseService] Messages listener error:', err.message);
+      console.log('[FirebaseService] Calls listener error:', err.message);
     });
   },
 

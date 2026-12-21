@@ -16,7 +16,11 @@ import { CircleSelectorModal } from './src/ui/components/CircleSelectorModal';
 import { AppDialogProvider, useAppDialog } from './src/ui/components/AppDialog';
 import { AnimatedLogoSplash } from './src/ui/components/AnimatedLogoSplash';
 import { OnboardingFlow } from './src/ui/screens/onboarding/OnboardingFlow';
+import { AuthScreen } from './src/ui/screens/AuthScreen';
+import { CircleSetupScreen } from './src/ui/screens/CircleSetupScreen';
+import { CallModal } from './src/ui/screens/CallModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ActivityIndicator } from 'react-native';
 import { CircleMember, GeofenceZone } from './src/types';
 import { Theme } from './src/ui/theme';
 
@@ -81,6 +85,13 @@ const MainNavigation: React.FC = () => {
 
   const { showDialog } = useAppDialog();
   const {
+    authUser,
+    authLoading,
+    needsCircleSetup,
+    activeCall,
+    acceptIncomingCall,
+    declineIncomingCall,
+    endActiveCall,
     deviceId,
     userProfile,
     members,
@@ -125,6 +136,34 @@ const MainNavigation: React.FC = () => {
     'Fredoka': require('./assets/fonts/Fredoka-SemiBold.ttf'),
     'Nunito': require('./assets/fonts/Nunito-Bold.ttf'),
   });
+
+  // Auth & Circle Setup Gates (shown after animated launch splash completes)
+  if (splashDone && authLoading) {
+    return (
+      <SafeAreaView style={[styles.safeArea, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#FFF9EF' }]}>
+        <StatusBar style="dark" />
+        <ActivityIndicator size="large" color="#2F5FD0" />
+      </SafeAreaView>
+    );
+  }
+
+  if (splashDone && !authUser) {
+    return (
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: '#FFF9EF' }]}>
+        <StatusBar style="dark" />
+        <AuthScreen />
+      </SafeAreaView>
+    );
+  }
+
+  if (splashDone && needsCircleSetup) {
+    return (
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: '#FFF9EF' }]}>
+        <StatusBar style="dark" />
+        <CircleSetupScreen />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -342,9 +381,18 @@ const MainNavigation: React.FC = () => {
       />
       )}
 
+      {/* In-App Family Voice Call Overlay (Signaled via Firebase Firestore) */}
+      <CallModal
+        call={activeCall}
+        currentUserId={deviceId}
+        onAccept={acceptIncomingCall}
+        onDecline={declineIncomingCall}
+        onEnd={endActiveCall}
+      />
+
       {/* Animated Thread-to-Logo Launch Splash */}
       {!splashDone && (
-        <AnimatedLogoSplash ready={fontsLoaded} onFinish={() => setSplashDone(true)} />
+        <AnimatedLogoSplash ready={fontsLoaded && !authLoading} onFinish={() => setSplashDone(true)} />
       )}
     </SafeAreaView>
   );
