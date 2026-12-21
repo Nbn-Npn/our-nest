@@ -5,7 +5,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   TextInput,
-  Dimensions,
   Animated,
   ScrollView,
   KeyboardAvoidingView,
@@ -14,19 +13,17 @@ import {
   Linking,
   AppState,
   PermissionsAndroid,
+  ActivityIndicator,
 } from 'react-native';
 import Svg, { Path, Circle, Rect, G } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
+import { Audio } from 'expo-av';
 import { useGuardian } from '../../../context/GuardianContext';
 import { useAppDialog } from '../../components/AppDialog';
-import { ApiService } from '../../../core/api';
-import { FirebaseService } from '../../../core/firebase';
 import { LocationEngine } from '../../../core/LocationEngine';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Theme } from '../../theme';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+import { NotificationService } from '../../../core/NotificationService';
 
 interface OnboardingFlowProps {
   visible: boolean;
@@ -34,141 +31,259 @@ interface OnboardingFlowProps {
 }
 
 type OnboardingStep =
-  | 'splash'
-  | 'guide'
-  | 'login'
-  | 'birthday'
+  | 'profile'
   | 'role'
   | 'circle'
   | 'perm_location_while_using'
   | 'perm_location_always'
   | 'perm_location_precise'
+  | 'perm_notifications'
+  | 'perm_microphone'
   | 'perm_activity_recognition'
   | 'perm_display_over_apps';
+
+const TOTAL_PERMS = 7;
+
+const ROLE_OPTIONS = [
+  { id: 'Mom', label: 'Mom', desc: 'Family organizer & caregiver' },
+  { id: 'Dad', label: 'Dad', desc: 'Family organizer & caregiver' },
+  { id: 'Son', label: 'Son', desc: 'Safe zones & driving alerts' },
+  { id: 'Daughter', label: 'Daughter', desc: 'Safe zones & driving alerts' },
+  { id: 'Grandparent', label: 'Grandparent', desc: 'Daily check-ins & quick SOS' },
+  { id: 'Guardian', label: 'Guardian', desc: 'Trusted family member' },
+];
 
 export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   visible,
   onComplete,
 }) => {
-  const { userProfile, updateUserProfile, createCircle, joinCircle } = useGuardian();
+  const {
+    authUser,
+    deviceId,
+    userProfile,
+    userCircles,
+    updateUserProfile,
+    createCircle,
+    joinCircle,
+  } = useGuardian();
   const { showDialog } = useAppDialog();
 
-  const [currentStep, setCurrentStep] = useState<OnboardingStep>('splash');
-  const [guideIndex, setGuideIndex] = useState<number>(0);
+  const [currentStep, setCurrentStep] = useState<OnboardingStep>('profile');
+  const [busy, setBusy] = useState(false);
 
-  // Form states
-  const [loginInput, setLoginInput] = useState<string>('');
-  const [birthMonth, setBirthMonth] = useState<string>('06');
-  const [birthDay, setBirthDay] = useState<string>('15');
-  const [birthYear, setBirthYear] = useState<string>('1992');
+  // Real user-synced form states (no dummy defaults)
+  const [fullName, setFullName] = useState<string>('');
+  const [phone, setPhone] = useState<string>('');
+  const [birthMonth, setBirthMonth] = useState<string>('');
+  const [birthDay, setBirthDay] = useState<string>('');
+  const [birthYear, setBirthYear] = useState<string>('');
   const [selectedRole, setSelectedRole] = useState<string>('Mom');
-  const [fullName, setFullName] = useState<string>('Sarah');
   const [circleMode, setCircleMode] = useState<'create' | 'join'>('create');
-  const [circleName, setCircleName] = useState<string>('Our Family');
+  const [circleName, setCircleName] = useState<string>('');
   const [inviteCode, setInviteCode] = useState<string>('');
 
-  // Permission Granted States
-  const [whileUsingGranted, setWhileUsingGranted] = useState<boolean>(false);
-  const [alwaysGranted, setAlwaysGranted] = useState<boolean>(false);
-  const [preciseGranted, setPreciseGranted] = useState<boolean>(false);
-  const [activityGranted, setActivityGranted] = useState<boolean>(false);
-  const [overlayGranted, setOverlayGranted] = useState<boolean>(false);
+  // Permission granted states
+  const [whileUsingGranted, setWhileUsingGranted] = useState(false);
+  const [alwaysGranted, setAlwaysGranted] = useState(false);
+  const [preciseGranted, setPreciseGranted] = useState(false);
+  const [notifGranted, setNotifGranted] = useState(false);
+  const [micGranted, setMicGranted] = useState(false);
+  const [activityGranted, setActivityGranted] = useState(false);
+  const [overlayDone, setOverlayDone] = useState(false);
 
-  // Animation values
-  const splashOpacity = useRef(new Animated.Value(0)).current;
-  const splashScale = useRef(new Animated.Value(0.9)).current;
   const contentFade = useRef(new Animated.Value(1)).current;
 
-  // Check real system permissions
+  // Hydrate fields from real signed-in profile whenever flow opens
+  useEffect(() => {
+    if (!visible) return;
+    setCurrentStep('profile');
+    setFullName(userProfile.name || authUser?.displayName || '');
+    setPhone(userProfile.phone || '');
+    setSelectedRole(
+      ROLE_OPTIONS.some((r) => r.id === userProfile.role) ? userProfile.role : 'Mom'
+    );
+    if (userProfile.birthday && userProfile.birthday.includes('-')) {
+      const [y, m, d] = userProfile.birthday.split('-');
+      setBirthYear(y || '');
+      setBirthMonth(m || '');
+      setBirthDay(d || '');
+    } else {
+      setBirthYear('');
+      setBirthMonth('');
+      setBirthDay('');
+    }
+  }, [visible, userProfile.email, authUser?.uid]);
+
   const checkRealPermissions = async () => {
     try {
       const fg = await Location.getForegroundPermissionsAsync();
       const isFg = fg.status === 'granted';
       setWhileUsingGranted(isFg);
-      setPreciseGranted(fg.android?.accuracy === 'fine' || isFg);
+      setPreciseGranted(fg.android?.accuracy === 'fine' || (Platform.OS === 'ios' && isFg));
 
       const bg = await Location.getBackgroundPermissionsAsync();
       setAlwaysGranted(bg.status === 'granted');
 
+      const notif = await Notifications.getPermissionsAsync();
+      setNotifGranted(notif.status === 'granted');
+
+      const mic = await Audio.getPermissionsAsync();
+      setMicGranted(mic.granted);
+
       if (Platform.OS === 'android') {
         const act = await PermissionsAndroid.check(
           PermissionsAndroid.PERMISSIONS.ACTIVITY_RECOGNITION
-        );
+        ).catch(() => false);
         setActivityGranted(act);
+      } else {
+        setActivityGranted(true);
       }
-    } catch (e) {
-      // ignore
-    }
+    } catch {}
   };
 
   useEffect(() => {
-    if (visible) {
-      checkRealPermissions();
-    }
+    if (visible) checkRealPermissions();
     const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') {
+      if (nextState === 'active' && visible) {
         checkRealPermissions();
       }
     });
     return () => sub.remove();
   }, [visible]);
 
-  // Auto transition splash to guide after 2.4 seconds
-  useEffect(() => {
-    if (visible && currentStep === 'splash') {
-      Animated.parallel([
-        Animated.timing(splashOpacity, {
-          toValue: 1,
-          duration: 600,
-          useNativeDriver: true,
-        }),
-        Animated.spring(splashScale, {
-          toValue: 1,
-          friction: 6,
-          useNativeDriver: true,
-        }),
-      ]).start();
-
-      const timer = setTimeout(() => {
-        transitionTo('guide');
-      }, 2400);
-
-      return () => clearTimeout(timer);
-    }
-  }, [visible, currentStep]);
-
   const transitionTo = (nextStep: OnboardingStep) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     Animated.timing(contentFade, {
       toValue: 0,
-      duration: 180,
+      duration: 140,
       useNativeDriver: true,
     }).start(() => {
       setCurrentStep(nextStep);
       Animated.timing(contentFade, {
         toValue: 1,
-        duration: 220,
+        duration: 190,
         useNativeDriver: true,
       }).start();
     });
   };
 
-  /* ============================================================ */
-  /* REAL PERMISSION HANDLERS                                     */
-  /* ============================================================ */
+  const handleSaveProfileNext = async () => {
+    const cleanName = fullName.trim();
+    if (!cleanName) {
+      showDialog({
+        title: 'Name Required',
+        message: 'Please enter your name so your family knows who you are on the map and in chat.',
+        type: 'warning',
+      });
+      return;
+    }
+    const cleanPhone = phone.trim();
+    const birthday =
+      birthYear.trim().length === 4 && birthMonth.trim() && birthDay.trim()
+        ? `${birthYear.trim()}-${birthMonth.trim().padStart(2, '0')}-${birthDay.trim().padStart(2, '0')}`
+        : userProfile.birthday;
+
+    setBusy(true);
+    try {
+      await updateUserProfile({
+        name: cleanName,
+        phone: cleanPhone,
+        initial: cleanName.charAt(0).toUpperCase(),
+        ...(birthday ? { birthday } : {}),
+      });
+      transitionTo('role');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveRoleNext = async () => {
+    setBusy(true);
+    try {
+      await updateUserProfile({
+        role: selectedRole,
+        avatarColor: selectedRole === 'Mom' ? '#7A4CC2' : selectedRole === 'Dad' ? '#2F5FD0' : userProfile.avatarColor || '#0F7F72',
+      });
+      if (userCircles.length === 0) {
+        transitionTo('circle');
+      } else {
+        transitionTo('perm_location_while_using');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCircleContinue = async () => {
+    if (circleMode === 'create') {
+      const trimmed = circleName.trim();
+      if (!trimmed) {
+        showDialog({
+          title: 'Circle Name Required',
+          message: 'Enter a name for your Family Circle (for example, "The Sharma Family").',
+          type: 'warning',
+        });
+        return;
+      }
+      setBusy(true);
+      try {
+        const res = await createCircle(trimmed);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        showDialog({
+          title: 'Circle Created',
+          message: `Your invite code is ${res.inviteCode}. Share it with your family members anytime from the Circle tab.`,
+          type: 'success',
+          buttons: [{ text: 'Continue Setup', onPress: () => transitionTo('perm_location_while_using') }],
+        });
+      } catch (err: any) {
+        showDialog({
+          title: 'Could Not Create Circle',
+          message: err?.message || 'Please check your internet connection and try again.',
+          type: 'danger',
+        });
+      } finally {
+        setBusy(false);
+      }
+    } else {
+      const code = inviteCode.trim().toUpperCase();
+      if (!code) {
+        showDialog({
+          title: 'Invite Code Required',
+          message: 'Enter the invite code shared by your family circle organizer.',
+          type: 'warning',
+        });
+        return;
+      }
+      setBusy(true);
+      try {
+        await joinCircle(code);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        transitionTo('perm_location_while_using');
+      } catch (err: any) {
+        showDialog({
+          title: 'Could Not Join Circle',
+          message: err?.message || 'Invalid invite code. Please check with your family organizer.',
+          type: 'danger',
+        });
+      } finally {
+        setBusy(false);
+      }
+    }
+  };
+
+  // Permission 1: Location While Using
   const handleRequestWhileUsing = async () => {
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       const res = await Location.requestForegroundPermissionsAsync();
       if (res.status === 'granted') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         setWhileUsingGranted(true);
         setPreciseGranted(res.android?.accuracy === 'fine' || Platform.OS === 'ios');
-        setTimeout(() => transitionTo('perm_location_always'), 450);
+        setTimeout(() => transitionTo('perm_location_always'), 300);
       } else {
         showDialog({
-          title: 'Location Permission Needed',
-          message: 'Safe Family requires location to show your marker on the family map. Please choose "While using the app".',
+          title: 'Location Access Needed',
+          message: 'Choose "While using the app" so your family can see your live position on the map.',
           type: 'warning',
           buttons: [
             { text: 'Skip for Now', style: 'cancel', onPress: () => transitionTo('perm_location_always') },
@@ -176,561 +291,414 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           ],
         });
       }
-    } catch (e) {
+    } catch {
       transitionTo('perm_location_always');
     }
   };
 
+  // Permission 2: Background Location (Always)
   const handleRequestAlways = async () => {
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       const res = await Location.requestBackgroundPermissionsAsync();
       if (res.status === 'granted') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         setAlwaysGranted(true);
-        setTimeout(() => transitionTo('perm_location_precise'), 450);
+        setTimeout(() => transitionTo('perm_location_precise'), 300);
       } else {
         showDialog({
           title: 'Allow All The Time',
-          message: 'Android requires selecting "Allow all the time" in App Settings for automatic Safe Place arrival & departure notifications.',
+          message: 'Select "Allow all the time" in Settings so Safe Zone arrival/departure alerts and SOS tracking keep working when your screen is locked.',
           type: 'info',
           buttons: [
             { text: 'Skip for Now', style: 'cancel', onPress: () => transitionTo('perm_location_precise') },
-            {
-              text: 'Open Settings',
-              onPress: () => {
-                Linking.openSettings();
-              },
-            },
+            { text: 'Open Settings', onPress: () => Linking.openSettings() },
           ],
         });
       }
-    } catch (e) {
+    } catch {
       transitionTo('perm_location_precise');
     }
   };
 
+  // Permission 3: Precise GPS
   const handleRequestPrecise = async () => {
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       const res = await Location.requestForegroundPermissionsAsync();
-      setPreciseGranted(true);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setTimeout(() => transitionTo('perm_activity_recognition'), 450);
-    } catch (e) {
-      setPreciseGranted(true);
+      const fine = res.android?.accuracy === 'fine' || (Platform.OS === 'ios' && res.status === 'granted');
+      setPreciseGranted(fine);
+      if (fine) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        setTimeout(() => transitionTo('perm_notifications'), 300);
+      } else {
+        showDialog({
+          title: 'Enable Precise Location',
+          message: 'Turn on "Use precise location" in App Settings → Permissions → Location for accurate Home/School geofence alerts.',
+          type: 'info',
+          buttons: [
+            { text: 'Continue', style: 'cancel', onPress: () => transitionTo('perm_notifications') },
+            { text: 'Open Settings', onPress: () => Linking.openSettings() },
+          ],
+        });
+      }
+    } catch {
+      transitionTo('perm_notifications');
+    }
+  };
+
+  // Permission 4: Notifications
+  const handleRequestNotifications = async () => {
+    try {
+      const res = await Notifications.requestPermissionsAsync();
+      if (res.status === 'granted') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        setNotifGranted(true);
+        if (deviceId) NotificationService.initAndRegisterToken(deviceId).catch(() => {});
+        setTimeout(() => transitionTo('perm_microphone'), 300);
+      } else {
+        showDialog({
+          title: 'Notifications Recommended',
+          message: 'Allow notifications so you never miss SOS alarms, incoming VoIP calls, or family messages.',
+          type: 'info',
+          buttons: [
+            { text: 'Skip for Now', style: 'cancel', onPress: () => transitionTo('perm_microphone') },
+            { text: 'Open Settings', onPress: () => Linking.openSettings() },
+          ],
+        });
+      }
+    } catch {
+      transitionTo('perm_microphone');
+    }
+  };
+
+  // Permission 5: Microphone (VoIP & Voice Notes)
+  const handleRequestMicrophone = async () => {
+    try {
+      const res = await Audio.requestPermissionsAsync();
+      if (res.granted) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        setMicGranted(true);
+        setTimeout(() => transitionTo('perm_activity_recognition'), 300);
+      } else {
+        showDialog({
+          title: 'Microphone Needed for Calls',
+          message: 'Allow microphone access to use Internet VoIP family calls and send voice notes in chat.',
+          type: 'info',
+          buttons: [
+            { text: 'Skip for Now', style: 'cancel', onPress: () => transitionTo('perm_activity_recognition') },
+            { text: 'Open Settings', onPress: () => Linking.openSettings() },
+          ],
+        });
+      }
+    } catch {
       transitionTo('perm_activity_recognition');
     }
   };
 
+  // Permission 6: Physical Activity Recognition
   const handleRequestActivity = async () => {
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       if (Platform.OS === 'android') {
         const res = await PermissionsAndroid.request(
           PermissionsAndroid.PERMISSIONS.ACTIVITY_RECOGNITION,
           {
             title: 'Physical Activity Permission',
-            message: 'Detects whether you are stationary, walking, or driving for smart battery saving and vehicle crash detection.',
+            message: 'Detects walking, driving, or stationary state for smart battery saving and crash detection.',
             buttonPositive: 'Allow',
             buttonNegative: 'Skip',
           }
         );
         if (res === PermissionsAndroid.RESULTS.GRANTED) {
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
           setActivityGranted(true);
-          setTimeout(() => transitionTo('perm_display_over_apps'), 450);
+          setTimeout(() => transitionTo('perm_display_over_apps'), 300);
           return;
         }
+      } else {
+        setActivityGranted(true);
       }
-      setActivityGranted(true);
       transitionTo('perm_display_over_apps');
-    } catch (e) {
-      setActivityGranted(true);
+    } catch {
       transitionTo('perm_display_over_apps');
     }
   };
 
-  const handleRequestDisplayOverApps = async () => {
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      showDialog({
-        title: 'Display Over Other Apps',
-        message: 'Enable "Allow display over other apps" for Safe Family so emergency SOS sirens and crash alerts can pop up immediately even when another app is open.',
-        type: 'info',
-        buttons: [
-          {
-            text: 'Skip',
-            style: 'cancel',
-            onPress: () => {
-              setOverlayGranted(true);
-              handleFinish();
-            },
+  // Permission 7: Display Over Other Apps
+  const handleRequestOverlay = () => {
+    showDialog({
+      title: 'Display Over Other Apps',
+      message: 'Enable "Display over other apps" for OUR NEST so urgent SOS alarms and crash countdowns can appear over other apps.',
+      type: 'info',
+      buttons: [
+        {
+          text: 'Finish Setup',
+          style: 'cancel',
+          onPress: () => {
+            setOverlayDone(true);
+            handleFinish();
           },
-          {
-            text: 'Open Settings',
-            onPress: () => {
-              setOverlayGranted(true);
-              Linking.openSettings();
-            },
+        },
+        {
+          text: 'Open Settings',
+          onPress: () => {
+            setOverlayDone(true);
+            Linking.openSettings();
           },
-        ],
-      });
-    } catch (e) {
-      handleFinish();
-    }
+        },
+      ],
+    });
   };
 
   const handleFinish = async () => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    const finalInitial = (fullName.trim() || 'M').charAt(0).toUpperCase();
-    const userObj = {
-      name: fullName.trim() || 'Sarah',
-      role: selectedRole,
-      phone: loginInput.includes('@') ? '+1 (555) 234-5678' : loginInput || '+1 (555) 234-5678',
-      email: loginInput.includes('@') ? loginInput : 'sarah@safefamily.io',
-      initial: finalInitial,
-      avatarColor: selectedRole === 'Mom' ? '#7A4CC2' : '#2F5FD0',
-      birthday: `${birthYear}-${birthMonth}-${birthDay}`,
-    };
-
-    await updateUserProfile(userObj);
-
-    try {
-      // Use unified GuardianContext actions so Server, Firestore & React state stay in sync
-      if (circleMode === 'create') {
-        await createCircle(circleName || 'Our Family');
-      } else if (inviteCode.trim()) {
-        await joinCircle(inviteCode.trim());
-      }
-    } catch (e) {
-      console.log('[Onboarding] Error syncing circle with backend:', e);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    if (deviceId) {
+      NotificationService.initAndRegisterToken(deviceId).catch(() => {});
     }
-
     LocationEngine.getInstance().startTracking().catch(() => {});
     onComplete();
   };
 
   if (!visible) return null;
 
-  /* ============================================================ */
-  /* 1. APP LOGO SVG COMPONENT                                    */
-  /* ============================================================ */
-  const renderAppLogo = (size: number = 110) => (
-    <View style={[styles.appLogoContainer, { width: size, height: size, borderRadius: size * 0.24 }]}>
-      <Svg width={size} height={size} viewBox="0 0 200 200">
-        <Rect width="200" height="200" rx="46" fill="#2F5FD0" />
-        <G transform="matrix(0.82 0 0 0.82 18 18)">
-          {/* Arc 1: Yellow */}
-          <Circle
-            cx="100"
-            cy="100"
-            r="78"
-            stroke="#FFC83D"
-            strokeWidth="15"
-            strokeLinecap="round"
-            strokeDasharray="118, 372"
-            transform="rotate(-70 100 100)"
-            fill="none"
-          />
-          {/* Arc 2: White */}
-          <Circle
-            cx="100"
-            cy="100"
-            r="78"
-            stroke="#FFFFFF"
-            strokeWidth="15"
-            strokeLinecap="round"
-            strokeDasharray="118, 372"
-            transform="rotate(50 100 100)"
-            fill="none"
-          />
-          {/* Arc 3: Lilac */}
-          <Circle
-            cx="100"
-            cy="100"
-            r="78"
-            stroke="#CDB8F2"
-            strokeWidth="15"
-            strokeLinecap="round"
-            strokeDasharray="118, 372"
-            transform="rotate(170 100 100)"
-            fill="none"
-          />
-          {/* Pin Icon in center */}
-          <Path
-            d="M100 58C80 58 64 73 64 93c0 25 36 53 36 53s36-28 36-53c0-20-16-35-36-35z"
-            fill="#FFFFFF"
-          />
-          {/* Heart inside pin */}
-          <Path
-            d="M100 106C88 97 83 91 83 85c0-5 4-8 8.5-8 3.5 0 6.5 2 8.5 5 2-3 5-5 8.5-5 4.5 0 8.5 3 8.5 8 0 6-5 12-17 21z"
-            fill="#2F5FD0"
-          />
-        </G>
-      </Svg>
-    </View>
+  const renderLogo = (size: number = 50) => (
+    <Svg width={size} height={size} viewBox="0 0 200 200">
+      <Rect width="200" height="200" rx="46" fill="#2F5FD0" />
+      <G transform="matrix(0.82 0 0 0.82 18 18)">
+        <Circle cx="100" cy="100" r="78" stroke="#FFC83D" strokeWidth="15" strokeLinecap="round" strokeDasharray="118, 372" transform="rotate(-70 100 100)" fill="none" />
+        <Circle cx="100" cy="100" r="78" stroke="#FFFFFF" strokeWidth="15" strokeLinecap="round" strokeDasharray="118, 372" transform="rotate(50 100 100)" fill="none" />
+        <Circle cx="100" cy="100" r="78" stroke="#CDB8F2" strokeWidth="15" strokeLinecap="round" strokeDasharray="118, 372" transform="rotate(170 100 100)" fill="none" />
+        <Path d="M100 58C80 58 64 73 64 93c0 25 36 53 36 53s36-28 36-53c0-20-16-35-36-35z" fill="#FFFFFF" />
+        <Path d="M100 106C88 97 83 91 83 85c0-5 4-8 8.5-8 3.5 0 6.5 2 8.5 5 2-3 5-5 8.5-5 4.5 0 8.5 3 8.5 8 0 6-5 12-17 21z" fill="#2F5FD0" />
+      </G>
+    </Svg>
   );
 
-  /* Render 5-Step Permission Progress Bar */
-  const renderPermProgressBar = (stepIndex: number, stepLabel: string) => (
-    <View style={styles.permHeaderContainer}>
-      <View style={styles.permProgressBarsRow}>
-        {[1, 2, 3, 4, 5].map((i) => (
-          <View
-            key={i}
-            style={[
-              styles.permProgressSegment,
-              i <= stepIndex && styles.permProgressSegmentActive,
-            ]}
-          />
+  const renderProgress = (index: number, label: string, backTo?: OnboardingStep) => (
+    <View style={styles.progressHeader}>
+      <View style={styles.progressTopRow}>
+        {backTo ? (
+          <TouchableOpacity style={styles.backBtn} onPress={() => transitionTo(backTo)} activeOpacity={0.7}>
+            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+              <Path d="m15 18-6-6 6-6" />
+            </Svg>
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 34 }} />
+        )}
+        <Text style={styles.stepBadge}>PERMISSION {index} OF {TOTAL_PERMS}</Text>
+        <Text style={styles.stepRightLabel}>{label}</Text>
+      </View>
+      <View style={styles.progressTrack}>
+        {Array.from({ length: TOTAL_PERMS }).map((_, i) => (
+          <View key={i} style={[styles.progressSeg, i < index && styles.progressSegActive]} />
         ))}
       </View>
-      <View style={styles.permProgressLabelRow}>
-        <Text style={styles.permStepBadgeText}>PERMISSION {stepIndex} OF 5</Text>
-        <Text style={styles.permStepDescText}>{stepLabel}</Text>
-      </View>
     </View>
   );
 
-  /* GUIDE SLIDES DATA */
-  const guideSlides = [
-    {
-      title: 'Live Family Radar',
-      subtitle: 'Real-time continuous GPS tracking with speed, battery, and motion status for everyone you love.',
-      color: '#2F5FD0',
-      icon: (
-        <Svg width={64} height={64} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-          <Circle cx="12" cy="12" r="10" />
-          <Path d="m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36 6.36-2.12z" />
-        </Svg>
-      ),
-    },
-    {
-      title: 'Smart Safe Places',
-      subtitle: 'Create customizable safe zones for Home, School, and Work with instant arrival and departure notifications.',
-      color: '#0F7F72',
-      icon: (
-        <Svg width={64} height={64} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-          <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-          <Path d="m9 12 2 2 4-4" />
-        </Svg>
-      ),
-    },
-    {
-      title: 'Instant SOS & Guard',
-      subtitle: 'One-tap emergency alarm, automatic crash detection telemetry, and silent ambient check-in for peace of mind.',
-      color: '#E11D48',
-      icon: (
-        <Svg width={64} height={64} viewBox="0 0 24 24" fill="none" stroke="#E11D48" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-          <Path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-          <Path d="M12 9v4M12 17h.01" />
-        </Svg>
-      ),
-    },
-  ];
+  const renderPermCard = (opts: {
+    stepIndex: number;
+    label: string;
+    backTo: OnboardingStep;
+    iconBg: string;
+    icon: React.ReactNode;
+    title: string;
+    subtitle: string;
+    bullets: Array<{ title: string; desc: string }>;
+    granted: boolean;
+    statusText: string;
+    primaryLabel: string;
+    onPrimary: () => void;
+    onSkip: () => void;
+    skipLabel?: string;
+  }) => (
+    <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
+      {renderProgress(opts.stepIndex, opts.label, opts.backTo)}
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.permScroll}>
+        <View style={styles.card}>
+          <View style={[styles.permIconCircle, { backgroundColor: opts.iconBg }]}>{opts.icon}</View>
+          <Text style={styles.permTitle}>{opts.title}</Text>
+          <Text style={styles.permSubtitle}>{opts.subtitle}</Text>
 
-  /* FAMILY ROLES DATA */
-  const familyRoles = [
-    { id: 'Mom', label: 'Mom', emoji: '👩', desc: 'Family Organizer & Caregiver' },
-    { id: 'Dad', label: 'Dad', emoji: '👨', desc: 'Family Organizer & Caregiver' },
-    { id: 'Son', label: 'Son', emoji: '👦', desc: 'Safe Zones & Drive Alerts' },
-    { id: 'Daughter', label: 'Daughter', emoji: '👧', desc: 'Safe Zones & Drive Alerts' },
-    { id: 'Grandparent', label: 'Grandparent', emoji: '👵', desc: 'Check-in & Quick SOS' },
-    { id: 'Friend', label: 'Friend', emoji: '🤝', desc: 'Trusted Circle Member' },
-  ];
-
-  return (
-    <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F3F7FF" />
-
-      {/* ============================================================ */}
-      {/* 1. SPLASH SCREEN                                             */}
-      {/* ============================================================ */}
-      {currentStep === 'splash' && (
-        <Animated.View
-          style={[
-            styles.splashContainer,
-            {
-              opacity: splashOpacity,
-              transform: [{ scale: splashScale }],
-            },
-          ]}
-        >
-          {renderAppLogo(130)}
-          <Text style={styles.splashTitle}>OUR NEST</Text>
-          <Text style={styles.splashTagline}>Always together, always safe</Text>
-
-          <TouchableOpacity
-            style={styles.splashContinueBtn}
-            onPress={() => transitionTo('guide')}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.splashContinueBtnText}>Get Started</Text>
-          </TouchableOpacity>
-        </Animated.View>
-      )}
-
-      {/* ============================================================ */}
-      {/* 2. GUIDE SCREENS (WALKTHROUGH)                              */}
-      {/* ============================================================ */}
-      {currentStep === 'guide' && (
-        <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
-          <View style={styles.guideTopBar}>
-            {renderAppLogo(44)}
-            <TouchableOpacity
-              onPress={() => transitionTo('login')}
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-            >
-              <Text style={styles.skipBtnText}>Skip</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.guideCard}>
-            <View style={[styles.guideIconWrap, { backgroundColor: '#F3F7FF' }]}>
-              {guideSlides[guideIndex].icon}
-            </View>
-
-            <Text style={styles.guideSlideTitle}>{guideSlides[guideIndex].title}</Text>
-            <Text style={styles.guideSlideSubtitle}>{guideSlides[guideIndex].subtitle}</Text>
-          </View>
-
-          {/* Dots Indicator */}
-          <View style={styles.dotsRow}>
-            {guideSlides.map((_, i) => (
-              <View
-                key={i}
-                style={[
-                  styles.dot,
-                  guideIndex === i ? styles.dotActive : null,
-                ]}
-              />
+          <View style={styles.bulletList}>
+            {opts.bullets.map((b) => (
+              <View key={b.title} style={styles.bulletRow}>
+                <View style={styles.bulletCheck}>
+                  <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
+                    <Path d="m5 12 5 5L20 7" />
+                  </Svg>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.bulletTitle}>{b.title}</Text>
+                  <Text style={styles.bulletDesc}>{b.desc}</Text>
+                </View>
+              </View>
             ))}
           </View>
 
-          {/* Next / Continue Buttons */}
-          <View style={styles.actionRowBottom}>
-            <TouchableOpacity
-              style={styles.primaryBtn}
-              activeOpacity={0.85}
-              onPress={() => {
-                if (guideIndex < guideSlides.length - 1) {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setGuideIndex(guideIndex + 1);
-                } else {
-                  transitionTo('login');
-                }
-              }}
-            >
-              <Text style={styles.primaryBtnText}>
-                {guideIndex < guideSlides.length - 1 ? 'Next' : 'Continue'}
-              </Text>
-            </TouchableOpacity>
+          <View style={[styles.statusPill, opts.granted ? styles.statusPillOk : styles.statusPillWait]}>
+            <View style={[styles.statusDot, { backgroundColor: opts.granted ? '#10B981' : '#F59E0B' }]} />
+            <Text style={[styles.statusText, { color: opts.granted ? '#047857' : '#B45309' }]}>
+              {opts.statusText}
+            </Text>
           </View>
-        </Animated.View>
-      )}
+        </View>
+      </ScrollView>
 
-      {/* ============================================================ */}
-      {/* 3. SIMPLEST LOGIN SCREEN                                     */}
-      {/* ============================================================ */}
-      {currentStep === 'login' && (
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={{ flex: 1 }}
-        >
+      <View style={styles.bottomActions}>
+        <TouchableOpacity style={styles.primaryBtn} onPress={opts.onPrimary} activeOpacity={0.85}>
+          <Text style={styles.primaryBtnText}>{opts.primaryLabel}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.skipBtn} onPress={opts.onSkip} activeOpacity={0.7}>
+          <Text style={styles.skipBtnText}>{opts.skipLabel || 'Skip for now'}</Text>
+        </TouchableOpacity>
+      </View>
+    </Animated.View>
+  );
+
+  const signedInEmail = userProfile.email || authUser?.email || '';
+
+  return (
+    <View style={styles.container}>
+      <StatusBar barStyle="dark-content" backgroundColor="#FFF9EF" />
+
+      {/* STEP 1: PROFILE & PHONE (NO EMAIL RE-PROMPT, NO DUMMY SUGGESTIONS) */}
+      {currentStep === 'profile' && (
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
-            <View style={styles.headerHero}>
-              {renderAppLogo(56)}
-              <Text style={styles.stepTitle}>Welcome to OUR NEST</Text>
-              <Text style={styles.stepSubtitle}>
-                Enter your phone number or email to sign in or get started
-              </Text>
-            </View>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollBody}>
+              <View style={styles.hero}>
+                {renderLogo(56)}
+                <Text style={styles.title}>Complete Your Profile</Text>
+                <Text style={styles.subtitle}>
+                  Confirm your name and phone number so your family can reach and identify you.
+                </Text>
+                {signedInEmail ? (
+                  <View style={styles.accountPill}>
+                    <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+                      <Path d="m5 12 5 5L20 7" />
+                    </Svg>
+                    <Text style={styles.accountPillText}>{signedInEmail}</Text>
+                  </View>
+                ) : null}
+              </View>
 
-            <View style={styles.formCard}>
-              <Text style={styles.inputLabel}>Phone Number or Email</Text>
-              <TextInput
-                style={styles.textInput}
-                placeholder="e.g. +1 555-234-5678 or sarah@example.com"
-                placeholderTextColor="#94A3B8"
-                value={loginInput}
-                onChangeText={setLoginInput}
-                keyboardType="email-address"
-                autoCapitalize="none"
-              />
+              <View style={styles.card}>
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.label}>Full Name</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Enter your name"
+                    placeholderTextColor="#94A3B8"
+                    value={fullName}
+                    onChangeText={setFullName}
+                    autoCapitalize="words"
+                  />
+                </View>
 
-              {/* 1-Tap Quick Demo Sign-in */}
-              <View style={styles.quickSignInRow}>
-                <Text style={styles.quickSignInLabel}>Or 1-Tap Quick Start:</Text>
-                <View style={styles.quickChips}>
-                  <TouchableOpacity
-                    style={styles.quickChip}
-                    onPress={() => {
-                      setLoginInput('+1 (555) 234-5678');
-                      setFullName('Sarah');
-                      setSelectedRole('Mom');
-                    }}
-                  >
-                    <Text style={styles.quickChipText}>👩 Mom (Sarah)</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.quickChip}
-                    onPress={() => {
-                      setLoginInput('+1 (555) 987-6543');
-                      setFullName('David');
-                      setSelectedRole('Dad');
-                    }}
-                  >
-                    <Text style={styles.quickChipText}>👨 Dad (David)</Text>
-                  </TouchableOpacity>
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.label}>Phone Number (for emergency dial &amp; SOS)</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="+977 98XXXXXXXX"
+                    placeholderTextColor="#94A3B8"
+                    value={phone}
+                    onChangeText={setPhone}
+                    keyboardType="phone-pad"
+                  />
+                </View>
+
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.label}>Birthday (optional)</Text>
+                  <View style={styles.dateRow}>
+                    <TextInput
+                      style={[styles.input, styles.dateInput]}
+                      placeholder="MM"
+                      placeholderTextColor="#94A3B8"
+                      value={birthMonth}
+                      onChangeText={setBirthMonth}
+                      keyboardType="numeric"
+                      maxLength={2}
+                    />
+                    <Text style={styles.dateSep}>/</Text>
+                    <TextInput
+                      style={[styles.input, styles.dateInput]}
+                      placeholder="DD"
+                      placeholderTextColor="#94A3B8"
+                      value={birthDay}
+                      onChangeText={setBirthDay}
+                      keyboardType="numeric"
+                      maxLength={2}
+                    />
+                    <Text style={styles.dateSep}>/</Text>
+                    <TextInput
+                      style={[styles.input, { flex: 1.5, textAlign: 'center' }]}
+                      placeholder="YYYY"
+                      placeholderTextColor="#94A3B8"
+                      value={birthYear}
+                      onChangeText={setBirthYear}
+                      keyboardType="numeric"
+                      maxLength={4}
+                    />
+                  </View>
                 </View>
               </View>
-            </View>
+            </ScrollView>
 
-            <View style={styles.actionRowBottom}>
+            <View style={styles.bottomActions}>
               <TouchableOpacity
-                style={styles.primaryBtn}
+                style={[styles.primaryBtn, busy && { opacity: 0.7 }]}
+                onPress={handleSaveProfileNext}
+                disabled={busy}
                 activeOpacity={0.85}
-                onPress={() => {
-                  if (!loginInput.trim()) {
-                    setLoginInput('+1 (555) 234-5678');
-                  }
-                  transitionTo('birthday');
-                }}
               >
-                <Text style={styles.primaryBtnText}>Continue</Text>
+                {busy ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Text style={styles.primaryBtnText}>Continue</Text>}
               </TouchableOpacity>
             </View>
           </Animated.View>
         </KeyboardAvoidingView>
       )}
 
-      {/* ============================================================ */}
-      {/* 4. BIRTHDAY PROMPT                                           */}
-      {/* ============================================================ */}
-      {currentStep === 'birthday' && (
-        <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
-          <View style={styles.headerHero}>
-            <View style={styles.iconCircle}>
-              <Svg width={32} height={32} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                <Rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                <Path d="M16 2v4M8 2v4M3 10h18" />
-              </Svg>
-            </View>
-            <Text style={styles.stepTitle}>When is your birthday?</Text>
-            <Text style={styles.stepSubtitle}>
-              Helps us configure child protection, driving telemetry, or organizer features
-            </Text>
-          </View>
-
-          <View style={styles.formCard}>
-            <View style={styles.dateInputRow}>
-              {/* Month */}
-              <View style={styles.dateBox}>
-                <Text style={styles.dateBoxLabel}>Month</Text>
-                <TextInput
-                  style={styles.dateInput}
-                  value={birthMonth}
-                  onChangeText={setBirthMonth}
-                  placeholder="MM"
-                  maxLength={2}
-                  keyboardType="numeric"
-                />
-              </View>
-
-              <Text style={styles.dateSlash}>/</Text>
-
-              {/* Day */}
-              <View style={styles.dateBox}>
-                <Text style={styles.dateBoxLabel}>Day</Text>
-                <TextInput
-                  style={styles.dateInput}
-                  value={birthDay}
-                  onChangeText={setBirthDay}
-                  placeholder="DD"
-                  maxLength={2}
-                  keyboardType="numeric"
-                />
-              </View>
-
-              <Text style={styles.dateSlash}>/</Text>
-
-              {/* Year */}
-              <View style={styles.dateBox}>
-                <Text style={styles.dateBoxLabel}>Year</Text>
-                <TextInput
-                  style={styles.dateInput}
-                  value={birthYear}
-                  onChangeText={setBirthYear}
-                  placeholder="YYYY"
-                  maxLength={4}
-                  keyboardType="numeric"
-                />
-              </View>
-            </View>
-
-            <View style={styles.nameInputWrap}>
-              <Text style={styles.inputLabel}>Your Name</Text>
-              <TextInput
-                style={styles.textInput}
-                placeholder="e.g. Sarah"
-                placeholderTextColor="#94A3B8"
-                value={fullName}
-                onChangeText={setFullName}
-              />
-            </View>
-          </View>
-
-          <View style={styles.actionRowBottom}>
-            <TouchableOpacity
-              style={styles.primaryBtn}
-              activeOpacity={0.85}
-              onPress={() => transitionTo('role')}
-            >
-              <Text style={styles.primaryBtnText}>Continue</Text>
-            </TouchableOpacity>
-          </View>
-        </Animated.View>
-      )}
-
-      {/* ============================================================ */}
-      {/* 5. ROLE SELECTION                                            */}
-      {/* ============================================================ */}
+      {/* STEP 2: FAMILY ROLE */}
       {currentStep === 'role' && (
         <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
-          <View style={styles.headerHero}>
-            <Text style={styles.stepTitle}>What is your role?</Text>
-            <Text style={styles.stepSubtitle}>
-              Select your family role in the circle
-            </Text>
+          <View style={styles.topBackRow}>
+            <TouchableOpacity style={styles.backBtn} onPress={() => transitionTo('profile')} activeOpacity={0.7}>
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="m15 18-6-6 6-6" />
+              </Svg>
+            </TouchableOpacity>
+          </View>
+          <View style={[styles.hero, { marginTop: 4 }]}>
+            <Text style={styles.title}>Your Family Role</Text>
+            <Text style={styles.subtitle}>Helps tailor safety alerts and controls for your circle.</Text>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.rolesGrid}>
-            {familyRoles.map((role) => {
-              const isSelected = selectedRole === role.id;
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.rolesList}>
+            {ROLE_OPTIONS.map((role) => {
+              const active = selectedRole === role.id;
               return (
                 <TouchableOpacity
                   key={role.id}
-                  style={[
-                    styles.roleCard,
-                    isSelected && styles.roleCardActive,
-                  ]}
-                  activeOpacity={0.8}
+                  style={[styles.roleCard, active && styles.roleCardActive]}
                   onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    Haptics.selectionAsync().catch(() => {});
                     setSelectedRole(role.id);
                   }}
+                  activeOpacity={0.8}
                 >
-                  <Text style={styles.roleEmoji}>{role.emoji}</Text>
-                  <View style={styles.roleInfo}>
-                    <Text style={[styles.roleLabel, isSelected && styles.roleLabelActive]}>
-                      {role.label}
-                    </Text>
+                  <View style={[styles.roleIconBox, active && { backgroundColor: '#2F5FD0' }]}>
+                    <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke={active ? '#FFFFFF' : '#2F5FD0'} strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+                      <Circle cx="12" cy="8" r="4" />
+                      <Path d="M4 20a8 8 0 0 1 16 0" />
+                    </Svg>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.roleLabel, active && { color: '#2F5FD0' }]}>{role.label}</Text>
                     <Text style={styles.roleDesc}>{role.desc}</Text>
                   </View>
-                  {isSelected && (
-                    <View style={styles.roleCheckmark}>
-                      <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
+                  {active && (
+                    <View style={styles.roleCheck}>
+                      <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
                         <Path d="m5 12 5 5L20 7" />
                       </Svg>
                     </View>
@@ -740,787 +708,493 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             })}
           </ScrollView>
 
-          <View style={styles.actionRowBottom}>
+          <View style={styles.bottomActions}>
             <TouchableOpacity
-              style={styles.primaryBtn}
+              style={[styles.primaryBtn, busy && { opacity: 0.7 }]}
+              onPress={handleSaveRoleNext}
+              disabled={busy}
               activeOpacity={0.85}
-              onPress={() => transitionTo('circle')}
             >
-              <Text style={styles.primaryBtnText}>Continue</Text>
+              {busy ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Text style={styles.primaryBtnText}>Continue</Text>}
             </TouchableOpacity>
           </View>
         </Animated.View>
       )}
 
-      {/* ============================================================ */}
-      {/* 6. JOIN OR CREATE CIRCLE                                     */}
-      {/* ============================================================ */}
+      {/* STEP 3: CREATE OR JOIN CIRCLE (only if user has no circles yet) */}
       {currentStep === 'circle' && (
-        <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
-          <View style={styles.headerHero}>
-            {renderAppLogo(52)}
-            <Text style={styles.stepTitle}>Connect your Circle</Text>
-            <Text style={styles.stepSubtitle}>
-              Create a new family circle or join an existing one
-            </Text>
-          </View>
-
-          {/* Mode Switcher Tabs */}
-          <View style={styles.tabsRow}>
-            <TouchableOpacity
-              style={[styles.tabBtn, circleMode === 'create' && styles.tabBtnActive]}
-              onPress={() => setCircleMode('create')}
-            >
-              <Text style={[styles.tabBtnText, circleMode === 'create' && styles.tabBtnTextActive]}>
-                Create Circle
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.tabBtn, circleMode === 'join' && styles.tabBtnActive]}
-              onPress={() => setCircleMode('join')}
-            >
-              <Text style={[styles.tabBtnText, circleMode === 'join' && styles.tabBtnTextActive]}>
-                Join Circle
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.formCard}>
-            {circleMode === 'create' ? (
-              <View style={{ gap: 12 }}>
-                <Text style={styles.inputLabel}>Circle Name</Text>
-                <TextInput
-                  style={styles.textInput}
-                  placeholder="e.g. Our Family, Smiths"
-                  placeholderTextColor="#94A3B8"
-                  value={circleName}
-                  onChangeText={setCircleName}
-                />
-                <View style={styles.circleInfoNotice}>
-                  <Text style={styles.circleInfoNoticeText}>
-                    ✨ You will get an invite code (e.g. SAFE-8921) to share with family members.
-                  </Text>
-                </View>
-              </View>
-            ) : (
-              <View style={{ gap: 12 }}>
-                <Text style={styles.inputLabel}>6-Digit Invite Code</Text>
-                <TextInput
-                  style={[styles.textInput, { letterSpacing: 4, fontFamily: 'Fredoka-Bold', fontSize: 18 }]}
-                  placeholder="SAFE-0000"
-                  placeholderTextColor="#94A3B8"
-                  value={inviteCode}
-                  onChangeText={setInviteCode}
-                  autoCapitalize="characters"
-                />
-                <View style={styles.circleInfoNotice}>
-                  <Text style={styles.circleInfoNoticeText}>
-                    Ask the organizer of your family circle for their 6-digit invite code.
-                  </Text>
-                </View>
-              </View>
-            )}
-          </View>
-
-          <View style={styles.actionRowBottom}>
-            <TouchableOpacity
-              style={styles.primaryBtn}
-              activeOpacity={0.85}
-              onPress={() => transitionTo('perm_location_while_using')}
-            >
-              <Text style={styles.primaryBtnText}>Setup Permissions (1/5) →</Text>
-            </TouchableOpacity>
-          </View>
-        </Animated.View>
-      )}
-
-      {/* ============================================================ */}
-      {/* 7. PERMISSION 1: LOCATION - WHILE USING                      */}
-      {/* ============================================================ */}
-      {currentStep === 'perm_location_while_using' && (
-        <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
-          {renderPermProgressBar(1, 'Location: While Using App')}
-
-          <View style={styles.permCard}>
-            <View style={[styles.permIconCircle, { backgroundColor: '#EFF6FF' }]}>
-              <Svg width={40} height={40} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                <Path d="M12 21s-7-4.35-7-10a7 7 0 0 1 14 0c0 5.65-7 10-7 10z" />
-                <Circle cx="12" cy="10" r="2.5" />
-              </Svg>
-            </View>
-
-            <Text style={styles.permTitle}>Location Access</Text>
-            <Text style={styles.permSubtitle}>
-              Select <Text style={{ fontFamily: 'Nunito-Bold', color: '#17203A' }}>"While using the app"</Text> in the system prompt so your family can see your live marker when you have the app open.
-            </Text>
-
-            <View style={styles.permBulletList}>
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>📍</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Live Marker on Map</Text>
-                  <Text style={styles.permBulletDesc}>Displays your real-time position on your family's interactive map.</Text>
-                </View>
-              </View>
-
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>🏠</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Safe Zone Check-In</Text>
-                  <Text style={styles.permBulletDesc}>Enables 1-tap check-ins when you reach Home, Work, or School.</Text>
-                </View>
-              </View>
-
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>🔒</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Private & Encrypted</Text>
-                  <Text style={styles.permBulletDesc}>Never shared with third parties or advertisers.</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Status Pill */}
-            <View style={[styles.permStatusPill, whileUsingGranted ? styles.permStatusPillGranted : styles.permStatusPillPending]}>
-              <View style={[styles.permStatusDot, whileUsingGranted ? styles.permStatusDotGranted : styles.permStatusDotPending]} />
-              <Text style={[styles.permStatusText, whileUsingGranted ? styles.permStatusTextGranted : styles.permStatusTextPending]}>
-                {whileUsingGranted ? 'Location (While Using) Granted ✓' : 'Action Required: Select "While using the app"'}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.actionRowBottom}>
-            <TouchableOpacity
-              style={styles.primaryBtn}
-              activeOpacity={0.85}
-              onPress={whileUsingGranted ? () => transitionTo('perm_location_always') : handleRequestWhileUsing}
-            >
-              <Text style={styles.primaryBtnText}>
-                {whileUsingGranted ? 'Next: Background Location →' : 'Allow While Using App'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.skipTextBtn}
-              onPress={() => transitionTo('perm_location_always')}
-            >
-              <Text style={styles.skipTextBtnLabel}>Skip this step</Text>
-            </TouchableOpacity>
-          </View>
-        </Animated.View>
-      )}
-
-      {/* ============================================================ */}
-      {/* 8. PERMISSION 2: LOCATION - ALWAYS / ALL THE TIME            */}
-      {/* ============================================================ */}
-      {currentStep === 'perm_location_always' && (
-        <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
-          {renderPermProgressBar(2, 'Location: Allow All The Time')}
-
-          <View style={styles.permCard}>
-            <View style={[styles.permIconCircle, { backgroundColor: '#ECFDF5' }]}>
-              <Svg width={40} height={40} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                <Circle cx="12" cy="11" r="3" />
-                <Path d="m10 11 1.5 1.5L14 9.5" />
-              </Svg>
-            </View>
-
-            <Text style={styles.permTitle}>Allow All The Time</Text>
-            <Text style={styles.permSubtitle}>
-              Select <Text style={{ fontFamily: 'Nunito-Bold', color: '#17203A' }}>"Allow all the time"</Text> so your safe place arrivals and SOS alerts work when your phone is in your pocket or screen is locked.
-            </Text>
-
-            <View style={styles.permBulletList}>
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>🔔</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Automatic Place Alerts</Text>
-                  <Text style={styles.permBulletDesc}>Notifies your family when you arrive or leave Home or School automatically.</Text>
-                </View>
-              </View>
-
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>🚨</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Continuous SOS Protection</Text>
-                  <Text style={styles.permBulletDesc}>Emergency rescue coordinates broadcast even if you cannot unlock your phone.</Text>
-                </View>
-              </View>
-
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>⚡</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Intelligent Battery Saver</Text>
-                  <Text style={styles.permBulletDesc}>Automatically sleeps when resting on a desk or at night to save battery.</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Status Pill */}
-            <View style={[styles.permStatusPill, alwaysGranted ? styles.permStatusPillGranted : styles.permStatusPillPending]}>
-              <View style={[styles.permStatusDot, alwaysGranted ? styles.permStatusDotGranted : styles.permStatusDotPending]} />
-              <Text style={[styles.permStatusText, alwaysGranted ? styles.permStatusTextGranted : styles.permStatusTextPending]}>
-                {alwaysGranted ? 'Background Location: Granted ✓' : 'Requires "Allow all the time" in Settings'}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.actionRowBottom}>
-            <TouchableOpacity
-              style={styles.primaryBtn}
-              activeOpacity={0.85}
-              onPress={alwaysGranted ? () => transitionTo('perm_location_precise') : handleRequestAlways}
-            >
-              <Text style={styles.primaryBtnText}>
-                {alwaysGranted ? 'Next: Precise Location →' : 'Allow All The Time'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.skipTextBtn}
-              onPress={() => transitionTo('perm_location_precise')}
-            >
-              <Text style={styles.skipTextBtnLabel}>Skip this step</Text>
-            </TouchableOpacity>
-          </View>
-        </Animated.View>
-      )}
-
-      {/* ============================================================ */}
-      {/* 9. PERMISSION 3: PRECISE LOCATION                            */}
-      {/* ============================================================ */}
-      {currentStep === 'perm_location_precise' && (
-        <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
-          {renderPermProgressBar(3, 'Precise GPS Location')}
-
-          <View style={styles.permCard}>
-            <View style={[styles.permIconCircle, { backgroundColor: '#F5F3FF' }]}>
-              <Svg width={40} height={40} viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                <Circle cx="12" cy="12" r="10" />
-                <Path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
-                <Circle cx="12" cy="12" r="4" />
-              </Svg>
-            </View>
-
-            <Text style={styles.permTitle}>Precise Location</Text>
-            <Text style={styles.permSubtitle}>
-              Ensure <Text style={{ fontFamily: 'Nunito-Bold', color: '#17203A' }}>"Precise"</Text> toggle is enabled for pinpoint 5-meter accuracy to eliminate false boundary alarms.
-            </Text>
-
-            {/* Comparison Cards */}
-            <View style={styles.comparisonRow}>
-              <View style={[styles.comparisonBox, { borderColor: '#FECACA', backgroundColor: '#FEF2F2' }]}>
-                <Text style={styles.comparisonBoxTitle}>❌ Approximate</Text>
-                <Text style={styles.comparisonBoxDesc}>~2,000m radius. Causes false alerts and wrong zone triggers.</Text>
-              </View>
-
-              <View style={[styles.comparisonBox, { borderColor: '#A7F3D0', backgroundColor: '#ECFDF5' }]}>
-                <Text style={[styles.comparisonBoxTitle, { color: '#059669' }]}>✅ Precise</Text>
-                <Text style={styles.comparisonBoxDesc}>~5m accuracy. Pinpoints exact house, school gate, or store.</Text>
-              </View>
-            </View>
-
-            <View style={styles.permBulletList}>
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>🎯</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Accurate Safe Geofences</Text>
-                  <Text style={styles.permBulletDesc}>Triggers only when your child or family actually arrives at the safe zone.</Text>
-                </View>
-              </View>
-
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>🏎️</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Accurate Speed Telemetry</Text>
-                  <Text style={styles.permBulletDesc}>Calculates real-time speed and turns for teenage driving safety.</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Status Pill */}
-            <View style={[styles.permStatusPill, preciseGranted ? styles.permStatusPillGranted : styles.permStatusPillPending]}>
-              <View style={[styles.permStatusDot, preciseGranted ? styles.permStatusDotGranted : styles.permStatusDotPending]} />
-              <Text style={[styles.permStatusText, preciseGranted ? styles.permStatusTextGranted : styles.permStatusTextPending]}>
-                {preciseGranted ? 'Precise Accuracy: Enabled ✓' : 'Toggle "Precise" ON in system dialog'}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.actionRowBottom}>
-            <TouchableOpacity
-              style={styles.primaryBtn}
-              activeOpacity={0.85}
-              onPress={preciseGranted ? () => transitionTo('perm_activity_recognition') : handleRequestPrecise}
-            >
-              <Text style={styles.primaryBtnText}>
-                {preciseGranted ? 'Next: Physical Activity →' : 'Enable Precise Location'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.skipTextBtn}
-              onPress={() => transitionTo('perm_activity_recognition')}
-            >
-              <Text style={styles.skipTextBtnLabel}>Skip this step</Text>
-            </TouchableOpacity>
-          </View>
-        </Animated.View>
-      )}
-
-      {/* ============================================================ */}
-      {/* 10. PERMISSION 4: PHYSICAL ACTIVITY                          */}
-      {/* ============================================================ */}
-      {currentStep === 'perm_activity_recognition' && (
-        <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
-          {renderPermProgressBar(4, 'Physical Activity Recognition')}
-
-          <View style={styles.permCard}>
-            <View style={[styles.permIconCircle, { backgroundColor: '#FEF3C7' }]}>
-              <Svg width={40} height={40} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                <Path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2 10.9 2 11 2 11.2V16c0 .6.4 1 1 1h2" />
-                <Circle cx="7" cy="17" r="2" />
-                <Circle cx="17" cy="17" r="2" />
-              </Svg>
-            </View>
-
-            <Text style={styles.permTitle}>Physical Activity</Text>
-            <Text style={styles.permSubtitle}>
-              Detects whether you are walking, driving, or stationary for intelligent crash detection and 90% battery saving.
-            </Text>
-
-            <View style={styles.permBulletList}>
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>🚗</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Vehicle Crash Detection</Text>
-                  <Text style={styles.permBulletDesc}>Automatically arms high-speed crash sensors when you begin driving.</Text>
-                </View>
-              </View>
-
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>🚶</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Walking & Trip Timelines</Text>
-                  <Text style={styles.permBulletDesc}>Builds clear activity logs showing when members walked or drove.</Text>
-                </View>
-              </View>
-
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>🔋</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Battery Power Saver</Text>
-                  <Text style={styles.permBulletDesc}>Suspends active GPS polling when the device is resting on a desk.</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Status Pill */}
-            <View style={[styles.permStatusPill, activityGranted ? styles.permStatusPillGranted : styles.permStatusPillPending]}>
-              <View style={[styles.permStatusDot, activityGranted ? styles.permStatusDotGranted : styles.permStatusDotPending]} />
-              <Text style={[styles.permStatusText, activityGranted ? styles.permStatusTextGranted : styles.permStatusTextPending]}>
-                {activityGranted ? 'Physical Activity: Granted ✓' : 'Action Required: Tap Allow'}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.actionRowBottom}>
-            <TouchableOpacity
-              style={styles.primaryBtn}
-              activeOpacity={0.85}
-              onPress={activityGranted ? () => transitionTo('perm_display_over_apps') : handleRequestActivity}
-            >
-              <Text style={styles.primaryBtnText}>
-                {activityGranted ? 'Next: Display Over Apps →' : 'Allow Physical Activity'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.skipTextBtn}
-              onPress={() => transitionTo('perm_display_over_apps')}
-            >
-              <Text style={styles.skipTextBtnLabel}>Skip this step</Text>
-            </TouchableOpacity>
-          </View>
-        </Animated.View>
-      )}
-
-      {/* ============================================================ */}
-      {/* 11. PERMISSION 5: DISPLAY OVER OTHER APPS                     */}
-      {/* ============================================================ */}
-      {currentStep === 'perm_display_over_apps' && (
-        <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
-          {renderPermProgressBar(5, 'Display Over Other Apps')}
-
-          <View style={styles.permCard}>
-            <View style={[styles.permIconCircle, { backgroundColor: '#FFE4E6' }]}>
-              <Svg width={40} height={40} viewBox="0 0 24 24" fill="none" stroke="#E11D48" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                <Rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-                <Path d="M8 21h8M12 17v4" />
-                <Circle cx="12" cy="10" r="3" fill="#E11D48" />
-              </Svg>
-            </View>
-
-            <Text style={styles.permTitle}>Display Over Other Apps</Text>
-            <Text style={styles.permSubtitle}>
-              Allows urgent emergency sirens, SOS alerts, and crash warnings to pop up over your lock screen or when using other apps.
-            </Text>
-
-            <View style={styles.permBulletList}>
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>🚨</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Immediate SOS Alert Popups</Text>
-                  <Text style={styles.permBulletDesc}>Displays critical family alarms even when watching video or playing games.</Text>
-                </View>
-              </View>
-
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>💥</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>10-Second Crash Countdown</Text>
-                  <Text style={styles.permBulletDesc}>Full-screen emergency screen with 1-tap cancel or auto 911 dispatch.</Text>
-                </View>
-              </View>
-
-              <View style={styles.permBulletItem}>
-                <Text style={styles.permBulletEmoji}>🛡️</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.permBulletTitle}>Zero Ads & Zero Spam</Text>
-                  <Text style={styles.permBulletDesc}>Strictly reserved for genuine life-safety emergency notifications.</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Status Pill */}
-            <View style={[styles.permStatusPill, overlayGranted ? styles.permStatusPillGranted : styles.permStatusPillPending]}>
-              <View style={[styles.permStatusDot, overlayGranted ? styles.permStatusDotGranted : styles.permStatusDotPending]} />
-              <Text style={[styles.permStatusText, overlayGranted ? styles.permStatusTextGranted : styles.permStatusTextPending]}>
-                {overlayGranted ? 'Display Over Apps Configured ✓' : 'Tap to open System Overlay Settings'}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.actionRowBottom}>
-            <TouchableOpacity
-              style={styles.primaryBtn}
-              activeOpacity={0.85}
-              onPress={overlayGranted ? handleFinish : handleRequestDisplayOverApps}
-            >
-              <Text style={styles.primaryBtnText}>
-                {overlayGranted ? 'Finish Setup & Enter Safe Family 🚀' : 'Enable Overlay Permission'}
-              </Text>
-            </TouchableOpacity>
-
-            {!overlayGranted && (
-              <TouchableOpacity
-                style={styles.skipTextBtn}
-                onPress={handleFinish}
-              >
-                <Text style={styles.skipTextBtnLabel}>Skip and Complete Setup</Text>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Animated.View style={[styles.stepContainer, { opacity: contentFade }]}>
+            <View style={styles.topBackRow}>
+              <TouchableOpacity style={styles.backBtn} onPress={() => transitionTo('role')} activeOpacity={0.7}>
+                <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="m15 18-6-6 6-6" />
+                </Svg>
               </TouchableOpacity>
-            )}
-          </View>
-        </Animated.View>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollBody}>
+              <View style={styles.hero}>
+                {renderLogo(52)}
+                <Text style={styles.title}>Connect Your Circle</Text>
+                <Text style={styles.subtitle}>Create a private family circle or join with an invite code.</Text>
+              </View>
+
+              <View style={styles.segmentWrap}>
+                <TouchableOpacity
+                  style={[styles.segmentBtn, circleMode === 'create' && styles.segmentBtnActive]}
+                  onPress={() => setCircleMode('create')}
+                >
+                  <Text style={[styles.segmentText, circleMode === 'create' && styles.segmentTextActive]}>Create Circle</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.segmentBtn, circleMode === 'join' && styles.segmentBtnActive]}
+                  onPress={() => setCircleMode('join')}
+                >
+                  <Text style={[styles.segmentText, circleMode === 'join' && styles.segmentTextActive]}>Join Circle</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.card}>
+                {circleMode === 'create' ? (
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.label}>Circle Name</Text>
+                    <TextInput
+                      style={styles.input}
+                      placeholder="e.g. The Sharma Family"
+                      placeholderTextColor="#94A3B8"
+                      value={circleName}
+                      onChangeText={setCircleName}
+                    />
+                    <Text style={styles.helperText}>
+                      You will receive a unique invite code to share with your family members.
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.label}>Invite Code</Text>
+                    <TextInput
+                      style={[styles.input, { letterSpacing: 2, textTransform: 'uppercase' }]}
+                      placeholder="e.g. SAFE-XXXX"
+                      placeholderTextColor="#94A3B8"
+                      value={inviteCode}
+                      onChangeText={setInviteCode}
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                    />
+                    <Text style={styles.helperText}>
+                      Ask your circle organizer for their invite code.
+                    </Text>
+                  </View>
+                )}
+              </View>
+            </ScrollView>
+
+            <View style={styles.bottomActions}>
+              <TouchableOpacity
+                style={[styles.primaryBtn, busy && { opacity: 0.7 }]}
+                onPress={handleCircleContinue}
+                disabled={busy}
+                activeOpacity={0.85}
+              >
+                {busy ? (
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>
+                    {circleMode === 'create' ? 'Create Circle & Setup Permissions' : 'Join Circle & Setup Permissions'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </Animated.View>
+        </KeyboardAvoidingView>
       )}
+
+      {/* PERMISSION 1: LOCATION (WHILE USING) */}
+      {currentStep === 'perm_location_while_using' &&
+        renderPermCard({
+          stepIndex: 1,
+          label: 'Location',
+          backTo: userCircles.length === 0 ? 'circle' : 'role',
+          iconBg: '#EFF6FF',
+          icon: (
+            <Svg width={36} height={36} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+              <Path d="M12 21s-7-4.35-7-10a7 7 0 0 1 14 0c0 5.65-7 10-7 10z" />
+              <Circle cx="12" cy="10" r="2.5" />
+            </Svg>
+          ),
+          title: 'Location While Using App',
+          subtitle: 'Choose "While using the app" so your family can view your live marker when the app is open.',
+          bullets: [
+            { title: 'Live Family Map', desc: 'Shows your real-time position to invited circle members only.' },
+            { title: 'Quick Safe Check-Ins', desc: 'Lets you share arrivals at Home, School, or Work.' },
+          ],
+          granted: whileUsingGranted,
+          statusText: whileUsingGranted ? 'Granted' : 'Tap below to allow',
+          primaryLabel: whileUsingGranted ? 'Continue' : 'Allow While Using App',
+          onPrimary: whileUsingGranted ? () => transitionTo('perm_location_always') : handleRequestWhileUsing,
+          onSkip: () => transitionTo('perm_location_always'),
+        })}
+
+      {/* PERMISSION 2: LOCATION (ALWAYS) */}
+      {currentStep === 'perm_location_always' &&
+        renderPermCard({
+          stepIndex: 2,
+          label: 'Background',
+          backTo: 'perm_location_while_using',
+          iconBg: '#ECFDF5',
+          icon: (
+            <Svg width={36} height={36} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+              <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <Path d="m9 12 2 2 4-4" />
+            </Svg>
+          ),
+          title: 'Allow Location All The Time',
+          subtitle: 'Select "Allow all the time" so safe-zone alerts and SOS breadcrumbs work even when your phone is locked.',
+          bullets: [
+            { title: 'Automatic Place Alerts', desc: 'Notifies your family when you arrive or leave Home or School.' },
+            { title: 'Walk-Home & SOS Guard', desc: 'Continues sharing emergency coordinates in the background.' },
+          ],
+          granted: alwaysGranted,
+          statusText: alwaysGranted ? 'Granted' : 'Requires "Allow all the time"',
+          primaryLabel: alwaysGranted ? 'Continue' : 'Allow All The Time',
+          onPrimary: alwaysGranted ? () => transitionTo('perm_location_precise') : handleRequestAlways,
+          onSkip: () => transitionTo('perm_location_precise'),
+        })}
+
+      {/* PERMISSION 3: PRECISE GPS */}
+      {currentStep === 'perm_location_precise' &&
+        renderPermCard({
+          stepIndex: 3,
+          label: 'Precise GPS',
+          backTo: 'perm_location_always',
+          iconBg: '#F5F3FF',
+          icon: (
+            <Svg width={36} height={36} viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+              <Circle cx="12" cy="12" r="9" />
+              <Path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+              <Circle cx="12" cy="12" r="3" />
+            </Svg>
+          ),
+          title: 'Precise Location Accuracy',
+          subtitle: 'Keep "Precise" turned ON for accurate 5-meter GPS boundaries and driving speed.',
+          bullets: [
+            { title: 'Eliminates False Alarms', desc: 'Prevents approximate 2km jumps from triggering wrong safe zones.' },
+            { title: 'Accurate Speed & Routes', desc: 'Improves trip history and teenage driving alerts.' },
+          ],
+          granted: preciseGranted,
+          statusText: preciseGranted ? 'Precise GPS Enabled' : 'Toggle Precise ON in dialog',
+          primaryLabel: preciseGranted ? 'Continue' : 'Enable Precise Location',
+          onPrimary: preciseGranted ? () => transitionTo('perm_notifications') : handleRequestPrecise,
+          onSkip: () => transitionTo('perm_notifications'),
+        })}
+
+      {/* PERMISSION 4: NOTIFICATIONS */}
+      {currentStep === 'perm_notifications' &&
+        renderPermCard({
+          stepIndex: 4,
+          label: 'Notifications',
+          backTo: 'perm_location_precise',
+          iconBg: '#EFF6FF',
+          icon: (
+            <Svg width={36} height={36} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+              <Path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <Path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </Svg>
+          ),
+          title: 'Allow Notifications',
+          subtitle: 'Receive instant family alerts, incoming VoIP calls, chat messages, and SOS warnings.',
+          bullets: [
+            { title: 'Incoming Family Calls', desc: 'Alerts you immediately when someone calls over the internet.' },
+            { title: 'Safety & Place Arrivals', desc: 'Instant ping for Home/School arrivals and low battery.' },
+          ],
+          granted: notifGranted,
+          statusText: notifGranted ? 'Granted' : 'Tap below to allow',
+          primaryLabel: notifGranted ? 'Continue' : 'Allow Notifications',
+          onPrimary: notifGranted ? () => transitionTo('perm_microphone') : handleRequestNotifications,
+          onSkip: () => transitionTo('perm_microphone'),
+        })}
+
+      {/* PERMISSION 5: MICROPHONE (VOIP & VOICE NOTES) */}
+      {currentStep === 'perm_microphone' &&
+        renderPermCard({
+          stepIndex: 5,
+          label: 'Microphone',
+          backTo: 'perm_notifications',
+          iconBg: '#ECFDF5',
+          icon: (
+            <Svg width={36} height={36} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+              <Path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+              <Path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
+            </Svg>
+          ),
+          title: 'Allow Microphone Access',
+          subtitle: 'Used only when you make Internet VoIP family calls, record voice notes, or activate SOS audio.',
+          bullets: [
+            { title: 'HD Internet VoIP Calls', desc: 'Talk with family members directly over Wi-Fi or mobile data.' },
+            { title: 'Chat Voice Notes', desc: 'Tap the mic icon in any chat to send quick voice clips.' },
+          ],
+          granted: micGranted,
+          statusText: micGranted ? 'Granted' : 'Tap below to allow',
+          primaryLabel: micGranted ? 'Continue' : 'Allow Microphone',
+          onPrimary: micGranted ? () => transitionTo('perm_activity_recognition') : handleRequestMicrophone,
+          onSkip: () => transitionTo('perm_activity_recognition'),
+        })}
+
+      {/* PERMISSION 6: PHYSICAL ACTIVITY */}
+      {currentStep === 'perm_activity_recognition' &&
+        renderPermCard({
+          stepIndex: 6,
+          label: 'Activity',
+          backTo: 'perm_microphone',
+          iconBg: '#FEF3C7',
+          icon: (
+            <Svg width={36} height={36} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+              <Path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2 10.9 2 11 2 11.2V16c0 .6.4 1 1 1h2" />
+              <Circle cx="7" cy="17" r="2" />
+              <Circle cx="17" cy="17" r="2" />
+            </Svg>
+          ),
+          title: 'Physical Activity',
+          subtitle: 'Detects walking, driving, or resting to arm crash detection and conserve battery life.',
+          bullets: [
+            { title: 'Vehicle Crash Detection', desc: 'Arms high-G crash detection only while driving.' },
+            { title: 'All-Day Battery Saver', desc: 'Reduces GPS polling automatically when your phone is resting.' },
+          ],
+          granted: activityGranted,
+          statusText: activityGranted ? 'Granted' : 'Tap below to allow',
+          primaryLabel: activityGranted ? 'Continue' : 'Allow Physical Activity',
+          onPrimary: activityGranted ? () => transitionTo('perm_display_over_apps') : handleRequestActivity,
+          onSkip: () => transitionTo('perm_display_over_apps'),
+        })}
+
+      {/* PERMISSION 7: DISPLAY OVER OTHER APPS */}
+      {currentStep === 'perm_display_over_apps' &&
+        renderPermCard({
+          stepIndex: 7,
+          label: 'Emergency Overlay',
+          backTo: 'perm_activity_recognition',
+          iconBg: '#FFE4E6',
+          icon: (
+            <Svg width={36} height={36} viewBox="0 0 24 24" fill="none" stroke="#E11D48" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+              <Rect x="2" y="3" width="20" height="14" rx="2" />
+              <Path d="M8 21h8M12 17v4" />
+              <Circle cx="12" cy="10" r="2.5" />
+            </Svg>
+          ),
+          title: 'Display Over Other Apps',
+          subtitle: 'Lets critical SOS alarms and crash countdowns pop up immediately even if another app is open.',
+          bullets: [
+            { title: 'Urgent SOS Alerts', desc: 'Never miss an emergency siren from a loved one.' },
+            { title: 'Strictly Safety Only', desc: 'Zero ads or promotional popups.' },
+          ],
+          granted: overlayDone,
+          statusText: overlayDone ? 'Configured' : 'Optional · Recommended for SOS',
+          primaryLabel: overlayDone ? 'Enter OUR NEST' : 'Enable & Finish Setup',
+          onPrimary: overlayDone ? handleFinish : handleRequestOverlay,
+          onSkip: handleFinish,
+          skipLabel: 'Skip & enter OUR NEST',
+        })}
     </View>
   );
 };
 
+const TOP_PAD = Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 14 : 56;
+
 const styles = StyleSheet.create({
   container: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#F3F7FF',
+    backgroundColor: '#FFF9EF',
     zIndex: 999,
   },
-
-  /* Splash */
-  splashContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 28,
-    gap: 16,
-  },
-  appLogoContainer: {
-    shadowColor: '#2F5FD0',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.35,
-    shadowRadius: 20,
-    elevation: 12,
-  },
-  splashTitle: {
-    fontFamily: 'Fredoka-Bold',
-    fontSize: 34,
-    color: '#17203A',
-    marginTop: 8,
-  },
-  splashTagline: {
-    fontFamily: 'Nunito-SemiBold',
-    fontSize: 15,
-    color: '#64748B',
-  },
-  splashContinueBtn: {
-    marginTop: 36,
-    backgroundColor: '#2F5FD0',
-    paddingVertical: 14,
-    paddingHorizontal: 36,
-    borderRadius: 22,
-    shadowColor: '#2F5FD0',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 5,
-  },
-  splashContinueBtnText: {
-    fontFamily: 'Fredoka-SemiBold',
-    fontSize: 16,
-    color: '#FFFFFF',
-  },
-
-  /* Step Generic */
   stepContainer: {
     flex: 1,
-    paddingHorizontal: 24,
-    paddingTop: Platform.OS === 'android' ? 44 : 56,
-    paddingBottom: 28,
-    justifyContent: 'space-between',
+    paddingTop: TOP_PAD,
+    paddingHorizontal: 18,
+    paddingBottom: 22,
   },
-  headerHero: {
+  scrollBody: {
+    paddingBottom: 16,
+    gap: 16,
+  },
+  permScroll: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingVertical: 12,
+  },
+  topBackRow: {
+    flexDirection: 'row',
     alignItems: 'center',
+    marginBottom: 4,
+  },
+  backBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  progressHeader: {
     gap: 8,
     marginBottom: 8,
   },
-  stepTitle: {
+  progressTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  stepBadge: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 11,
+    color: '#2F5FD0',
+    letterSpacing: 0.6,
+  },
+  stepRightLabel: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12,
+    color: '#64748B',
+  },
+  progressTrack: {
+    flexDirection: 'row',
+    gap: 5,
+  },
+  progressSeg: {
+    flex: 1,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#E2E8F0',
+  },
+  progressSegActive: {
+    backgroundColor: '#2F5FD0',
+  },
+  hero: {
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+    marginBottom: 6,
+  },
+  title: {
     fontFamily: 'Fredoka-Bold',
-    fontSize: 26,
+    fontSize: 25,
     color: '#17203A',
     textAlign: 'center',
-    marginTop: 6,
   },
-  stepSubtitle: {
+  subtitle: {
     fontFamily: 'Nunito-Regular',
     fontSize: 13.5,
     color: '#64748B',
     textAlign: 'center',
-    lineHeight: 20,
-    paddingHorizontal: 16,
+    lineHeight: 19,
+    paddingHorizontal: 10,
   },
-  iconCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  /* Guide */
-  guideTopBar: {
+  accountPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
+    gap: 6,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 16,
+    marginTop: 4,
   },
-  skipBtnText: {
+  accountPillText: {
     fontFamily: 'Nunito-Bold',
-    fontSize: 15,
-    color: '#64748B',
+    fontSize: 12.5,
+    color: '#065F46',
   },
-  guideCard: {
+  card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 28,
-    padding: 24,
-    alignItems: 'center',
-    gap: 16,
-    shadowColor: '#17203A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 16,
-    elevation: 4,
-    marginTop: 20,
-  },
-  guideIconWrap: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
-  },
-  guideSlideTitle: {
-    fontFamily: 'Fredoka-Bold',
-    fontSize: 23,
-    color: '#17203A',
-    textAlign: 'center',
-  },
-  guideSlideSubtitle: {
-    fontFamily: 'Nunito-Regular',
-    fontSize: 14,
-    color: '#64748B',
-    textAlign: 'center',
-    lineHeight: 22,
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    marginVertical: 14,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#CBD5E1',
-  },
-  dotActive: {
-    width: 24,
-    backgroundColor: '#2F5FD0',
-  },
-
-  /* Form Card */
-  formCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 20,
+    borderRadius: 22,
+    padding: 18,
     gap: 14,
     shadowColor: '#17203A',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
+    shadowOpacity: 0.08,
     shadowRadius: 12,
     elevation: 3,
   },
-  inputLabel: {
-    fontFamily: 'Nunito-Bold',
-    fontSize: 13,
-    color: '#475569',
+  fieldGroup: {
+    gap: 5,
   },
-  textInput: {
+  label: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12.5,
+    color: '#334155',
+    marginLeft: 2,
+  },
+  helperText: {
+    fontFamily: 'Nunito-Regular',
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  input: {
+    height: 46,
     backgroundColor: '#F8FAFC',
-    borderWidth: 1.5,
+    borderRadius: 14,
+    borderWidth: 1.2,
     borderColor: '#E2E8F0',
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 14,
     fontFamily: 'Nunito-SemiBold',
     fontSize: 14.5,
     color: '#17203A',
   },
-  quickSignInRow: {
-    marginTop: 4,
-    gap: 6,
-  },
-  quickSignInLabel: {
-    fontFamily: 'Nunito-SemiBold',
-    fontSize: 11.5,
-    color: '#94A3B8',
-  },
-  quickChips: {
+  dateRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
   },
-  quickChip: {
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-  },
-  quickChipText: {
-    fontFamily: 'Nunito-Bold',
-    fontSize: 12,
-    color: '#2F5FD0',
-  },
-
-  /* Birthday */
-  dateInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    paddingVertical: 6,
-  },
-  dateBox: {
-    alignItems: 'center',
-    gap: 4,
-  },
-  dateBoxLabel: {
-    fontFamily: 'Nunito-SemiBold',
-    fontSize: 11.5,
-    color: '#64748B',
-  },
   dateInput: {
-    width: 64,
-    height: 50,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1.5,
-    borderColor: '#CBD5E1',
-    borderRadius: 14,
+    flex: 1,
     textAlign: 'center',
-    fontFamily: 'Fredoka-Bold',
+  },
+  dateSep: {
+    fontFamily: 'Fredoka-SemiBold',
     fontSize: 18,
-    color: '#17203A',
+    color: '#94A3B8',
   },
-  dateSlash: {
-    fontFamily: 'Fredoka-Bold',
-    fontSize: 20,
-    color: '#CBD5E1',
-    marginTop: 18,
-  },
-  nameInputWrap: {
-    marginTop: 6,
-    gap: 6,
-  },
-
-  /* Roles */
-  rolesGrid: {
+  rolesList: {
     gap: 10,
-    paddingVertical: 6,
+    paddingVertical: 10,
   },
   roleCard: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 12,
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
+    borderRadius: 18,
     padding: 14,
-    gap: 14,
-    borderWidth: 1.8,
+    borderWidth: 1.4,
     borderColor: '#E2E8F0',
-    shadowColor: '#17203A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
   },
   roleCardActive: {
     borderColor: '#2F5FD0',
     backgroundColor: '#F3F7FF',
   },
-  roleEmoji: {
-    fontSize: 28,
-  },
-  roleInfo: {
-    flex: 1,
-    gap: 2,
+  roleIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: '#F3F7FF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   roleLabel: {
     fontFamily: 'Fredoka-SemiBold',
     fontSize: 16,
     color: '#17203A',
   },
-  roleLabelActive: {
-    color: '#2F5FD0',
-  },
   roleDesc: {
     fontFamily: 'Nunito-Regular',
-    fontSize: 12,
+    fontSize: 12.5,
     color: '#64748B',
   },
-  roleCheckmark: {
+  roleCheck: {
     width: 24,
     height: 24,
     borderRadius: 12,
@@ -1528,239 +1202,133 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-
-  /* Circle */
-  tabsRow: {
+  segmentWrap: {
     flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
-    borderRadius: 16,
-    padding: 3,
-    gap: 4,
-    marginVertical: 4,
+    backgroundColor: '#F3F7FF',
+    borderRadius: 14,
+    padding: 4,
   },
-  tabBtn: {
+  segmentBtn: {
     flex: 1,
-    paddingVertical: 10,
-    borderRadius: 13,
+    paddingVertical: 9,
+    borderRadius: 11,
     alignItems: 'center',
   },
-  tabBtnActive: {
+  segmentBtnActive: {
     backgroundColor: '#FFFFFF',
-    shadowColor: '#17203A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
     elevation: 2,
   },
-  tabBtnText: {
+  segmentText: {
     fontFamily: 'Nunito-Bold',
     fontSize: 13.5,
     color: '#64748B',
   },
-  tabBtnTextActive: {
+  segmentTextActive: {
     color: '#2F5FD0',
-  },
-  circleInfoNotice: {
-    backgroundColor: '#EFF6FF',
-    borderRadius: 12,
-    padding: 10,
-  },
-  circleInfoNoticeText: {
-    fontFamily: 'Nunito-Regular',
-    fontSize: 12,
-    color: '#2F5FD0',
-    lineHeight: 18,
-  },
-
-  /* Permission Progress Bar */
-  permHeaderContainer: {
-    gap: 8,
-    marginBottom: 6,
-  },
-  permProgressBarsRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  permProgressSegment: {
-    flex: 1,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: '#CBD5E1',
-  },
-  permProgressSegmentActive: {
-    backgroundColor: '#2F5FD0',
-  },
-  permProgressLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-  },
-  permStepBadgeText: {
-    fontFamily: 'Fredoka-Bold',
-    fontSize: 11,
-    color: '#2F5FD0',
-    letterSpacing: 0.5,
-  },
-  permStepDescText: {
-    fontFamily: 'Nunito-SemiBold',
-    fontSize: 12,
-    color: '#64748B',
-  },
-
-  /* Permission Card */
-  permCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 26,
-    padding: 20,
-    alignItems: 'center',
-    gap: 12,
-    shadowColor: '#17203A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 14,
-    elevation: 4,
   },
   permIconCircle: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
+    width: 72,
+    height: 72,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 2,
+    alignSelf: 'center',
   },
   permTitle: {
     fontFamily: 'Fredoka-Bold',
-    fontSize: 22,
+    fontSize: 23,
     color: '#17203A',
     textAlign: 'center',
   },
   permSubtitle: {
     fontFamily: 'Nunito-Regular',
-    fontSize: 13,
+    fontSize: 13.5,
     color: '#64748B',
     textAlign: 'center',
-    lineHeight: 19,
-    paddingHorizontal: 6,
+    lineHeight: 20,
   },
-  permBulletList: {
-    width: '100%',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 18,
-    padding: 12,
-    gap: 10,
-    marginTop: 2,
+  bulletList: {
+    gap: 12,
+    marginTop: 4,
   },
-  permBulletItem: {
+  bulletRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
   },
-  permBulletEmoji: {
-    fontSize: 18,
-    marginTop: 1,
+  bulletCheck: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
   },
-  permBulletTitle: {
-    fontFamily: 'Nunito-Bold',
-    fontSize: 13,
+  bulletTitle: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 13.5,
     color: '#17203A',
   },
-  permBulletDesc: {
+  bulletDesc: {
     fontFamily: 'Nunito-Regular',
-    fontSize: 11.5,
+    fontSize: 12.5,
     color: '#64748B',
-    marginTop: 1,
-    lineHeight: 16,
+    lineHeight: 17,
   },
-  comparisonRow: {
-    flexDirection: 'row',
-    gap: 8,
-    width: '100%',
-  },
-  comparisonBox: {
-    flex: 1,
-    borderWidth: 1.2,
-    borderRadius: 14,
-    padding: 10,
-    gap: 4,
-  },
-  comparisonBoxTitle: {
-    fontFamily: 'Fredoka-SemiBold',
-    fontSize: 13,
-    color: '#DC2626',
-  },
-  comparisonBoxDesc: {
-    fontFamily: 'Nunito-Regular',
-    fontSize: 11,
-    color: '#64748B',
-    lineHeight: 15,
-  },
-  permStatusPill: {
+  statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 7,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 20,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 14,
     marginTop: 4,
   },
-  permStatusPillPending: {
-    backgroundColor: '#FEF3C7',
-  },
-  permStatusPillGranted: {
+  statusPillOk: {
     backgroundColor: '#ECFDF5',
   },
-  permStatusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
+  statusPillWait: {
+    backgroundColor: '#FFFBEB',
   },
-  permStatusDotPending: {
-    backgroundColor: '#D97706',
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
-  permStatusDotGranted: {
-    backgroundColor: '#10B981',
-  },
-  permStatusText: {
+  statusText: {
     fontFamily: 'Nunito-Bold',
-    fontSize: 11.5,
+    fontSize: 12.5,
   },
-  permStatusTextPending: {
-    color: '#B45309',
-  },
-  permStatusTextGranted: {
-    color: '#059669',
-  },
-
-  /* Bottom Actions */
-  actionRowBottom: {
-    paddingTop: 8,
+  bottomActions: {
     gap: 8,
+    paddingTop: 10,
   },
   primaryBtn: {
+    height: 48,
+    borderRadius: 14,
     backgroundColor: '#2F5FD0',
-    borderRadius: 20,
-    paddingVertical: 15,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#2F5FD0',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.32,
-    shadowRadius: 10,
-    elevation: 5,
+    shadowOpacity: 0.24,
+    shadowRadius: 8,
+    elevation: 3,
   },
   primaryBtnText: {
-    fontFamily: 'Fredoka-SemiBold',
-    fontSize: 16.5,
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 15,
     color: '#FFFFFF',
   },
-  skipTextBtn: {
+  skipBtn: {
+    paddingVertical: 8,
     alignItems: 'center',
-    paddingVertical: 6,
   },
-  skipTextBtnLabel: {
-    fontFamily: 'Nunito-SemiBold',
+  skipBtnText: {
+    fontFamily: 'Nunito-Bold',
     fontSize: 13,
-    color: '#94A3B8',
+    color: '#64748B',
   },
 });

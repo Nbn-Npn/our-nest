@@ -47,6 +47,7 @@ const MainNavigation: React.FC = () => {
   const [pendingQuickAction, setPendingQuickAction] = useState<'sos' | 'walkhome' | null>(null);
   const [pendingHubTool, setPendingHubTool] = useState<'tasks' | 'lists' | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [onboardingChecked, setOnboardingChecked] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
 
   const routeDeepLink = useCallback((url: string | null) => {
@@ -75,13 +76,7 @@ const MainNavigation: React.FC = () => {
     return () => sub.remove();
   }, [routeDeepLink]);
 
-  useEffect(() => {
-    AsyncStorage.getItem('safefamily_onboarded_v1').then((res) => {
-      if (!res) {
-        setShowOnboarding(true);
-      }
-    });
-  }, []);
+  // Per-user onboarding check moved below useGuardian() so authUser is in scope
 
   const { showDialog } = useAppDialog();
   const {
@@ -120,6 +115,32 @@ const MainNavigation: React.FC = () => {
     (m) => m.senderId !== deviceId && (m.timestamp || 0) > lastInboxSeenAt
   );
 
+  // Check per-account first-time setup flag whenever the authenticated user changes
+  useEffect(() => {
+    if (authLoading) return;
+    if (!authUser?.uid) {
+      setShowOnboarding(false);
+      setOnboardingChecked(false);
+      return;
+    }
+    let mounted = true;
+    setOnboardingChecked(false);
+    AsyncStorage.getItem(`@ournest_setup_done_${authUser.uid}`)
+      .then((res) => {
+        if (!mounted) return;
+        setShowOnboarding(!res);
+        setOnboardingChecked(true);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setShowOnboarding(true);
+        setOnboardingChecked(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [authUser?.uid, authLoading]);
+
   const [fontsLoaded] = useFonts({
     Fredoka_400Regular: require('./assets/fonts/Fredoka-Regular.ttf'),
     Fredoka_500Medium: require('./assets/fonts/Fredoka-Medium.ttf'),
@@ -142,8 +163,8 @@ const MainNavigation: React.FC = () => {
     'Nunito': require('./assets/fonts/Nunito-Bold.ttf'),
   });
 
-  // Auth & Circle Setup Gates (shown after animated launch splash completes)
-  if (splashDone && authLoading) {
+  // Auth, First-Time Setup (Profile + Role + Circle + 7 Permission Pages) & Circle Setup Gates
+  if (splashDone && (authLoading || (authUser && !onboardingChecked))) {
     return (
       <SafeAreaView style={[styles.safeArea, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#FFF9EF' }]}>
         <StatusBar style="dark" />
@@ -157,6 +178,24 @@ const MainNavigation: React.FC = () => {
       <SafeAreaView style={[styles.safeArea, { backgroundColor: '#FFF9EF' }]}>
         <StatusBar style="dark" />
         <AuthScreen />
+      </SafeAreaView>
+    );
+  }
+
+  if (splashDone && showOnboarding) {
+    return (
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: '#FFF9EF' }]}>
+        <StatusBar style="dark" />
+        <OnboardingFlow
+          visible={true}
+          onComplete={async () => {
+            if (authUser?.uid) {
+              await AsyncStorage.setItem(`@ournest_setup_done_${authUser.uid}`, 'true').catch(() => {});
+            }
+            setShowOnboarding(false);
+            handleTabChange('map');
+          }}
+        />
       </SafeAreaView>
     );
   }
@@ -374,17 +413,7 @@ const MainNavigation: React.FC = () => {
         />
       )}
 
-      {/* First-Time User Onboarding & Auth Flow */}
-      {showOnboarding && (
-      <OnboardingFlow
-        visible={showOnboarding}
-        onComplete={async () => {
-          await AsyncStorage.setItem('safefamily_onboarded_v1', 'true');
-          setShowOnboarding(false);
-          handleTabChange('map');
-        }}
-      />
-      )}
+      {/* First-Time Setup Replay (handled via top-level gate on fresh sign-in) */}
 
       {/* In-App Family VoIP Voice Call Overlay (WebRTC + Firebase Firestore Signaling) */}
       <CallModal
