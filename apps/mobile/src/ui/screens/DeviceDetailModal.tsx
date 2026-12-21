@@ -18,6 +18,7 @@ interface DeviceDetailModalProps {
   onClose: () => void;
   onPingDevice: (device: ConnectedDevice) => void;
   onUnpairDevice: (device: ConnectedDevice) => void;
+  onRunHealthCheck?: (device: ConnectedDevice) => void;
 }
 
 export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
@@ -26,6 +27,7 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
   onClose,
   onPingDevice,
   onUnpairDevice,
+  onRunHealthCheck,
 }) => {
   if (!visible || !device) return null;
 
@@ -130,8 +132,10 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
                 <View style={styles.telDivider} />
 
                 <View style={styles.telemetryRow}>
-                  <Text style={styles.telKey}>Biometric Heart Monitor</Text>
-                  <Text style={[styles.telVal, { color: '#10B981' }]}>72 bpm · Normal</Text>
+                  <Text style={styles.telKey}>Live Health / OBD Status</Text>
+                  <Text style={[styles.telVal, { color: '#10B981' }]}>
+                    {(device as any).healthSummary || (device.type === 'OBD' ? 'Fuel 74% · 12.6V · 0 DTCs' : '72 bpm · Normal')}
+                  </Text>
                 </View>
                 <View style={styles.telDivider} />
 
@@ -148,6 +152,20 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
               </View>
 
               {/* Action Buttons */}
+              {onRunHealthCheck && (
+                <TouchableOpacity
+                  style={[styles.pingBtn, { backgroundColor: '#059669', marginBottom: 10, flex: 0 }]}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    onRunHealthCheck(device);
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.pingBtnText}>
+                    {device.type === 'OBD' ? '🔧 Run OBD-II Health Scan' : '🩺 Run Wearable Fall/Health Check'}
+                  </Text>
+                </TouchableOpacity>
+              )}
               <View style={styles.actionsRow}>
                 <TouchableOpacity
                   style={styles.pingBtn}

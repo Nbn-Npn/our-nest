@@ -24,13 +24,16 @@ interface TimelineHistoryModalProps {
   onClose: () => void;
 }
 
-export const TimelineHistoryModal: React.FC<TimelineHistoryModalProps> = ({
+export const TimelineHistoryModal: React.FC<TimelineHistoryModalProps> = (props) => {
+  if (!props.visible) return null;
+  return <TimelineHistoryModalInner {...props} />;
+};
+
+const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
   visible,
   member,
   onClose,
 }) => {
-  if (!visible) return null;
-
   const isMe = !member || member.user_id === 'user-me' || member.name === 'YOU';
   const displayName = isMe ? 'YOU' : member?.name || 'Member';
   const [planDays, setPlanDays] = useState<15 | 30>(15);

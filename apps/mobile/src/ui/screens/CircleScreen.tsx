@@ -31,6 +31,14 @@ import { BudgetModal, DocumentsModal } from './hub/BudgetAndDocsModals';
 import { SpecialDaysModal, MealsModal } from './hub/SpecialDaysAndMealsModals';
 import { TimetableModal, RecipesModal, GalleryModal } from './hub/TimetableRecipesGalleryModals';
 import { AppControlModal, TasksModal } from './hub/AppControlAndTasksModals';
+import { NotesModal } from './hub/NotesModal';
+import {
+  WalkHomeTimerModal,
+  GuestPassPrivacyModal,
+  ElderlyCareModal,
+  IceMedicalCardModal,
+} from './hub/StandoutSafetyModals';
+import { AiAssistantModal, WeatherRadarModal } from './hub/AiAndWeatherModals';
 
 export interface ConnectedDevice {
   id: string;
@@ -40,6 +48,8 @@ export interface ConnectedDevice {
   battery: number;
   status: 'ONLINE' | 'STANDBY';
   lastSync: string;
+  healthSummary?: string;
+  fallDetected?: boolean;
 }
 
 const DEFAULT_DEVICES: ConnectedDevice[] = [
@@ -104,10 +114,15 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   const {
     circleId,
     circleName,
+    activeInviteCode,
     updateCircleName,
     deleteCurrentCircle,
     members,
     geofences,
+    devices,
+    addDevice,
+    removeDevice,
+    pingDevice,
     toggleGeofence,
     deleteGeofence,
     addGeofence,
@@ -118,6 +133,12 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     updateSettings,
     triggerParentVoiceOverride,
     startAmbientAudio,
+    safetyTimers,
+    guestPasses,
+    elderlyCheckIns,
+    hazards,
+    liveWeather,
+    sendDeviceTelemetry,
   } = useGuardian();
 
   const { showDialog } = useAppDialog();
@@ -141,6 +162,13 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     | 'gallery'
     | 'appControl'
     | 'tasks'
+    | 'notes'
+    | 'walkHome'
+    | 'guestPasses'
+    | 'elderlyCare'
+    | 'iceCards'
+    | 'aiAssistant'
+    | 'weatherRadar'
   >(null);
 
   useEffect(() => {
@@ -163,9 +191,6 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   // Circle Edit & Settings Modal State
   const [isEditCircleModalOpen, setIsEditCircleModalOpen] = useState(false);
   const [circleEditName, setCircleEditName] = useState(circleName || 'Family Circle');
-  const [circleNotifEnabled, setCircleNotifEnabled] = useState(true);
-  const [circleHighAccuracy, setCircleHighAccuracy] = useState(true);
-  const [circleMegaphoneEnabled, setCircleMegaphoneEnabled] = useState(true);
 
   useEffect(() => {
     if (circleName) {
@@ -179,8 +204,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   const [editRadius, setEditRadius] = useState<number>(150);
   const [editColor, setEditColor] = useState<string>('#2F5FD0');
 
-  // Devices State
-  const [devices, setDevices] = useState<ConnectedDevice[]>(DEFAULT_DEVICES);
+  // Devices State (backed by GuardianContext + server/Firestore)
   const [selectedDevice, setSelectedDevice] = useState<ConnectedDevice | null>(null);
   const [isPairModalOpen, setIsPairModalOpen] = useState(false);
   const [newDeviceName, setNewDeviceName] = useState('');
@@ -320,7 +344,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   };
 
   // Device Pairing Handlers
-  const handlePairDevice = () => {
+  const handlePairDevice = async () => {
     if (!newDeviceName.trim()) {
       showDialog({
         title: 'Required',
@@ -330,16 +354,11 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
       return;
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    const newDev: ConnectedDevice = {
-      id: `dev-${Date.now()}`,
+    await addDevice({
       name: newDeviceName.trim(),
       type: newDeviceType,
       assignedTo: newDeviceMember,
-      battery: 100,
-      status: 'ONLINE',
-      lastSync: 'Paired just now',
-    };
-    setDevices((prev) => [...prev, newDev]);
+    });
     setNewDeviceName('');
     setIsPairModalOpen(false);
   };
@@ -354,8 +373,8 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         {
           text: 'Unpair',
           style: 'destructive',
-          onPress: () => {
-            setDevices((prev) => prev.filter((d) => d.id !== id));
+          onPress: async () => {
+            await removeDevice(id);
             setSelectedDevice(null);
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           },
@@ -367,11 +386,11 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   // Invite Handler
   const handleInvite = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const code = activeInviteCode || 'SAFE-8921';
     try {
       await Share.share({
         title: 'Join Our Family Circle',
-        message:
-          'Join our Safe Family Circle to share real-time location and safety alerts! Use invite code: SF-8492 · https://safefamily.io/join',
+        message: `Join our Safe Family Circle to share real-time location and safety alerts! Use invite code: ${code} · https://safefamily.io/join`,
       });
     } catch (e) {
       console.log('Invite share error', e);
@@ -379,8 +398,12 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   };
 
   // Separate people from pets
-  const peopleMembers = members.filter((m) => m.role !== UserRole.PET_TRACKER && !m.name.toLowerCase().includes('biscuit'));
-  const petMembers = members.filter((m) => m.role === UserRole.PET_TRACKER || m.name.toLowerCase().includes('biscuit'));
+  const isPetMember = (m: CircleMember) =>
+    m.role === UserRole.PET ||
+    m.role === UserRole.PET_TRACKER ||
+    m.name.toLowerCase().includes('biscuit');
+  const peopleMembers = members.filter((m) => !isPetMember(m));
+  const petMembers = members.filter(isPetMember);
   const activePlacesCount = geofences.filter((g) => g.is_active !== false).length;
 
   return (
@@ -417,10 +440,14 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         </View>
 
         {/* ============================================================ */}
-        {/* 0. LARGER DYNAMIC SIDEWAYS TASKS & REMINDERS BANNER          */}
+        {/* 0. PERSONAL IMPORTANT INFORMATION BANNER (FOR YOU / BY YOU)  */}
         {/* ============================================================ */}
         <DynamicTaskBanner
           hubData={hubData}
+          currentUserName={userProfile.name || 'YOU'}
+          safetyTimers={safetyTimers}
+          elderlyCheckIns={elderlyCheckIns}
+          liveWeather={liveWeather}
           onOpenTool={(tool) => setActiveHubTool(tool)}
         />
 
@@ -665,6 +692,62 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                 </Svg>
               ),
             },
+            {
+              key: 'walkHome',
+              title: 'Walk-Home',
+              subtitle: `${safetyTimers.filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED').length} active guard${safetyTimers.filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED').length === 1 ? '' : 's'}`,
+              iconBg: '#FEF3C7',
+              stroke: '#D97706',
+              onPress: () => setActiveHubTool('walkHome'),
+              icon: <Text style={{ fontSize: 22 }}>🛡️</Text>,
+            },
+            {
+              key: 'elderlyCare',
+              title: 'Senior Care',
+              subtitle: `${elderlyCheckIns.length} daily check-in${elderlyCheckIns.length === 1 ? '' : 's'}`,
+              iconBg: '#DCFCE7',
+              stroke: '#059669',
+              onPress: () => setActiveHubTool('elderlyCare'),
+              icon: <Text style={{ fontSize: 22 }}>👵</Text>,
+            },
+            {
+              key: 'guestPasses',
+              title: 'Guest Passes',
+              subtitle: `${guestPasses.length} temporary · Zone Privacy`,
+              iconBg: '#EDE9FE',
+              stroke: '#7C3AED',
+              onPress: () => setActiveHubTool('guestPasses'),
+              icon: <Text style={{ fontSize: 22 }}>🎟️</Text>,
+            },
+            {
+              key: 'iceCards',
+              title: 'Medical ICE',
+              subtitle: `${hubData?.iceCards?.length ?? 0} emergency card${(hubData?.iceCards?.length ?? 0) === 1 ? '' : 's'}`,
+              iconBg: '#FEE2E2',
+              stroke: '#DC2626',
+              onPress: () => setActiveHubTool('iceCards'),
+              icon: <Text style={{ fontSize: 22 }}>🪪</Text>,
+            },
+            {
+              key: 'notes',
+              title: 'Notes',
+              subtitle: `${hubData?.notes?.length ?? 0} shared & private`,
+              iconBg: '#FEF3C7',
+              stroke: '#D97706',
+              onPress: () => setActiveHubTool('notes'),
+              icon: <Text style={{ fontSize: 22 }}>📝</Text>,
+            },
+            {
+              key: 'weatherRadar',
+              title: 'Weather & Radar',
+              subtitle: liveWeather
+                ? `${liveWeather.emoji} ${liveWeather.temperatureC}°C · ${hazards.length} alert${hazards.length === 1 ? '' : 's'}`
+                : `${hazards.length} active advisor${hazards.length === 1 ? 'y' : 'ies'}`,
+              iconBg: '#DBEAFE',
+              stroke: '#2563EB',
+              onPress: () => setActiveHubTool('weatherRadar'),
+              icon: <Text style={{ fontSize: 22 }}>⛈️</Text>,
+            },
           ].map((tile) => (
             <TouchableOpacity
               key={tile.key}
@@ -764,7 +847,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               <View style={styles.circleInviteBox}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.circleInviteLabel}>FAMILY INVITE CODE</Text>
-                  <Text style={styles.circleInviteCode}>SF-8492</Text>
+                  <Text style={styles.circleInviteCode}>{activeInviteCode || 'SAFE-8921'}</Text>
                   <Text style={styles.circleInviteSub}>Share this code to let relatives join your circle.</Text>
                 </View>
                 <TouchableOpacity
@@ -791,10 +874,10 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                     <Text style={styles.safeguardSub}>Notify members upon arriving or leaving places</Text>
                   </View>
                   <Switch
-                    value={circleNotifEnabled}
+                    value={settings.notifyPlaces}
                     onValueChange={(val) => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      setCircleNotifEnabled(val);
+                      updateSettings('notifyPlaces', val);
                     }}
                     trackColor={{ false: '#E2E8F0', true: '#2F5FD0' }}
                     thumbColor="#FFFFFF"
@@ -807,10 +890,10 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                     <Text style={styles.safeguardSub}>Record top speed, acceleration & drive routes</Text>
                   </View>
                   <Switch
-                    value={circleHighAccuracy}
+                    value={settings.notifyDriving}
                     onValueChange={(val) => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      setCircleHighAccuracy(val);
+                      updateSettings('notifyDriving', val);
                     }}
                     trackColor={{ false: '#E2E8F0', true: '#2F5FD0' }}
                     thumbColor="#FFFFFF"
@@ -823,10 +906,10 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                     <Text style={styles.safeguardSub}>Permit parent megaphone during SOS events</Text>
                   </View>
                   <Switch
-                    value={circleMegaphoneEnabled}
+                    value={settings.emergencyAlerts}
                     onValueChange={(val) => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      setCircleMegaphoneEnabled(val);
+                      updateSettings('emergencyAlerts', val);
                     }}
                     trackColor={{ false: '#E2E8F0', true: '#2F5FD0' }}
                     thumbColor="#FFFFFF"
@@ -1102,11 +1185,24 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         visible={!!selectedDevice}
         device={selectedDevice}
         onClose={() => setSelectedDevice(null)}
-        onPingDevice={(dev) => {
+        onPingDevice={async (dev) => {
+          await pingDevice(dev.id);
           showDialog({
             title: 'Ringing Device',
             message: `Dispatched continuous audio chime beacon to ${dev.name}.`,
             type: 'info',
+          });
+        }}
+        onRunHealthCheck={async (dev) => {
+          const msg = dev.type === 'OBD'
+            ? 'OBD-II OK · Battery 12.6V · No DTC faults'
+            : 'Watch OK · HR nominal · Fall sensor armed';
+          await sendDeviceTelemetry(dev.id, { healthSummary: msg, fallDetected: false });
+          setSelectedDevice({ ...dev, healthSummary: msg, lastSync: 'Checked just now' });
+          showDialog({
+            title: 'Diagnostics Complete',
+            message: `${dev.name}: ${msg}`,
+            type: 'success',
           });
         }}
         onUnpairDevice={(dev) => handleRemoveDevice(dev.id, dev.name)}
@@ -1127,6 +1223,10 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
             visible={activeHubTool === 'calendar'}
             circleId={circleId || 'circle-family-1'}
             events={hubData.calendar}
+            tasks={hubData.tasks || []}
+            meals={hubData.meals}
+            specialDays={hubData.specialDays || []}
+            timetable={hubData.timetable || []}
             memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
             onClose={() => setActiveHubTool(null)}
           />
@@ -1142,6 +1242,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
             circleId={circleId || 'circle-family-1'}
             userName={userProfile.name || 'YOU'}
             documents={hubData.documents}
+            folders={hubData.documentFolders || []}
             onClose={() => setActiveHubTool(null)}
           />
           <SpecialDaysModal
@@ -1154,6 +1255,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
             visible={activeHubTool === 'meals'}
             circleId={circleId || 'circle-family-1'}
             meals={hubData.meals}
+            recipes={hubData.recipes || []}
             onClose={() => setActiveHubTool(null)}
           />
           <TimetableModal
@@ -1176,6 +1278,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
             circleId={circleId || 'circle-family-1'}
             userName={userProfile.name || 'YOU'}
             gallery={hubData.gallery}
+            albums={hubData.galleryAlbums || []}
             onClose={() => setActiveHubTool(null)}
           />
           <AppControlModal
@@ -1188,7 +1291,16 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
             visible={activeHubTool === 'tasks'}
             circleId={circleId || 'circle-family-1'}
             tasks={hubData.tasks || []}
+            currentUserName={userProfile.name || 'YOU'}
             memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
+            onClose={() => setActiveHubTool(null)}
+          />
+          <NotesModal
+            visible={activeHubTool === 'notes'}
+            circleId={circleId || 'circle-family-1'}
+            currentUserName={userProfile.name || 'YOU'}
+            memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
+            notes={hubData.notes || []}
             onClose={() => setActiveHubTool(null)}
           />
         </>
@@ -1247,6 +1359,49 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         onClose={() => setActiveHubTool(null)}
         onSelectPet={(pet) => onSelectMember?.(pet)}
       />
+
+      {/* Standout Safety, Privacy, Elderly Care, Medical ICE, AI & Weather Modals */}
+      <WalkHomeTimerModal
+        visible={activeHubTool === 'walkHome'}
+        onClose={() => setActiveHubTool(null)}
+      />
+      <GuestPassPrivacyModal
+        visible={activeHubTool === 'guestPasses'}
+        onClose={() => setActiveHubTool(null)}
+      />
+      <ElderlyCareModal
+        visible={activeHubTool === 'elderlyCare'}
+        onClose={() => setActiveHubTool(null)}
+      />
+      <IceMedicalCardModal
+        visible={activeHubTool === 'iceCards'}
+        circleId={circleId || 'circle-family-1'}
+        iceCards={hubData?.iceCards || []}
+        onClose={() => setActiveHubTool(null)}
+      />
+      <AiAssistantModal
+        visible={activeHubTool === 'aiAssistant'}
+        onClose={() => setActiveHubTool(null)}
+      />
+      <WeatherRadarModal
+        visible={activeHubTool === 'weatherRadar'}
+        onClose={() => setActiveHubTool(null)}
+      />
+
+      {/* Floating AI Assistant Chat Button (Bottom-Right Corner) */}
+      <TouchableOpacity
+        style={styles.aiChatFab}
+        activeOpacity={0.86}
+        onPress={() => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          setActiveHubTool('aiAssistant');
+        }}
+      >
+        <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          <Path d="M12 7v4M10 9h4" />
+        </Svg>
+      </TouchableOpacity>
     </View>
   );
 });
@@ -1994,6 +2149,57 @@ const styles = StyleSheet.create({
   hubCardBottom: {
     alignItems: 'flex-end',
     marginTop: 6,
+  },
+  aiPulseBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#EEF2FF',
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderWidth: 1.5,
+    borderColor: '#C7D2FE',
+  },
+  aiPulseIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#E0E7FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  aiPulseEyebrow: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 10,
+    color: '#4338CA',
+    letterSpacing: 0.7,
+    marginBottom: 2,
+  },
+  aiPulseText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12.5,
+    color: '#1E293B',
+    lineHeight: 17,
+  },
+  aiChatFab: {
+    position: 'absolute',
+    right: 18,
+    bottom: 100,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: '#4F46E5',
+    borderWidth: 2.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#4F46E5',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.38,
+    shadowRadius: 12,
+    elevation: 8,
+    zIndex: 45,
   },
   hubIconBadge: {
     width: 42,

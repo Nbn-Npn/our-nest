@@ -1,4 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ApiService } from './api';
+import { FirebaseService } from './firebase';
 
 export interface FamilyListItem {
   id: string;
@@ -43,6 +45,7 @@ export interface FamilyDocument {
   id: string;
   title: string;
   category: 'ID' | 'Medical' | 'Insurance' | 'School' | 'Other';
+  folder?: string;
   notes: string;
   imageUri?: string;
   addedBy: string;
@@ -90,18 +93,60 @@ export interface FamilyGalleryItem {
   id: string;
   uri: string;
   caption: string;
+  album?: string;
+  favorite?: boolean;
   addedBy: string;
   createdAt: number;
+}
+
+export interface FamilyNote {
+  id: string;
+  title: string;
+  content: string;
+  color: string;
+  category: string;
+  pinned: boolean;
+  createdBy: string;
+  sharedWith: string[]; // ['PRIVATE'], ['ALL'], or specific member names
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface FamilyTaskItem {
   id: string;
   title: string;
   assignedTo: string;
+  assignedBy?: string;
   dueTime: string;
   done: boolean;
   priority: 'normal' | 'urgent';
+  rewardType?: 'none' | 'allowance' | 'screen_time';
+  rewardAmount?: number; // USD for allowance, minutes for screen_time
+  rewardClaimed?: boolean;
+  approvedBy?: string;
   createdAt: number;
+}
+
+export interface FamilyIceContact {
+  name: string;
+  relation: string;
+  phone: string;
+}
+
+export interface FamilyIceCard {
+  id: string;
+  memberName: string;
+  bloodType: string;
+  allergies: string;
+  medications: string;
+  conditions: string;
+  insuranceProvider: string;
+  insurancePolicyNo: string;
+  primaryDoctor: string;
+  emergencyContacts: FamilyIceContact[];
+  organDonor: boolean;
+  notes: string;
+  updatedAt: number;
 }
 
 export interface KidAppRule {
@@ -117,6 +162,7 @@ export interface KidAppRule {
 export interface KidAppControlProfile {
   kidName: string;
   dailyScreenLimitMinutes: number;
+  bonusMinutesEarned?: number;
   bedtimeLockEnabled: boolean;
   bedtimeWindow: string;
   apps: KidAppRule[];
@@ -127,14 +173,28 @@ export interface CircleHubData {
   calendar: FamilyCalendarEvent[];
   budget: FamilyBudgetData;
   documents: FamilyDocument[];
+  documentFolders: string[];
   specialDays: FamilySpecialDay[];
   meals: WeeklyMealPlan;
   timetable: FamilyTimetableEntry[];
   recipes: FamilyRecipe[];
   gallery: FamilyGalleryItem[];
+  galleryAlbums: string[];
+  notes: FamilyNote[];
   tasks: FamilyTaskItem[];
   kidAppControls: KidAppControlProfile[];
+  iceCards: FamilyIceCard[];
 }
+
+export const DEFAULT_DOCUMENT_FOLDERS = [
+  'IDs & Passports',
+  'Medical & Health',
+  'Insurance',
+  'Home & Car',
+  'School',
+];
+
+export const DEFAULT_GALLERY_ALBUMS = ['Family Trips', 'Milestones', 'Everyday'];
 
 export const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -204,6 +264,7 @@ function createInitialHubData(): CircleHubData {
       ],
     },
     documents: [],
+    documentFolders: [...DEFAULT_DOCUMENT_FOLDERS],
     specialDays: [
       {
         id: 'sd-1',
@@ -251,24 +312,113 @@ function createInitialHubData(): CircleHubData {
     ],
     recipes: [],
     gallery: [],
+    galleryAlbums: [...DEFAULT_GALLERY_ALBUMS],
+    notes: [
+      {
+        id: 'note-1',
+        title: 'Home Wi-Fi & Gate Code',
+        content: 'Wi-Fi: OurNest-5G\nPassword: ask Mom/Dad\nSide gate latch code: 4419',
+        color: '#FEF3C7',
+        category: 'Home',
+        pinned: true,
+        createdBy: 'Sarah',
+        sharedWith: ['ALL'],
+        createdAt: Date.now() - 86400000,
+        updatedAt: Date.now() - 86400000,
+      },
+      {
+        id: 'note-2',
+        title: 'Weekend Picnic Ideas',
+        content: 'Bring frisbee, extra water bottles, fruit box, and sunscreen for Lakeside Park.',
+        color: '#DBEAFE',
+        category: 'Plans',
+        pinned: false,
+        createdBy: 'Sarah',
+        sharedWith: ['Maya', 'Sam'],
+        createdAt: Date.now() - 3600000,
+        updatedAt: Date.now() - 3600000,
+      },
+    ],
     tasks: [
       {
         id: 'task-1',
         title: 'Pack science lab notebook for tomorrow',
         assignedTo: 'Maya',
+        assignedBy: 'Sarah',
         dueTime: 'Today · 7:30 PM',
         done: false,
         priority: 'urgent',
+        rewardType: 'screen_time',
+        rewardAmount: 20,
+        rewardClaimed: false,
         createdAt: Date.now(),
       },
       {
         id: 'task-2',
         title: 'Check tire pressure before weekend trip',
         assignedTo: 'Sam',
+        assignedBy: 'David',
         dueTime: 'Tomorrow · 9:00 AM',
         done: false,
         priority: 'normal',
+        rewardType: 'allowance',
+        rewardAmount: 10,
+        rewardClaimed: false,
         createdAt: Date.now() - 3600000,
+      },
+    ],
+    iceCards: [
+      {
+        id: 'ice-sarah',
+        memberName: 'Sarah',
+        bloodType: 'O+',
+        allergies: 'None known',
+        medications: 'Daily vitamin',
+        conditions: 'None',
+        insuranceProvider: 'Family Health Shield',
+        insurancePolicyNo: 'FHS-8842-01',
+        primaryDoctor: 'Dr. Patel · +1 (555) 401-2200',
+        emergencyContacts: [
+          { name: 'David (Spouse)', relation: 'Husband', phone: '+1 (555) 987-6543' },
+        ],
+        organDonor: true,
+        notes: 'Primary family circle organizer.',
+        updatedAt: Date.now(),
+      },
+      {
+        id: 'ice-maya',
+        memberName: 'Maya',
+        bloodType: 'A+',
+        allergies: 'Peanuts (Carry EpiPen in backpack)',
+        medications: 'Albuterol inhaler (as needed)',
+        conditions: 'Mild exercise asthma',
+        insuranceProvider: 'Family Health Shield',
+        insurancePolicyNo: 'FHS-8842-02',
+        primaryDoctor: 'Dr. Lin · +1 (555) 301-8899',
+        emergencyContacts: [
+          { name: 'Sarah (Mom)', relation: 'Mother', phone: '+1 (555) 234-5678' },
+          { name: 'Sam (Brother)', relation: 'Brother', phone: '+1 (555) 987-6543' },
+        ],
+        organDonor: false,
+        notes: 'School nurse has backup inhaler & EpiPen.',
+        updatedAt: Date.now(),
+      },
+      {
+        id: 'ice-sam',
+        memberName: 'Sam',
+        bloodType: 'O+',
+        allergies: 'Penicillin',
+        medications: 'None',
+        conditions: 'None',
+        insuranceProvider: 'Family Health Shield',
+        insurancePolicyNo: 'FHS-8842-03',
+        primaryDoctor: 'Dr. Patel · +1 (555) 401-2200',
+        emergencyContacts: [
+          { name: 'Sarah (Mom)', relation: 'Mother', phone: '+1 (555) 234-5678' },
+        ],
+        organDonor: true,
+        notes: 'Emergency contact card for driving.',
+        updatedAt: Date.now(),
       },
     ],
     kidAppControls: [
@@ -321,6 +471,39 @@ export class FamilyHubService {
     });
   }
 
+  private normalizeHubData(raw?: Partial<CircleHubData>): CircleHubData {
+    const base = createInitialHubData();
+    if (!raw || typeof raw !== 'object') return base;
+    return {
+      ...base,
+      ...raw,
+      lists: Array.isArray(raw.lists) ? raw.lists : base.lists,
+      calendar: Array.isArray(raw.calendar) ? raw.calendar : base.calendar,
+      budget: raw.budget && typeof raw.budget === 'object'
+        ? {
+            monthlyLimit: Number(raw.budget.monthlyLimit) || base.budget.monthlyLimit,
+            transactions: Array.isArray(raw.budget.transactions) ? raw.budget.transactions : [],
+          }
+        : base.budget,
+      documents: Array.isArray(raw.documents) ? raw.documents : base.documents,
+      documentFolders: Array.isArray(raw.documentFolders) && raw.documentFolders.length > 0
+        ? raw.documentFolders
+        : base.documentFolders,
+      specialDays: Array.isArray(raw.specialDays) ? raw.specialDays : base.specialDays,
+      meals: raw.meals && typeof raw.meals === 'object' ? { ...base.meals, ...raw.meals } : base.meals,
+      timetable: Array.isArray(raw.timetable) ? raw.timetable : base.timetable,
+      recipes: Array.isArray(raw.recipes) ? raw.recipes : base.recipes,
+      gallery: Array.isArray(raw.gallery) ? raw.gallery : base.gallery,
+      galleryAlbums: Array.isArray(raw.galleryAlbums) && raw.galleryAlbums.length > 0
+        ? raw.galleryAlbums
+        : base.galleryAlbums,
+      notes: Array.isArray(raw.notes) ? raw.notes : base.notes,
+      tasks: Array.isArray(raw.tasks) ? raw.tasks : base.tasks,
+      kidAppControls: Array.isArray(raw.kidAppControls) ? raw.kidAppControls : base.kidAppControls,
+      iceCards: Array.isArray(raw.iceCards) ? raw.iceCards : base.iceCards,
+    };
+  }
+
   public async getHubData(circleId: string): Promise<CircleHubData> {
     if (this.cache.has(circleId)) {
       return this.cache.get(circleId)!;
@@ -328,16 +511,38 @@ export class FamilyHubService {
     try {
       const raw = await AsyncStorage.getItem(`${STORAGE_KEY_PREFIX}${circleId}`);
       if (raw) {
-        const parsed = JSON.parse(raw) as CircleHubData;
-        const merged = { ...createInitialHubData(), ...parsed };
+        const parsed = JSON.parse(raw) as Partial<CircleHubData>;
+        const merged = this.normalizeHubData(parsed);
         this.cache.set(circleId, merged);
+        // Background refresh from server
+        this.syncFromCloud(circleId).catch(() => {});
         return merged;
       }
     } catch {}
     const initial = createInitialHubData();
     this.cache.set(circleId, initial);
     await AsyncStorage.setItem(`${STORAGE_KEY_PREFIX}${circleId}`, JSON.stringify(initial)).catch(() => {});
+    // Try hydrating from server/cloud if already stored remotely
+    this.syncFromCloud(circleId).catch(() => {});
     return initial;
+  }
+
+  public async applyRemoteHubData(circleId: string, remote: Partial<CircleHubData>): Promise<CircleHubData> {
+    const merged: CircleHubData = this.normalizeHubData(remote);
+    this.cache.set(circleId, merged);
+    await AsyncStorage.setItem(`${STORAGE_KEY_PREFIX}${circleId}`, JSON.stringify(merged)).catch(() => {});
+    this.notify(circleId, merged);
+    return merged;
+  }
+
+  public async syncFromCloud(circleId: string): Promise<CircleHubData | null> {
+    try {
+      const res = await ApiService.getHubData(circleId);
+      if (res?.hub && typeof res.hub === 'object') {
+        return await this.applyRemoteHubData(circleId, res.hub);
+      }
+    } catch {}
+    return null;
   }
 
   public async updateHubData(
@@ -349,6 +554,160 @@ export class FamilyHubService {
     this.cache.set(circleId, next);
     await AsyncStorage.setItem(`${STORAGE_KEY_PREFIX}${circleId}`, JSON.stringify(next)).catch(() => {});
     this.notify(circleId, next);
+    // Sync to unified server + Firestore in background
+    ApiService.saveHubData(circleId, next).catch(() => {});
+    FirebaseService.saveHubData(circleId, next).catch(() => {});
     return next;
+  }
+
+  /**
+   * Chore-to-Allowance & Screen-Time Rewards Engine:
+   * Approving a rewarded task atomically logs an allowance income transaction OR grants bonus screen minutes.
+   */
+  public async approveTaskAndGrantReward(
+    circleId: string,
+    taskId: string,
+    approverName: string
+  ): Promise<{ granted: boolean; rewardType: string; rewardAmount: number; assignedTo: string; taskTitle: string }> {
+    let result = { granted: false, rewardType: 'none', rewardAmount: 0, assignedTo: '', taskTitle: '' };
+
+    await this.updateHubData(circleId, (prev) => {
+      const target = prev.tasks.find((t) => t.id === taskId);
+      if (!target) return prev;
+      result.assignedTo = target.assignedTo;
+      result.taskTitle = target.title;
+      result.rewardType = target.rewardType || 'none';
+      result.rewardAmount = Number(target.rewardAmount || 0);
+
+      const shouldGrant =
+        !target.rewardClaimed &&
+        (target.rewardType === 'allowance' || target.rewardType === 'screen_time') &&
+        result.rewardAmount > 0;
+
+      result.granted = shouldGrant;
+
+      const updatedTasks = prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              done: true,
+              rewardClaimed: shouldGrant ? true : t.rewardClaimed,
+              approvedBy: approverName,
+            }
+          : t
+      );
+
+      let updatedBudget = prev.budget;
+      let updatedKids = prev.kidAppControls;
+
+      if (shouldGrant && target.rewardType === 'allowance') {
+        updatedBudget = {
+          ...prev.budget,
+          transactions: [
+            {
+              id: `tx-reward-${Date.now()}`,
+              title: `Chore Reward: ${target.title}`,
+              amount: result.rewardAmount,
+              type: 'income',
+              category: 'Allowance',
+              date: new Date().toISOString().split('T')[0],
+              memberName: target.assignedTo,
+            },
+            ...prev.budget.transactions,
+          ],
+        };
+      } else if (shouldGrant && target.rewardType === 'screen_time') {
+        const idx = prev.kidAppControls.findIndex(
+          (k) => k.kidName.toLowerCase() === target.assignedTo.toLowerCase()
+        );
+        if (idx >= 0) {
+          updatedKids = prev.kidAppControls.map((k, i) =>
+            i === idx
+              ? {
+                  ...k,
+                  dailyScreenLimitMinutes: k.dailyScreenLimitMinutes + result.rewardAmount,
+                  bonusMinutesEarned: (k.bonusMinutesEarned || 0) + result.rewardAmount,
+                }
+              : k
+          );
+        } else {
+          updatedKids = [
+            ...prev.kidAppControls,
+            {
+              kidName: target.assignedTo,
+              dailyScreenLimitMinutes: 120 + result.rewardAmount,
+              bonusMinutesEarned: result.rewardAmount,
+              bedtimeLockEnabled: true,
+              bedtimeWindow: '9:30 PM – 6:30 AM',
+              apps: [],
+            },
+          ];
+        }
+      }
+
+      return {
+        ...prev,
+        tasks: updatedTasks,
+        budget: updatedBudget,
+        kidAppControls: updatedKids,
+      };
+    });
+
+    return result;
+  }
+
+  /**
+   * 1-Tap Smart Weekly Groceries builder from Meal Plan + Recipe Ingredients
+   */
+  public async buildSmartWeeklyGroceries(circleId: string): Promise<{ addedCount: number }> {
+    let addedCount = 0;
+    await this.updateHubData(circleId, (prev) => {
+      const candidates = new Set<string>();
+      Object.values(prev.meals || {}).forEach((day) => {
+        if (day.breakfast?.trim()) candidates.add(day.breakfast.trim());
+        if (day.lunch?.trim()) candidates.add(day.lunch.trim());
+        if (day.dinner?.trim()) candidates.add(day.dinner.trim());
+      });
+      (prev.recipes || []).forEach((rec) => {
+        (rec.ingredients || []).forEach((ing) => {
+          if (ing.trim()) candidates.add(ing.trim());
+        });
+      });
+
+      const listIdx = prev.lists.findIndex((l) => l.title.toLowerCase().includes('grocer'));
+      const existingItems = listIdx >= 0 ? prev.lists[listIdx].items : [];
+      const existingSet = new Set(existingItems.map((i) => i.text.toLowerCase()));
+
+      const newItems: FamilyListItem[] = [];
+      candidates.forEach((item) => {
+        if (!existingSet.has(item.toLowerCase())) {
+          newItems.push({ id: `li-ai-${Date.now()}-${newItems.length}`, text: item, done: false });
+        }
+      });
+      addedCount = newItems.length;
+
+      if (listIdx >= 0) {
+        return {
+          ...prev,
+          lists: prev.lists.map((l, idx) =>
+            idx === listIdx ? { ...l, updatedAt: Date.now(), items: [...l.items, ...newItems] } : l
+          ),
+        };
+      }
+      return {
+        ...prev,
+        lists: [
+          {
+            id: `list-groceries-${Date.now()}`,
+            title: 'Weekly Groceries',
+            color: '#38BDF8',
+            items: newItems,
+            updatedAt: Date.now(),
+          },
+          ...prev.lists,
+        ],
+      };
+    });
+    return { addedCount };
   }
 }

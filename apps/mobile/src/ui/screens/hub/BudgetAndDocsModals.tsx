@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,7 @@ import {
   Image,
   Share,
 } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -29,8 +29,11 @@ interface HubModalBaseProps {
   onClose: () => void;
 }
 
+const BUDGET_CATEGORIES = ['Food', 'Transport', 'Household', 'Health', 'Education', 'Allowance', 'Fun', 'Other'];
+const DONUT_COLORS = ['#10B981', '#2F5FD0', '#F59E0B', '#EC4899', '#8B5CF6', '#0EA5E9', '#EF4444', '#64748B'];
+
 /* ============================================================================
- * 3. FAMILY BUDGET MODAL
+ * 3. FAMILY BUDGET MODAL (SVG DONUT CHART, MEMBER SPEND, SEARCH & SHARE)
  * ==========================================================================*/
 export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetData }> = ({
   visible,
@@ -45,6 +48,7 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
   const [type, setType] = useState<'expense' | 'income'>('expense');
   const [category, setCategory] = useState('Food');
   const [txFilter, setTxFilter] = useState<'all' | 'expense' | 'income'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [isAdding, setIsAdding] = useState(false);
 
   if (!visible) return null;
@@ -55,23 +59,60 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
   const totalIncome = budget.transactions
     .filter((t) => t.type === 'income')
     .reduce((acc, t) => acc + t.amount, 0);
+  const totalBudgetPool = Math.max(1, budget.monthlyLimit + totalIncome);
   const remaining = Math.max(0, budget.monthlyLimit + totalIncome - totalSpent);
   const pct = Math.min(100, Math.round((totalSpent / Math.max(1, budget.monthlyLimit)) * 100));
 
-  const categoryMap: Record<string, number> = {};
-  budget.transactions
-    .filter((t) => t.type === 'expense')
-    .forEach((t) => {
-      const cat = t.category || 'Other';
-      categoryMap[cat] = (categoryMap[cat] || 0) + t.amount;
-    });
-  const topCategories = Object.entries(categoryMap)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4);
+  const categoryEntries = useMemo(() => {
+    const map: Record<string, number> = {};
+    budget.transactions
+      .filter((t) => t.type === 'expense')
+      .forEach((t) => {
+        const cat = t.category || 'Other';
+        map[cat] = (map[cat] || 0) + t.amount;
+      });
+    return Object.entries(map).sort((a, b) => b[1] - a[1]);
+  }, [budget.transactions]);
 
-  const visibleTransactions = budget.transactions.filter(
-    (tx) => txFilter === 'all' || tx.type === txFilter
-  );
+  const memberSpendEntries = useMemo(() => {
+    const map: Record<string, number> = {};
+    budget.transactions
+      .filter((t) => t.type === 'expense')
+      .forEach((t) => {
+        const m = t.memberName || 'Family';
+        map[m] = (map[m] || 0) + t.amount;
+      });
+    return Object.entries(map).sort((a, b) => b[1] - a[1]);
+  }, [budget.transactions]);
+
+  const visibleTransactions = budget.transactions.filter((tx) => {
+    if (txFilter !== 'all' && tx.type !== txFilter) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      tx.title.toLowerCase().includes(q) ||
+      tx.category.toLowerCase().includes(q) ||
+      tx.memberName.toLowerCase().includes(q)
+    );
+  });
+
+  // Donut Chart geometry
+  const DONUT_SIZE = 132;
+  const RADIUS = 48;
+  const STROKE = 18;
+  const CIRC = 2 * Math.PI * RADIUS;
+  let runningOffset = 0;
+
+  const handleShareSummary = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const cats = categoryEntries.slice(0, 5).map(([k, v]) => `• ${k}: $${v.toFixed(2)}`).join('\n');
+    try {
+      await Share.share({
+        title: 'OUR NEST Monthly Budget Summary',
+        message: `Monthly Budget Summary\nLimit: $${budget.monthlyLimit.toFixed(2)}\nSpent: $${totalSpent.toFixed(2)}\nExtra Income: $${totalIncome.toFixed(2)}\nRemaining: $${remaining.toFixed(2)}\n\nTop Categories:\n${cats || 'No expenses yet'}\n\n— OUR NEST`,
+      });
+    } catch {}
+  };
 
   const handleEditLimit = () => {
     showDialog({
@@ -145,20 +186,25 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
           </TouchableOpacity>
           <View style={styles.headerCenter}>
             <Text style={styles.headerTitle}>Family Budget</Text>
-            <Text style={styles.headerSub}>Shared Expenses & Allowance</Text>
+            <Text style={styles.headerSub}>Charts, categories &amp; allowance</Text>
           </View>
-          <TouchableOpacity
-            style={[styles.iconCircleBtn, { backgroundColor: '#DCFCE7' }]}
-            onPress={() => setIsAdding(!isAdding)}
-          >
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.5}>
-              <Path d={isAdding ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
-            </Svg>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#EFF6FF' }]} onPress={handleShareSummary}>
+              <Text style={{ fontSize: 15 }}>↗</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.iconCircleBtn, { backgroundColor: '#DCFCE7' }]}
+              onPress={() => setIsAdding(!isAdding)}
+            >
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.5}>
+                <Path d={isAdding ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
+              </Svg>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
-          {/* Summary Card */}
+          {/* Hero Summary + Income vs Expense */}
           <View style={styles.card}>
             <View style={styles.cardHeaderRow}>
               <View>
@@ -166,7 +212,7 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
                 <Text style={styles.bigAmount}>${remaining.toFixed(0)}</Text>
               </View>
               <TouchableOpacity style={styles.limitPill} onPress={handleEditLimit}>
-                <Text style={styles.limitPillText}>Limit: ${budget.monthlyLimit}</Text>
+                <Text style={styles.limitPillText}>Limit: ${budget.monthlyLimit} ✎</Text>
               </TouchableOpacity>
             </View>
 
@@ -176,54 +222,109 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
                   styles.progressFill,
                   {
                     width: `${pct}%`,
-                    backgroundColor: pct > 85 ? '#EF4444' : '#10B981',
+                    backgroundColor: pct > 85 ? '#EF4444' : pct > 65 ? '#F59E0B' : '#10B981',
                   },
                 ]}
               />
             </View>
 
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <Text style={styles.statSmall}>Spent: ${totalSpent.toFixed(2)}</Text>
-              <Text style={styles.statSmall}>Added Income: ${totalIncome.toFixed(2)}</Text>
-            </View>
-
-            {topCategories.length > 0 && (
-              <View style={styles.catBreakWrap}>
-                <Text style={styles.catBreakTitle}>Top Spending Categories</Text>
-                {topCategories.map(([catName, catAmt]) => {
-                  const sharePct = Math.min(100, Math.round((catAmt / Math.max(1, totalSpent)) * 100));
-                  return (
-                    <View key={catName} style={styles.catRow}>
-                      <View style={styles.catLabelRow}>
-                        <Text style={styles.catNameText}>{catName}</Text>
-                        <Text style={styles.catAmtText}>${catAmt.toFixed(0)} ({sharePct}%)</Text>
-                      </View>
-                      <View style={styles.catTrack}>
-                        <View style={[styles.catFill, { width: `${sharePct}%` }]} />
-                      </View>
-                    </View>
-                  );
-                })}
+            {/* Income vs Expense Visual Comparison */}
+            <View style={styles.compareRow}>
+              <View style={[styles.compareBox, { backgroundColor: '#FEF2F2' }]}>
+                <Text style={[styles.compareLabel, { color: '#DC2626' }]}>EXPENSES ({pct}%)</Text>
+                <Text style={[styles.compareVal, { color: '#B91C1C' }]}>${totalSpent.toFixed(2)}</Text>
+                <View style={styles.miniBarTrack}>
+                  <View style={[styles.miniBarFill, { width: `${Math.min(100, (totalSpent / totalBudgetPool) * 100)}%`, backgroundColor: '#EF4444' }]} />
+                </View>
               </View>
-            )}
+              <View style={[styles.compareBox, { backgroundColor: '#ECFDF5' }]}>
+                <Text style={[styles.compareLabel, { color: '#059669' }]}>INCOME + POOL</Text>
+                <Text style={[styles.compareVal, { color: '#047857' }]}>${totalBudgetPool.toFixed(0)}</Text>
+                <View style={styles.miniBarTrack}>
+                  <View style={[styles.miniBarFill, { width: '100%', backgroundColor: '#10B981' }]} />
+                </View>
+              </View>
+            </View>
           </View>
 
-          {/* Filter Pills */}
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {([
-              { id: 'all', label: 'All Entries' },
-              { id: 'expense', label: 'Expenses' },
-              { id: 'income', label: 'Income' },
-            ] as const).map((f) => (
-              <TouchableOpacity
-                key={f.id}
-                style={[styles.chip, txFilter === f.id && styles.chipActive]}
-                onPress={() => setTxFilter(f.id)}
-              >
-                <Text style={[styles.chipText, txFilter === f.id && styles.chipTextActive]}>{f.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          {/* SVG Category Donut Chart Card */}
+          {categoryEntries.length > 0 && (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Spending Breakdown</Text>
+              <View style={styles.donutWrap}>
+                <View style={{ width: DONUT_SIZE, height: DONUT_SIZE, alignItems: 'center', justifyContent: 'center' }}>
+                  <Svg width={DONUT_SIZE} height={DONUT_SIZE}>
+                    <Circle
+                      cx={DONUT_SIZE / 2}
+                      cy={DONUT_SIZE / 2}
+                      r={RADIUS}
+                      stroke="#E2E8F0"
+                      strokeWidth={STROKE}
+                      fill="none"
+                    />
+                    {categoryEntries.slice(0, 6).map(([catName, catAmt], idx) => {
+                      const frac = catAmt / Math.max(0.01, totalSpent);
+                      const segLen = frac * CIRC;
+                      const strokeDashoffset = -runningOffset;
+                      runningOffset += segLen;
+                      return (
+                        <Circle
+                          key={catName}
+                          cx={DONUT_SIZE / 2}
+                          cy={DONUT_SIZE / 2}
+                          r={RADIUS}
+                          stroke={DONUT_COLORS[idx % DONUT_COLORS.length]}
+                          strokeWidth={STROKE}
+                          strokeDasharray={`${segLen} ${CIRC}`}
+                          strokeDashoffset={strokeDashoffset}
+                          fill="none"
+                          transform={`rotate(-90 ${DONUT_SIZE / 2} ${DONUT_SIZE / 2})`}
+                        />
+                      );
+                    })}
+                  </Svg>
+                  <View style={styles.donutCenter}>
+                    <Text style={styles.donutCenterSmall}>Spent</Text>
+                    <Text style={styles.donutCenterVal}>${totalSpent.toFixed(0)}</Text>
+                  </View>
+                </View>
+
+                <View style={{ flex: 1, gap: 6 }}>
+                  {categoryEntries.slice(0, 6).map(([catName, catAmt], idx) => {
+                    const sharePct = Math.round((catAmt / Math.max(0.01, totalSpent)) * 100);
+                    return (
+                      <View key={catName} style={styles.legendRow}>
+                        <View style={[styles.legendDot, { backgroundColor: DONUT_COLORS[idx % DONUT_COLORS.length] }]} />
+                        <Text style={styles.legendName} numberOfLines={1}>{catName}</Text>
+                        <Text style={styles.legendAmt}>${catAmt.toFixed(0)} ({sharePct}%)</Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+            </View>
+          )}
+
+          {/* Member Spend Breakdown */}
+          {memberSpendEntries.length > 0 && (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Spending by Member</Text>
+              {memberSpendEntries.map(([member, amt], idx) => {
+                const sharePct = Math.min(100, Math.round((amt / Math.max(0.01, totalSpent)) * 100));
+                return (
+                  <View key={member} style={styles.catRow}>
+                    <View style={styles.catLabelRow}>
+                      <Text style={styles.catNameText}>{member}</Text>
+                      <Text style={styles.catAmtText}>${amt.toFixed(2)} ({sharePct}%)</Text>
+                    </View>
+                    <View style={styles.catTrack}>
+                      <View style={[styles.catFill, { width: `${sharePct}%`, backgroundColor: DONUT_COLORS[idx % DONUT_COLORS.length] }]} />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
 
           {isAdding && (
             <View style={styles.card}>
@@ -248,28 +349,55 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
                 value={title}
                 onChangeText={setTitle}
               />
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <TextInput
-                  style={[styles.fullInput, { flex: 1 }]}
-                  placeholder="Amount ($)"
-                  placeholderTextColor="#94A3B8"
-                  keyboardType="numeric"
-                  value={amount}
-                  onChangeText={setAmount}
-                />
-                <TextInput
-                  style={[styles.fullInput, { flex: 1 }]}
-                  placeholder="Category"
-                  placeholderTextColor="#94A3B8"
-                  value={category}
-                  onChangeText={setCategory}
-                />
-              </View>
+              <TextInput
+                style={styles.fullInput}
+                placeholder="Amount ($)"
+                placeholderTextColor="#94A3B8"
+                keyboardType="numeric"
+                value={amount}
+                onChangeText={setAmount}
+              />
+              <Text style={styles.subLabel}>Category</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                {BUDGET_CATEGORIES.map((cat) => (
+                  <TouchableOpacity
+                    key={cat}
+                    style={[styles.chip, category === cat && styles.chipActive]}
+                    onPress={() => setCategory(cat)}
+                  >
+                    <Text style={[styles.chipText, category === cat && styles.chipTextActive]}>{cat}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
               <TouchableOpacity style={styles.primaryBtn} onPress={handleAddTx}>
                 <Text style={styles.primaryBtnText}>Save Entry</Text>
               </TouchableOpacity>
             </View>
           )}
+
+          {/* Filter & Search */}
+          <TextInput
+            style={styles.fullInput}
+            placeholder="Search transactions by name, category, or member..."
+            placeholderTextColor="#94A3B8"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+          />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {([
+              { id: 'all', label: 'All Entries' },
+              { id: 'expense', label: 'Expenses' },
+              { id: 'income', label: 'Income' },
+            ] as const).map((f) => (
+              <TouchableOpacity
+                key={f.id}
+                style={[styles.chip, txFilter === f.id && styles.chipActive]}
+                onPress={() => setTxFilter(f.id)}
+              >
+                <Text style={[styles.chipText, txFilter === f.id && styles.chipTextActive]}>{f.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
 
           {visibleTransactions.map((tx) => (
             <View key={tx.id} style={styles.rowCard}>
@@ -299,52 +427,111 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
 };
 
 /* ============================================================================
- * 4. FAMILY DOCUMENTS MODAL
+ * 4. FAMILY DOCUMENTS MODAL (FOLDERS, EXPIRY ALERTS, CAMERA SCAN & PREVIEW)
  * ==========================================================================*/
-export const DocumentsModal: React.FC<HubModalBaseProps & { documents: FamilyDocument[] }> = ({
-  visible,
-  circleId,
-  userName,
-  documents,
-  onClose,
-}) => {
+const DEFAULT_FOLDERS = ['IDs & Passports', 'Medical & Health', 'Insurance', 'Home & Car', 'School'];
+
+export const DocumentsModal: React.FC<
+  HubModalBaseProps & { documents: FamilyDocument[]; folders?: string[] }
+> = ({ visible, circleId, userName, documents, folders = DEFAULT_FOLDERS, onClose }) => {
+  const { showDialog } = useAppDialog();
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
   const [category, setCategory] = useState<FamilyDocument['category']>('ID');
+  const [targetFolder, setTargetFolder] = useState<string>(folders[0] || 'IDs & Passports');
   const [imageUri, setImageUri] = useState<string | undefined>(undefined);
+  const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [catFilter, setCatFilter] = useState<'All' | FamilyDocument['category']>('All');
 
   if (!visible) return null;
 
+  const folderList = folders.length > 0 ? folders : DEFAULT_FOLDERS;
+
+  const getDocFolder = (d: FamilyDocument): string => {
+    if (d.folder) return d.folder;
+    if (d.category === 'ID') return 'IDs & Passports';
+    if (d.category === 'Medical') return 'Medical & Health';
+    if (d.category === 'Insurance') return 'Insurance';
+    if (d.category === 'School') return 'School';
+    return folderList[0] || 'General';
+  };
+
+  const isExpiringSoon = (noteText: string): boolean => {
+    const m = noteText.match(/Expiry:\s*(\d{4}-\d{2}-\d{2})/i);
+    if (!m) return false;
+    const diffDays = (new Date(`${m[1]}T00:00:00`).getTime() - Date.now()) / 86400000;
+    return diffDays <= 30;
+  };
+
   const filteredDocs = documents.filter((doc) => {
-    const matchesCat = catFilter === 'All' || doc.category === catFilter;
+    if (selectedFolder && getDocFolder(doc) !== selectedFolder) return false;
     const q = searchQuery.trim().toLowerCase();
-    const matchesQuery =
-      !q ||
+    if (!q) return true;
+    return (
       doc.title.toLowerCase().includes(q) ||
       doc.notes.toLowerCase().includes(q) ||
-      doc.category.toLowerCase().includes(q);
-    return matchesCat && matchesQuery;
+      doc.category.toLowerCase().includes(q) ||
+      getDocFolder(doc).toLowerCase().includes(q)
+    );
   });
+
+  const handleCreateFolder = () => {
+    showDialog({
+      title: 'New Document Folder',
+      message: 'Create a folder to organize family files:',
+      type: 'prompt',
+      inputPlaceholder: 'e.g. Taxes, Warranty, Travel',
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Create',
+          onPress: async (name) => {
+            const clean = (name || '').trim();
+            if (!clean || folderList.includes(clean)) return;
+            await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+              ...prev,
+              documentFolders: [...(prev.documentFolders || DEFAULT_FOLDERS), clean],
+            }));
+          },
+        },
+      ],
+    });
+  };
+
+  const handleDeleteFolder = async (folderName: string) => {
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      documentFolders: (prev.documentFolders || DEFAULT_FOLDERS).filter((f) => f !== folderName),
+    }));
+    if (selectedFolder === folderName) setSelectedFolder(null);
+  };
+
+  const handleMoveDoc = async (docId: string, nextFolder: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      documents: prev.documents.map((d) => (d.id === docId ? { ...d, folder: nextFolder } : d)),
+    }));
+  };
 
   const handleShareDoc = async (doc: FamilyDocument) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
       await Share.share({
         title: doc.title,
-        message: `${doc.title} (${doc.category})\n${doc.notes ? doc.notes + '\n' : ''}Shared from OUR NEST Vault`,
+        message: `${doc.title} (${getDocFolder(doc)})\n${doc.notes ? doc.notes + '\n' : ''}Shared from OUR NEST Vault`,
       });
     } catch {}
   };
 
-  const handlePickPhoto = async () => {
+  const handlePickPhoto = async (fromCamera: boolean) => {
     try {
-      const res = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.7,
-      });
+      const res = fromCamera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.75 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.75 });
       if (!res.canceled && res.assets?.[0]?.uri) {
         setImageUri(res.assets[0].uri);
       }
@@ -354,6 +541,9 @@ export const DocumentsModal: React.FC<HubModalBaseProps & { documents: FamilyDoc
   const handleSaveDoc = async () => {
     if (!title.trim()) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const fullNotes = expiryDate.trim()
+      ? `${notes.trim()}${notes.trim() ? ' · ' : ''}Expiry: ${expiryDate.trim()}`
+      : notes.trim();
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
       ...prev,
       documents: [
@@ -361,7 +551,8 @@ export const DocumentsModal: React.FC<HubModalBaseProps & { documents: FamilyDoc
           id: `doc-${Date.now()}`,
           title: title.trim(),
           category,
-          notes: notes.trim(),
+          folder: selectedFolder || targetFolder,
+          notes: fullNotes,
           imageUri,
           addedBy: userName,
           date: new Date().toISOString().split('T')[0],
@@ -371,6 +562,7 @@ export const DocumentsModal: React.FC<HubModalBaseProps & { documents: FamilyDoc
     }));
     setTitle('');
     setNotes('');
+    setExpiryDate('');
     setImageUri(undefined);
     setIsAdding(false);
   };
@@ -393,12 +585,15 @@ export const DocumentsModal: React.FC<HubModalBaseProps & { documents: FamilyDoc
             </Svg>
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Documents Vault</Text>
-            <Text style={styles.headerSub}>{documents.length} shared documents</Text>
+            <Text style={styles.headerTitle}>{selectedFolder || 'Documents Vault'}</Text>
+            <Text style={styles.headerSub}>{documents.length} files · {folderList.length} folders</Text>
           </View>
           <TouchableOpacity
             style={[styles.iconCircleBtn, { backgroundColor: '#E0E7FF' }]}
-            onPress={() => setIsAdding(!isAdding)}
+            onPress={() => {
+              if (selectedFolder) setTargetFolder(selectedFolder);
+              setIsAdding(!isAdding);
+            }}
           >
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#4F46E5" strokeWidth={2.5}>
               <Path d={isAdding ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
@@ -409,33 +604,76 @@ export const DocumentsModal: React.FC<HubModalBaseProps & { documents: FamilyDoc
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
           <TextInput
             style={styles.fullInput}
-            placeholder="Search documents by title, policy or notes..."
+            placeholder="Search documents, folders, policies..."
             placeholderTextColor="#94A3B8"
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            {(['All', 'ID', 'Medical', 'Insurance', 'School', 'Other'] as const).map((cat) => (
-              <TouchableOpacity
-                key={cat}
-                style={[styles.chip, catFilter === cat && styles.chipActive]}
-                onPress={() => setCatFilter(cat)}
-              >
-                <Text style={[styles.chipText, catFilter === cat && styles.chipTextActive]}>{cat}</Text>
+
+          {/* Breadcrumb / Folders Grid */}
+          {selectedFolder ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <TouchableOpacity style={styles.backFolderBtn} onPress={() => setSelectedFolder(null)}>
+                <Text style={styles.backFolderText}>← All Folders</Text>
               </TouchableOpacity>
-            ))}
-          </ScrollView>
+              {!DEFAULT_FOLDERS.includes(selectedFolder) && (
+                <TouchableOpacity onPress={() => handleDeleteFolder(selectedFolder)}>
+                  <Text style={styles.deleteLink}>Delete Folder</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          ) : (
+            <View style={{ gap: 8 }}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.subLabel}>FOLDERS</Text>
+                <TouchableOpacity onPress={handleCreateFolder}>
+                  <Text style={styles.shareLink}>+ New Folder</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={styles.folderGrid}>
+                {folderList.map((folderName) => {
+                  const count = documents.filter((d) => getDocFolder(d) === folderName).length;
+                  return (
+                    <TouchableOpacity
+                      key={folderName}
+                      style={styles.folderTile}
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                        setSelectedFolder(folderName);
+                      }}
+                    >
+                      <Text style={{ fontSize: 22 }}>📁</Text>
+                      <Text style={styles.folderName} numberOfLines={1}>{folderName}</Text>
+                      <Text style={styles.folderCount}>{count} file{count === 1 ? '' : 's'}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          )}
 
           {isAdding && (
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>Store Important Document</Text>
+              <Text style={styles.cardTitle}>Store Document</Text>
               <TextInput
                 style={styles.fullInput}
-                placeholder="Document title (e.g. Health Insurance Card)"
+                placeholder="Title (e.g. Health Insurance Card)"
                 placeholderTextColor="#94A3B8"
                 value={title}
                 onChangeText={setTitle}
               />
+              <Text style={styles.subLabel}>Folder</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {folderList.map((f) => (
+                  <TouchableOpacity
+                    key={f}
+                    style={[styles.chip, targetFolder === f && styles.chipActive]}
+                    onPress={() => setTargetFolder(f)}
+                  >
+                    <Text style={[styles.chipText, targetFolder === f && styles.chipTextActive]}>📁 {f}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
                 {(['ID', 'Medical', 'Insurance', 'School', 'Other'] as const).map((cat) => (
                   <TouchableOpacity
@@ -448,20 +686,30 @@ export const DocumentsModal: React.FC<HubModalBaseProps & { documents: FamilyDoc
                 ))}
               </ScrollView>
               <TextInput
-                style={[styles.fullInput, { minHeight: 60 }]}
-                placeholder="Notes, policy number, or expiry date..."
+                style={styles.fullInput}
+                placeholder="Expiry date optional (YYYY-MM-DD)"
+                placeholderTextColor="#94A3B8"
+                value={expiryDate}
+                onChangeText={setExpiryDate}
+              />
+              <TextInput
+                style={[styles.fullInput, { minHeight: 58 }]}
+                placeholder="Notes or policy number..."
                 placeholderTextColor="#94A3B8"
                 multiline
                 value={notes}
                 onChangeText={setNotes}
               />
-              <TouchableOpacity style={styles.secondaryBtn} onPress={handlePickPhoto}>
-                <Text style={styles.secondaryBtnText}>
-                  {imageUri ? 'Photo Attached ✓ (Tap to change)' : 'Attach Document Photo / Scan'}
-                </Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TouchableOpacity style={[styles.secondaryBtn, { flex: 1 }]} onPress={() => handlePickPhoto(true)}>
+                  <Text style={styles.secondaryBtnText}>📷 Scan</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.secondaryBtn, { flex: 1 }]} onPress={() => handlePickPhoto(false)}>
+                  <Text style={styles.secondaryBtnText}>{imageUri ? 'Scan Added ✓' : '🖼 Library'}</Text>
+                </TouchableOpacity>
+              </View>
               <TouchableOpacity style={styles.primaryBtn} onPress={handleSaveDoc}>
-                <Text style={styles.primaryBtnText}>Save Document</Text>
+                <Text style={styles.primaryBtnText}>Save to {selectedFolder || targetFolder}</Text>
               </TouchableOpacity>
             </View>
           )}
@@ -469,41 +717,78 @@ export const DocumentsModal: React.FC<HubModalBaseProps & { documents: FamilyDoc
           {filteredDocs.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyHint}>
-                {documents.length === 0
-                  ? 'Store passports, medical cards, insurance & school docs safely for your family.'
-                  : 'No documents match your filter.'}
+                {selectedFolder
+                  ? `No files in "${selectedFolder}" yet. Tap + to add one.`
+                  : 'Tap a folder above or + to upload passports, medical cards, & policies.'}
               </Text>
             </View>
           ) : (
-            filteredDocs.map((doc) => (
-              <View key={doc.id} style={styles.card}>
-                <View style={styles.cardHeaderRow}>
-                  <View style={styles.docCatPill}>
-                    <Text style={styles.docCatText}>{doc.category}</Text>
+            filteredDocs.map((doc) => {
+              const expSoon = isExpiringSoon(doc.notes);
+              return (
+                <View key={doc.id} style={styles.card}>
+                  <View style={styles.cardHeaderRow}>
+                    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                      <View style={styles.docCatPill}>
+                        <Text style={styles.docCatText}>📁 {getDocFolder(doc)}</Text>
+                      </View>
+                      {expSoon && (
+                        <View style={[styles.docCatPill, { backgroundColor: '#FEE2E2' }]}>
+                          <Text style={[styles.docCatText, { color: '#DC2626' }]}>⚠️ Expiring Soon</Text>
+                        </View>
+                      )}
+                    </View>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      <TouchableOpacity onPress={() => handleShareDoc(doc)}>
+                        <Text style={styles.shareLink}>Share</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => handleDeleteDoc(doc.id)}>
+                        <Text style={styles.deleteLink}>Remove</Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                    <TouchableOpacity onPress={() => handleShareDoc(doc)}>
-                      <Text style={styles.shareLink}>Share</Text>
+                  <Text style={styles.rowTitle}>{doc.title}</Text>
+                  {!!doc.notes && <Text style={styles.rowSub}>{doc.notes}</Text>}
+                  {!!doc.imageUri && (
+                    <TouchableOpacity onPress={() => setPreviewUri(doc.imageUri || null)}>
+                      <Image
+                        source={{ uri: doc.imageUri }}
+                        style={{ width: '100%', height: 150, borderRadius: 12 }}
+                        resizeMode="cover"
+                      />
                     </TouchableOpacity>
-                    <TouchableOpacity onPress={() => handleDeleteDoc(doc.id)}>
-                      <Text style={styles.deleteLink}>Remove</Text>
-                    </TouchableOpacity>
-                  </View>
+                  )}
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    {folderList.map((f) => {
+                      const active = getDocFolder(doc) === f;
+                      return (
+                        <TouchableOpacity
+                          key={`${doc.id}-${f}`}
+                          style={[styles.movePill, active && styles.movePillActive]}
+                          onPress={() => !active && handleMoveDoc(doc.id, f)}
+                        >
+                          <Text style={[styles.movePillText, active && { color: '#4F46E5' }]}>{f}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                  <Text style={styles.metaText}>Added by {doc.addedBy} · {doc.date}</Text>
                 </View>
-                <Text style={styles.rowTitle}>{doc.title}</Text>
-                {!!doc.notes && <Text style={styles.rowSub}>{doc.notes}</Text>}
-                {!!doc.imageUri && (
-                  <Image
-                    source={{ uri: doc.imageUri }}
-                    style={{ width: '100%', height: 150, borderRadius: 12 }}
-                    resizeMode="cover"
-                  />
-                )}
-                <Text style={styles.metaFooter}>Added by {doc.addedBy} · {doc.date}</Text>
-              </View>
-            ))
+              );
+            })
           )}
         </ScrollView>
+
+        {previewUri && (
+          <Modal visible transparent animationType="fade" onRequestClose={() => setPreviewUri(null)}>
+            <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.95)', justifyContent: 'center', alignItems: 'center', padding: 16, gap: 14 }}>
+              <Image source={{ uri: previewUri }} style={{ width: '100%', height: '75%', borderRadius: 14 }} resizeMode="contain" />
+              <TouchableOpacity style={[styles.primaryBtn, { paddingHorizontal: 28 }]} onPress={() => setPreviewUri(null)}>
+                <Text style={styles.primaryBtnText}>Close Preview</Text>
+              </TouchableOpacity>
+            </View>
+          </Modal>
+        )}
       </View>
     </Modal>
   );
@@ -545,16 +830,25 @@ const styles = StyleSheet.create({
   cardHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cardTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 17, color: '#17203A' },
   subLabel: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
-  bigAmount: { fontFamily: 'Fredoka-Bold', fontSize: 28, color: '#17203A' },
+  bigAmount: { fontFamily: 'Fredoka-Bold', fontSize: 32, color: '#17203A' },
   limitPill: { backgroundColor: '#EFF6FF', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14 },
-  limitPillText: { fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#2F5FD0' },
+  limitPillText: { fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: '#2F5FD0' },
   progressTrack: { height: 10, borderRadius: 5, backgroundColor: '#E2E8F0', overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: 5 },
-  statSmall: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#475569' },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 14, backgroundColor: '#F1F5F9' },
-  chipActive: { backgroundColor: '#2F5FD0' },
-  chipText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' },
-  chipTextActive: { color: '#FFFFFF' },
+  compareRow: { flexDirection: 'row', gap: 10 },
+  compareBox: { flex: 1, borderRadius: 14, padding: 10, gap: 4 },
+  compareLabel: { fontFamily: 'Nunito-ExtraBold', fontSize: 10, letterSpacing: 0.4 },
+  compareVal: { fontFamily: 'Fredoka-Bold', fontSize: 18 },
+  miniBarTrack: { height: 5, borderRadius: 3, backgroundColor: 'rgba(15,23,42,0.08)', overflow: 'hidden' },
+  miniBarFill: { height: '100%', borderRadius: 3 },
+  donutWrap: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  donutCenter: { position: 'absolute', alignItems: 'center' },
+  donutCenterSmall: { fontFamily: 'Nunito-Bold', fontSize: 10.5, color: '#64748B' },
+  donutCenterVal: { fontFamily: 'Fredoka-Bold', fontSize: 18, color: '#17203A' },
+  legendRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendDot: { width: 10, height: 10, borderRadius: 5 },
+  legendName: { flex: 1, fontFamily: 'Nunito-Bold', fontSize: 12, color: '#334155' },
+  legendAmt: { fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#17203A' },
   fullInput: {
     backgroundColor: '#F8FAFC',
     borderRadius: 14,
@@ -566,6 +860,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#17203A',
   },
+  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 14, backgroundColor: '#F1F5F9' },
+  chipActive: { backgroundColor: '#2F5FD0' },
+  chipText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' },
+  chipTextActive: { color: '#FFFFFF' },
   primaryBtn: { backgroundColor: '#2F5FD0', borderRadius: 14, paddingVertical: 12, alignItems: 'center' },
   primaryBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 14.5, color: '#FFFFFF' },
   secondaryBtn: {
@@ -580,17 +878,22 @@ const styles = StyleSheet.create({
   rowCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 13,
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
-  txDot: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  rowTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: '#17203A' },
+  txDot: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  rowTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 15.5, color: '#17203A' },
   rowSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
-  txAmount: { fontFamily: 'Fredoka-Bold', fontSize: 15, marginRight: 6 },
+  txAmount: { fontFamily: 'Fredoka-Bold', fontSize: 16 },
+  deleteLink: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#EF4444' },
+  shareLink: { fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: '#2F5FD0' },
+  docCatPill: { backgroundColor: '#E0E7FF', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10 },
+  docCatText: { fontFamily: 'Nunito-ExtraBold', fontSize: 11, color: '#4F46E5' },
+  metaText: { fontFamily: 'Nunito-Bold', fontSize: 11, color: '#94A3B8' },
   emptyCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
@@ -600,17 +903,28 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   emptyHint: { fontFamily: 'Nunito-Bold', fontSize: 13.5, color: '#64748B', textAlign: 'center' },
-  deleteLink: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#EF4444' },
-  shareLink: { fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: '#2F5FD0' },
-  catBreakWrap: { marginTop: 4, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9', gap: 8 },
-  catBreakTitle: { fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#475569' },
   catRow: { gap: 4 },
-  catLabelRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  catNameText: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#17203A' },
-  catAmtText: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
-  catTrack: { height: 6, borderRadius: 3, backgroundColor: '#F1F5F9', overflow: 'hidden' },
-  catFill: { height: '100%', backgroundColor: '#2F5FD0', borderRadius: 3 },
-  docCatPill: { backgroundColor: '#E0E7FF', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10 },
-  docCatText: { fontFamily: 'Nunito-ExtraBold', fontSize: 11, color: '#4338CA' },
-  metaFooter: { fontFamily: 'Nunito-Bold', fontSize: 11, color: '#94A3B8' },
+  catLabelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  catNameText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#334155' },
+  catAmtText: { fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#059669' },
+  catTrack: { height: 7, borderRadius: 4, backgroundColor: '#E2E8F0', overflow: 'hidden' },
+  catFill: { height: '100%', backgroundColor: '#10B981', borderRadius: 4 },
+  folderGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  folderTile: {
+    width: '31%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 12,
+    alignItems: 'center',
+    gap: 3,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  folderName: { fontFamily: 'Fredoka-SemiBold', fontSize: 12, color: '#17203A' },
+  folderCount: { fontFamily: 'Nunito-Bold', fontSize: 10.5, color: '#64748B' },
+  backFolderBtn: { backgroundColor: '#FFFFFF', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0' },
+  backFolderText: { fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: '#4F46E5' },
+  movePill: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 10, backgroundColor: '#F1F5F9' },
+  movePillActive: { backgroundColor: '#E0E7FF' },
+  movePillText: { fontFamily: 'Nunito-Bold', fontSize: 10.5, color: '#64748B' },
 });

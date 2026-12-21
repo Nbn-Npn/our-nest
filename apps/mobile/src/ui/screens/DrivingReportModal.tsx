@@ -18,6 +18,7 @@ import { TravelTrackingService } from '../../core/TravelTrackingService';
 interface DrivingReportModalProps {
   visible: boolean;
   member: CircleMember | null;
+  trips?: any[];
   onClose: () => void;
 }
 
@@ -31,20 +32,30 @@ const WEEK_SCORES = [
   { day: 'Sat', score: 97, trips: 1, miles: 5.0, speed: 30 },
 ];
 
-export const DrivingReportModal: React.FC<DrivingReportModalProps> = ({
+export const DrivingReportModal: React.FC<DrivingReportModalProps> = (props) => {
+  if (!props.visible) return null;
+  return <DrivingReportModalInner {...props} />;
+};
+
+const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
   visible,
   member,
+  trips: externalTrips = [],
   onClose,
 }) => {
-  if (!visible) return null;
-
   const isMe = !member || member.user_id === 'user-me' || member.name === 'YOU';
   const displayName = isMe ? 'YOU' : member?.name || 'Member';
 
   const [timeFilter, setTimeFilter] = useState<'Weekly' | 'Daily'>('Weekly');
   const [selectedDay, setSelectedDay] = useState<number>(4); // Default Thursday/latest
 
-  const completedTrips = TravelTrackingService.getInstance().getAllTrips();
+  const localTrips = isMe ? TravelTrackingService.getInstance().getAllTrips() : [];
+  const completedTrips = [...externalTrips, ...localTrips].reduce((acc: any[], t: any) => {
+    if (!t) return acc;
+    if (t.id && acc.some((x) => x.id === t.id)) return acc;
+    acc.push(t);
+    return acc;
+  }, []);
   const hasTrips = completedTrips.length > 0;
 
   const totalRecordedMiles = completedTrips.reduce(
@@ -68,10 +79,23 @@ export const DrivingReportModal: React.FC<DrivingReportModalProps> = ({
     : '2h 18m';
   const displayTopSpeed = hasTrips && topRecordedSpeed > 0 ? `${topRecordedSpeed} mph` : '42 mph';
 
-  // Average safety score
+  // Average safety score & dynamic pillars from real trips when available
   const avgSafetyScore = hasTrips
     ? Math.round(completedTrips.reduce((acc, t) => acc + (t.safetyScore || 90), 0) / completedTrips.length)
     : 94;
+
+  const smoothnessPct = hasTrips
+    ? Math.max(40, Math.min(100, 100 - totalRecordedAccel * 4 - totalRecordedBraking * 4))
+    : 96;
+  const noPhonePct = hasTrips
+    ? Math.max(40, Math.min(100, 100 - totalRecordedPhone * 8))
+    : 100;
+  const speedDisciplinePct = hasTrips
+    ? Math.max(40, Math.min(100, topRecordedSpeed > 65 ? 82 : topRecordedSpeed > 55 ? 90 : 97))
+    : 92;
+  const safeBrakingPct = hasTrips
+    ? Math.max(40, Math.min(100, 100 - totalRecordedBraking * 6))
+    : 95;
 
   const selectedDayData = WEEK_SCORES[selectedDay] || WEEK_SCORES[4];
 
@@ -198,52 +222,52 @@ export const DrivingReportModal: React.FC<DrivingReportModalProps> = ({
             <View style={styles.pillarCard}>
               <View style={styles.pillarTop}>
                 <Text style={{ fontSize: 20 }}>🛡️</Text>
-                <Text style={styles.pillarScore}>96%</Text>
+                <Text style={styles.pillarScore}>{smoothnessPct}%</Text>
               </View>
               <Text style={styles.pillarTitle}>Smoothness</Text>
               <View style={styles.pillarBar}>
-                <View style={[styles.pillarBarFill, { width: '96%', backgroundColor: '#10B981' }]} />
+                <View style={[styles.pillarBarFill, { width: `${smoothnessPct}%`, backgroundColor: '#10B981' }]} />
               </View>
-              <Text style={styles.pillarSub}>Zero jerks or sudden yaw</Text>
+              <Text style={styles.pillarSub}>{hasTrips ? `${totalRecordedAccel} rapid accel events` : 'Zero jerks or sudden yaw'}</Text>
             </View>
 
             {/* Phone Focus */}
             <View style={styles.pillarCard}>
               <View style={styles.pillarTop}>
                 <Text style={{ fontSize: 20 }}>📱</Text>
-                <Text style={styles.pillarScore}>100%</Text>
+                <Text style={styles.pillarScore}>{noPhonePct}%</Text>
               </View>
               <Text style={styles.pillarTitle}>No Phone</Text>
               <View style={styles.pillarBar}>
-                <View style={[styles.pillarBarFill, { width: '100%', backgroundColor: '#2563EB' }]} />
+                <View style={[styles.pillarBarFill, { width: `${noPhonePct}%`, backgroundColor: '#2563EB' }]} />
               </View>
-              <Text style={styles.pillarSub}>0 screen touches in motion</Text>
+              <Text style={styles.pillarSub}>{totalRecordedPhone} min screen use in motion</Text>
             </View>
 
             {/* Speed Discipline */}
             <View style={styles.pillarCard}>
               <View style={styles.pillarTop}>
                 <Text style={{ fontSize: 20 }}>🏎️</Text>
-                <Text style={styles.pillarScore}>92%</Text>
+                <Text style={styles.pillarScore}>{speedDisciplinePct}%</Text>
               </View>
               <Text style={styles.pillarTitle}>Speed Control</Text>
               <View style={styles.pillarBar}>
-                <View style={[styles.pillarBarFill, { width: '92%', backgroundColor: '#8B5CF6' }]} />
+                <View style={[styles.pillarBarFill, { width: `${speedDisciplinePct}%`, backgroundColor: '#8B5CF6' }]} />
               </View>
-              <Text style={styles.pillarSub}>Under limits on all roads</Text>
+              <Text style={styles.pillarSub}>Peak {displayTopSpeed}</Text>
             </View>
 
             {/* Safe Braking */}
             <View style={styles.pillarCard}>
               <View style={styles.pillarTop}>
                 <Text style={{ fontSize: 20 }}>🛑</Text>
-                <Text style={styles.pillarScore}>95%</Text>
+                <Text style={styles.pillarScore}>{safeBrakingPct}%</Text>
               </View>
               <Text style={styles.pillarTitle}>Safe Braking</Text>
               <View style={styles.pillarBar}>
-                <View style={[styles.pillarBarFill, { width: '95%', backgroundColor: '#F59E0B' }]} />
+                <View style={[styles.pillarBarFill, { width: `${safeBrakingPct}%`, backgroundColor: '#F59E0B' }]} />
               </View>
-              <Text style={styles.pillarSub}>Smooth stopping distance</Text>
+              <Text style={styles.pillarSub}>{hasTrips ? `${totalRecordedBraking} hard braking events` : 'Smooth stopping distance'}</Text>
             </View>
           </View>
 

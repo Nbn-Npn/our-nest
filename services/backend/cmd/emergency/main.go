@@ -27,6 +27,18 @@ func main() {
 
 	r := gin.Default()
 
+	// CORS middleware matching gateway
+	r.Use(func(c *gin.Context) {
+		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
+		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
+		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Device-Id")
+		if c.Request.Method == "OPTIONS" {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	})
+
 	// Emergency Forced Speakerphone Override (Parent-to-Kid)
 	r.POST("/api/v1/emergency/force-override", func(c *gin.Context) {
 		var req ForcedOverrideRequest
@@ -67,11 +79,15 @@ func main() {
 		log.Printf("[CRITICAL SOS DISPATCH] Device: %s, Type: %s, Lat: %.4f, Lng: %.4f",
 			sos.DeviceID, sos.EmergencyType, sos.Latitude, sos.Longitude)
 
+		shortID := sos.EventID
+		if len(shortID) > 8 {
+			shortID = shortID[:8]
+		}
 		c.JSON(http.StatusAccepted, gin.H{
 			"event_id":           sos.EventID,
 			"status":             "DISPATCHED",
 			"omni_channel_alert": "APNs Critical Alerts + Twilio Voice/SMS fallback queued",
-			"webrtc_channel_id":  "session_" + sos.EventID[:8],
+			"webrtc_channel_id":  "session_" + shortID,
 			"timestamp":          time.Now().UnixMilli(),
 		})
 	})

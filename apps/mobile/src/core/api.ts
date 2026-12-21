@@ -17,17 +17,27 @@ export const ApiConfig = {
   getWsUrl: () => currentWsUrl,
 };
 
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  let url = `${currentApiUrl}${endpoint}`;
+async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs: number = 5000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
+    return await fetch(url, {
       ...options,
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         ...(options.headers || {}),
       },
     });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
+async function request<T>(endpoint: string, options: RequestInit = {}, timeoutMs: number = 5000): Promise<T> {
+  const url = `${currentApiUrl}${endpoint}`;
+  try {
+    const res = await fetchWithTimeout(url, options, timeoutMs);
     const data = await res.json();
     if (!res.ok) {
       throw new Error(data.error || `HTTP ${res.status}: Failed request to ${endpoint}`);
@@ -38,16 +48,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     if (currentApiUrl.includes('192.168.')) {
       try {
         const fallbackUrl = `http://localhost:8080${endpoint}`;
-        const res = await fetch(fallbackUrl, {
-          ...options,
-          headers: {
-            'Content-Type': 'application/json',
-            ...(options.headers || {}),
-          },
-        });
+        const res = await fetchWithTimeout(fallbackUrl, options, timeoutMs);
         const data = await res.json();
         if (res.ok) {
-          // Switch current base url to working fallback
           currentApiUrl = 'http://localhost:8080';
           currentWsUrl = 'ws://localhost:8080';
           return data as T;
@@ -60,8 +63,14 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 }
 
 export const ApiService = {
+  // Health
+  async healthCheck() {
+    return request<{ status: string; service: string; version: string; timestamp: number }>('/healthz', {}, 2500);
+  },
+
   // Auth & Profile
   async loginOrRegister(payload: {
+    userId?: string;
     name: string;
     phone?: string;
     email?: string;
@@ -80,18 +89,35 @@ export const ApiService = {
     return request<{ success: boolean; user: any }>(`/api/v1/user/${userId}/profile`);
   },
 
-  // Circles
-  async createCircle(name: string, userId: string, role?: string) {
-    return request<{ success: boolean; circle: any }>('/api/v1/circles', {
-      method: 'POST',
-      body: JSON.stringify({ name, userId, role }),
+  async updateUserProfile(userId: string, payload: {
+    name?: string;
+    phone?: string;
+    email?: string;
+    role?: string;
+    birthday?: string;
+    avatarColor?: string;
+    avatarUrl?: string;
+    fcmToken?: string;
+    initial?: string;
+  }) {
+    return request<{ success: boolean; user: any }>(`/api/v1/user/${userId}/profile`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     });
   },
 
-  async joinCircle(inviteCode: string, userId: string, role?: string) {
+  // Circles
+  async createCircle(name: string, userId: string, role?: string, userName?: string) {
+    return request<{ success: boolean; circle: any }>('/api/v1/circles', {
+      method: 'POST',
+      body: JSON.stringify({ name, userId, role, userName }),
+    });
+  },
+
+  async joinCircle(inviteCode: string, userId: string, role?: string, userName?: string) {
     return request<{ success: boolean; circle: any; member: any; message: string }>('/api/v1/circles/join', {
       method: 'POST',
-      body: JSON.stringify({ inviteCode, userId, role }),
+      body: JSON.stringify({ inviteCode, userId, role, userName }),
     });
   },
 
@@ -103,11 +129,37 @@ export const ApiService = {
     return request<{ success: boolean; circle: any }>(`/api/v1/circles/${circleId}`);
   },
 
+  async updateCircleName(circleId: string, name: string) {
+    return request<{ success: boolean; circle: any }>(`/api/v1/circles/${circleId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name }),
+    });
+  },
+
+  async deleteCircle(circleId: string, userId?: string) {
+    const qs = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+    return request<{ success: boolean; action: string; circleId: string }>(`/api/v1/circles/${circleId}${qs}`, {
+      method: 'DELETE',
+    });
+  },
+
   async updateGhostMode(circleId: string, userId: string, ghostMode: boolean, ghostDiameterMeters: number = 1000) {
     return request<{ success: boolean; member: any }>(`/api/v1/circles/${circleId}/members/${userId}/ghost-mode`, {
       method: 'PUT',
       body: JSON.stringify({ ghostMode, ghostDiameterMeters }),
     });
+  },
+
+  // Live Locations & Telemetry
+  async getCircleLocations(circleId: string) {
+    return request<{ success: boolean; locations: any[] }>(`/api/v1/circles/${circleId}/locations`);
+  },
+
+  async recordLocationBatch(circleId: string, pings: any[]) {
+    return request<{ success: boolean; processed?: number }>(`/api/v1/circles/${circleId}/locations/batch`, {
+      method: 'POST',
+      body: JSON.stringify({ pings }),
+    }).catch(() => ({ success: false }));
   },
 
   // Geofences / Places
@@ -121,7 +173,10 @@ export const ApiService = {
     longitude: number;
     radiusMeters?: number;
     color?: string;
-    type?: 'SAFE' | 'DANGER';
+    icon?: string;
+    type?: 'SAFE' | 'DANGER' | 'CUSTOM';
+    notifyOnEntry?: boolean;
+    notifyOnExit?: boolean;
   }) {
     return request<{ success: boolean; geofence: any }>(`/api/v1/circles/${circleId}/geofences`, {
       method: 'POST',
@@ -170,21 +225,49 @@ export const ApiService = {
     });
   },
 
-  // Chat / Messages
-  async getMessages(circleId: string) {
-    return request<{ success: boolean; messages: any[] }>(`/api/v1/circles/${circleId}/messages`);
+  async dismissAlert(circleId: string, alertId: string) {
+    return request<{ success: boolean; alertId: string }>(`/api/v1/circles/${circleId}/alerts/${alertId}`, {
+      method: 'DELETE',
+    });
   },
 
-  async sendMessage(circleId: string, payload: { senderId: string; senderName: string; senderRole?: string; text: string }) {
+  // Chat / Messages
+  async getMessages(circleId: string, threadId?: string) {
+    const qs = threadId ? `?threadId=${encodeURIComponent(threadId)}` : '';
+    return request<{ success: boolean; messages: any[] }>(`/api/v1/circles/${circleId}/messages${qs}`);
+  },
+
+  async sendMessage(circleId: string, payload: {
+    senderId: string;
+    senderName: string;
+    senderRole?: string;
+    text: string;
+    imageUrl?: string;
+    threadId?: string;
+    recipientId?: string;
+    avatarColor?: string;
+    avatarInitial?: string;
+  }) {
     return request<{ success: boolean; message: any }>(`/api/v1/circles/${circleId}/messages`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
+  async clearMessages(circleId: string, threadId?: string) {
+    const qs = threadId ? `?threadId=${encodeURIComponent(threadId)}` : '';
+    return request<{ success: boolean; deletedCount: number }>(`/api/v1/circles/${circleId}/messages${qs}`, {
+      method: 'DELETE',
+    });
+  },
+
   // Driving Trips
   async getUserTrips(userId: string) {
     return request<{ success: boolean; trips: any[] }>(`/api/v1/users/${userId}/trips`);
+  },
+
+  async getCircleTrips(circleId: string) {
+    return request<{ success: boolean; trips: any[] }>(`/api/v1/circles/${circleId}/trips`);
   },
 
   async recordTrip(circleId: string, payload: any) {
@@ -194,10 +277,250 @@ export const ApiService = {
     });
   },
 
-  async recordLocationBatch(circleId: string, pings: any[]) {
-    return request<{ success: boolean }>(`/api/v1/circles/${circleId}/locations/batch`, {
+  // Emergencies & Voice Override
+  async triggerEmergency(circleId: string, payload: {
+    userId: string;
+    emergencyType?: string;
+    latitude: number;
+    longitude: number;
+    audioStreamSessionId?: string;
+  }) {
+    return request<{ success: boolean; emergency: any }>(`/api/v1/circles/${circleId}/emergencies`, {
       method: 'POST',
-      body: JSON.stringify({ pings }),
-    }).catch(() => ({ success: false }));
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async cancelEmergency(circleId: string, payload: { userId?: string; emergencyId?: string }) {
+    return request<{ success: boolean; resolvedCount: number }>(`/api/v1/circles/${circleId}/emergencies/cancel`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async triggerVoiceOverride(payload: {
+    requester_user_id: string;
+    target_device_id: string;
+    circle_id: string;
+    enable_speakerphone?: boolean;
+    max_volume?: boolean;
+    phrase?: string;
+  }) {
+    return request<{ success: boolean; status: string; session_id: string }>('/api/v1/emergency/force-override', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Paired Devices
+  async getDevices(circleId: string) {
+    return request<{ success: boolean; devices: any[] }>(`/api/v1/circles/${circleId}/devices`);
+  },
+
+  async addDevice(circleId: string, payload: {
+    name: string;
+    type: 'WATCH' | 'TAG' | 'OBD' | 'TRACKER';
+    assignedTo: string;
+    battery?: number;
+    status?: 'ONLINE' | 'STANDBY';
+    lastSync?: string;
+  }) {
+    return request<{ success: boolean; device: any }>(`/api/v1/circles/${circleId}/devices`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async pingDevice(circleId: string, deviceId: string) {
+    return request<{ success: boolean; device: any; message: string }>(`/api/v1/circles/${circleId}/devices/${deviceId}/ping`, {
+      method: 'POST',
+    });
+  },
+
+  async deleteDevice(circleId: string, deviceId: string) {
+    return request<{ success: boolean; message: string }>(`/api/v1/circles/${circleId}/devices/${deviceId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Family Hub State
+  async getHubData(circleId: string) {
+    return request<{ success: boolean; hub: any | null; updatedAt: number | null }>(`/api/v1/circles/${circleId}/hub`);
+  },
+
+  async saveHubData(circleId: string, hub: any) {
+    return request<{ success: boolean; hub: any; updatedAt: number }>(`/api/v1/circles/${circleId}/hub`, {
+      method: 'PUT',
+      body: JSON.stringify({ hub }),
+    });
+  },
+
+  // Walk-Home / Transit Safety Timers
+  async getSafetyTimers(circleId: string) {
+    return request<{ success: boolean; timers: any[] }>(`/api/v1/circles/${circleId}/safety-timers`);
+  },
+
+  async createSafetyTimer(circleId: string, payload: {
+    userId: string;
+    userName: string;
+    destinationName: string;
+    destLat?: number;
+    destLng?: number;
+    durationMin: number;
+    safePin?: string;
+  }) {
+    return request<{ success: boolean; timer: any }>(`/api/v1/circles/${circleId}/safety-timers`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async checkInSafetyTimer(circleId: string, timerId: string, pin?: string) {
+    return request<{ success: boolean; timer: any }>(`/api/v1/circles/${circleId}/safety-timers/${timerId}/checkin`, {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+    });
+  },
+
+  async extendSafetyTimer(circleId: string, timerId: string, extraMinutes: number = 10) {
+    return request<{ success: boolean; timer: any }>(`/api/v1/circles/${circleId}/safety-timers/${timerId}/extend`, {
+      method: 'POST',
+      body: JSON.stringify({ extraMinutes }),
+    });
+  },
+
+  async escalateSafetyTimer(circleId: string, timerId: string) {
+    return request<{ success: boolean; timer: any }>(`/api/v1/circles/${circleId}/safety-timers/${timerId}/escalate`, {
+      method: 'POST',
+    });
+  },
+
+  async cancelSafetyTimer(circleId: string, timerId: string) {
+    return request<{ success: boolean }>(`/api/v1/circles/${circleId}/safety-timers/${timerId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Temporary Guest Passes
+  async getGuestPasses(circleId: string) {
+    return request<{ success: boolean; passes: any[] }>(`/api/v1/circles/${circleId}/guest-passes`);
+  },
+
+  async createGuestPass(circleId: string, payload: {
+    createdById: string;
+    createdByName: string;
+    guestName: string;
+    scope?: 'LIVE_LOCATION' | 'ACTIVE_TRIP';
+    durationMin?: number;
+  }) {
+    return request<{ success: boolean; pass: any; sharePath: string }>(`/api/v1/circles/${circleId}/guest-passes`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async revokeGuestPass(circleId: string, passId: string) {
+    return request<{ success: boolean; pass: any }>(`/api/v1/circles/${circleId}/guest-passes/${passId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getGuestPassPublic(token: string) {
+    return request<{ success: boolean; pass: any; liveLocations: any[] }>(`/api/v1/guest/${encodeURIComponent(token)}`);
+  },
+
+  // Proactive Elderly Care Check-Ins
+  async getElderlyCheckIns(circleId: string) {
+    return request<{ success: boolean; checkIns: any[] }>(`/api/v1/circles/${circleId}/elderly-checkins`);
+  },
+
+  async saveElderlyCheckIn(circleId: string, payload: {
+    id?: string;
+    memberUserId: string;
+    memberName: string;
+    enabled?: boolean;
+    cutoffHour?: number;
+    cutoffMinute?: number;
+    graceMinutes?: number;
+    caregiverName?: string;
+  }) {
+    return request<{ success: boolean; checkIn: any }>(`/api/v1/circles/${circleId}/elderly-checkins`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async recordElderlyCheckIn(circleId: string, id: string, source: string = 'MANUAL_TAP') {
+    return request<{ success: boolean; checkIn: any }>(`/api/v1/circles/${circleId}/elderly-checkins/${id}/checkin`, {
+      method: 'POST',
+      body: JSON.stringify({ source }),
+    });
+  },
+
+  async nudgeElderlyCheckIn(circleId: string, id: string, escalateToOverdue: boolean = false) {
+    return request<{ success: boolean; checkIn: any }>(`/api/v1/circles/${circleId}/elderly-checkins/${id}/nudge`, {
+      method: 'POST',
+      body: JSON.stringify({ escalateToOverdue }),
+    });
+  },
+
+  async deleteElderlyCheckIn(circleId: string, id: string) {
+    return request<{ success: boolean }>(`/api/v1/circles/${circleId}/elderly-checkins/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // AI Family Hub Assistant
+  async getAiFamilyPulse(circleId: string) {
+    return request<{ success: boolean; pulse: { summary: string; highlights: string[]; generatedAt: number } }>(`/api/v1/circles/${circleId}/ai/pulse`);
+  },
+
+  async parseAiText(circleId: string, text: string, mode: 'auto' | 'flyer' | 'receipt' = 'auto') {
+    return request<{ success: boolean; engine: string; suggestions: Array<{ target: string; item: any; summary: string }> }>(`/api/v1/circles/${circleId}/ai/parse-text`, {
+      method: 'POST',
+      body: JSON.stringify({ text, mode }),
+    });
+  },
+
+  // Neighborhood Safety & Severe Weather Hazards
+  async getHazards(circleId: string, lat?: number, lng?: number) {
+    const qs = lat !== undefined && lng !== undefined ? `?lat=${lat}&lng=${lng}` : '';
+    return request<{ success: boolean; hazards: any[]; weather: any }>(`/api/v1/circles/${circleId}/hazards${qs}`);
+  },
+
+  async reportHazard(circleId: string, payload: {
+    title: string;
+    category: 'WEATHER' | 'TRAFFIC' | 'CRIME' | 'FLOOD' | 'FIRE';
+    severity: 'INFO' | 'WARNING' | 'CRITICAL';
+    latitude: number;
+    longitude: number;
+    radiusMeters?: number;
+    description?: string;
+    reportedBy?: string;
+    durationHours?: number;
+  }) {
+    return request<{ success: boolean; hazard: any; affectedMembers: string[] }>(`/api/v1/circles/${circleId}/hazards`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteHazard(circleId: string, hazardId: string) {
+    return request<{ success: boolean }>(`/api/v1/circles/${circleId}/hazards/${hazardId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Smart Device Health Telemetry (Wearables & Car OBD-II)
+  async sendDeviceTelemetry(circleId: string, deviceId: string, payload: {
+    battery?: number;
+    healthSummary?: string;
+    fallDetected?: boolean;
+    obdFaultCode?: string;
+  }) {
+    return request<{ success: boolean; device: any }>(`/api/v1/circles/${circleId}/devices/${deviceId}/telemetry`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };

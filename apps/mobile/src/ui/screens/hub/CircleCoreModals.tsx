@@ -16,6 +16,7 @@ import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { CircleMember, GeofenceZone, getFamilyRoleTitle } from '../../../types';
 import { useAppDialog } from '../../components/AppDialog';
+import { useGuardian } from '../../../context/GuardianContext';
 
 export interface ConnectedDeviceItem {
   id: string;
@@ -57,12 +58,15 @@ export const CirclePeopleModal: React.FC<{
 }) => {
   if (!visible) return null;
 
+  const { activeInviteCode } = useGuardian();
+  const codeToShare = activeInviteCode || 'SAFE-8921';
+
   const handleInvite = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     try {
       await Share.share({
         title: 'Join Our Family Circle',
-        message: 'Join our OUR NEST family circle! Invite code: SF-8492 · https://ournest.app/join',
+        message: `Join our OUR NEST family circle! Invite code: ${codeToShare} · https://ournest.app/join`,
       });
     } catch {}
   };

@@ -18,6 +18,8 @@ export interface OpenStreetMapRef {
 interface OpenStreetMapCanvasProps {
   members?: CircleMember[];
   geofences?: GeofenceZone[];
+  hazards?: any[];
+  showRadarOverlay?: boolean;
   currentLocation?: DeviceLocationPing | null;
   userProfile?: UserProfile;
   ghostMode?: GhostModeSettings;
@@ -52,7 +54,7 @@ const convertUriToBase64 = (uri: string): Promise<string> => {
 };
 
 export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenStreetMapCanvasProps>(
-  ({ members = [], geofences = [], currentLocation, userProfile, ghostMode, onSelectMember, onMapLongPress }, ref) => {
+  ({ members = [], geofences = [], hazards = [], showRadarOverlay = false, currentLocation, userProfile, ghostMode, onSelectMember, onMapLongPress }, ref) => {
     const webViewRef = useRef<WebView | null>(null);
 
     useImperativeHandle(ref, () => ({
@@ -142,6 +144,16 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
               type: g.type || 'SAFE',
               icon: g.icon || (g.type === 'DANGER' ? '⚠️' : '🏠'),
             })),
+          hazards: (hazards || []).map((h) => ({
+            id: h.id,
+            title: h.title,
+            category: h.category || 'WEATHER',
+            severity: h.severity || 'WARNING',
+            lat: Number(h.latitude),
+            lng: Number(h.longitude),
+            radius: Number(h.radiusMeters || 600),
+          })),
+          showRadarOverlay: Boolean(showRadarOverlay),
           user: {
             name: userProfile?.name || 'Mom',
             initial: userProfile?.initial || 'M',
@@ -157,6 +169,8 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
       [
         members,
         geofences,
+        hazards,
+        showRadarOverlay,
         currentLocation?.latitude,
         currentLocation?.longitude,
         userProfile?.name,
@@ -355,9 +369,11 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
     var userLocationLayer = null;
     var markerLayer = null;
     var geofenceLayer = null;
+    var hazardsLayer = null;
     var travelRouteLayer = null;
     var activeZoneLabelLayer = null;
     var selectedZoneId = null;
+    var hasInitialCentered = false;
     var currentLayerIndex = 0;
     var layerList = [];
     var pendingMapData = null;
@@ -385,6 +401,7 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
       userLocationLayer = L.layerGroup().addTo(map);
       markerLayer = L.layerGroup().addTo(map);
       geofenceLayer = L.layerGroup().addTo(map);
+      hazardsLayer = L.layerGroup().addTo(map);
       travelRouteLayer = L.layerGroup().addTo(map);
       activeZoneLabelLayer = L.layerGroup().addTo(map);
 
@@ -638,9 +655,44 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
       try { map.invalidateSize(); } catch(e) {}
       markerLayer.clearLayers();
       geofenceLayer.clearLayers();
+      if (hazardsLayer) hazardsLayer.clearLayers();
+
+      // Render Weather & Neighborhood Safety Hazards overlay when toggled on
+      if (data.showRadarOverlay && hazardsLayer && data.hazards && data.hazards.length > 0) {
+        var catEmoji = { WEATHER: '⛈️', FLOOD: '🌊', FIRE: '🔥', TRAFFIC: '🚧', CRIME: '🚨' };
+        data.hazards.forEach(function(hz) {
+          if (!hz.lat || !hz.lng) return;
+          var hColor = hz.severity === 'CRITICAL' ? '#DC2626' : hz.severity === 'WARNING' ? '#EA580C' : '#0284C7';
+          L.circle([hz.lat, hz.lng], {
+            radius: hz.radius || 600,
+            color: hColor,
+            fillColor: hColor,
+            fillOpacity: hz.severity === 'CRITICAL' ? 0.24 : 0.16,
+            weight: 2.2,
+            dashArray: '8, 6',
+            interactive: false
+          }).addTo(hazardsLayer);
+
+          var emoji = catEmoji[hz.category] || '⚠️';
+          var hHtml = '<div style="display:inline-flex;align-items:center;gap:4px;background:' + hColor + ';color:#FFFFFF;padding:3px 8px;border-radius:12px;font-size:11px;font-weight:800;white-space:nowrap;box-shadow:0 3px 10px rgba(0,0,0,0.28);border:2px solid #FFFFFF;transform:translate(-50%,-50%);">' +
+            '<span>' + emoji + '</span><span>' + String(hz.title || '').slice(0, 22) + '</span>' +
+          '</div>';
+          var hIcon = L.divIcon({
+            className: 'custom-zone-active-tag',
+            html: hHtml,
+            iconSize: [0, 0],
+            iconAnchor: [0, 0]
+          });
+          L.marker([hz.lat, hz.lng], { icon: hIcon, zIndexOffset: 200 }).addTo(hazardsLayer);
+        });
+      }
 
       if (data.userLocation && data.userLocation.lat && data.userLocation.lng) {
         updateUserMarker(data.userLocation.lat, data.userLocation.lng, data.user, data.ghostMode);
+        if (!hasInitialCentered) {
+          hasInitialCentered = true;
+          map.setView([data.userLocation.lat, data.userLocation.lng], 16);
+        }
       }
 
       // Render Geofence Zones (clean colored circles without cluttered static text)

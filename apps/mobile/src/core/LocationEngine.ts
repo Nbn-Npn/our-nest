@@ -73,13 +73,17 @@ export class LocationEngine {
 
       case MotionState.STATIONARY:
       default:
-        // Battery-friendly stationary ping every 12s
+        // Battery-friendly stationary ping every 10s / 5m so real movement reflects promptly
         return {
-          timeIntervalMs: 12000,
-          distanceIntervalMeters: 15,
+          timeIntervalMs: 10000,
+          distanceIntervalMeters: 5,
           accuracy: Location.Accuracy.Balanced,
         };
     }
+  }
+
+  public isTracking(): boolean {
+    return this.locationSubscription !== null;
   }
 
   public async setMotionState(newState: MotionState) {
@@ -96,33 +100,56 @@ export class LocationEngine {
       throw new Error('Foreground location permission denied');
     }
 
-    try {
-      await Location.requestBackgroundPermissionsAsync();
-    } catch {
+    // Request background permission non-blockingly so foreground tracking always starts
+    Location.requestBackgroundPermissionsAsync().catch(() => {
       console.warn('[LocationEngine] Background location permission request completed');
-    }
+    });
 
-    // 1. Instant 0ms cached position fix
+    // 1. Instant 0ms cached position fix (within 5 min)
     try {
-      const lastKnown = await Location.getLastKnownPositionAsync();
+      const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 300000 });
       if (lastKnown) {
         await this.handleLocationUpdate(lastKnown);
       }
     } catch {}
 
-    // 2. High-accuracy immediate live GPS fix
-    try {
-      const liveFix = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      });
-      if (liveFix) {
-        await this.handleLocationUpdate(liveFix);
-      }
-    } catch (e) {
-      console.warn('[LocationEngine] Initial live fix error, watchPosition active', e);
-    }
-
+    // 2. Start continuous watcher IMMEDIATELY so a slow indoor satellite lock never blocks tracking
     await this.restartLocationSampling();
+
+    // 3. Timeout-guarded (6s) balanced live GPS fix in parallel for snappy indoor/outdoor lock
+    this.fetchQuickFix(6000).catch(() => {});
+  }
+
+  private async fetchQuickFix(timeoutMs: number): Promise<Location.LocationObject | null> {
+    return Promise.race([
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).then(async (fix) => {
+        if (fix) await this.handleLocationUpdate(fix);
+        return fix;
+      }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+    ]).catch(() => null);
+  }
+
+  public async refreshNow(): Promise<DeviceLocationPing | null> {
+    try {
+      const perm = await Location.getForegroundPermissionsAsync();
+      if (perm.status !== 'granted') return null;
+
+      const fix = await Promise.race([
+        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000)),
+      ]);
+      if (fix) {
+        return await this.handleLocationUpdate(fix);
+      }
+      const fallback = await Location.getLastKnownPositionAsync().catch(() => null);
+      if (fallback) {
+        return await this.handleLocationUpdate(fallback);
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   private async restartLocationSampling() {
@@ -149,7 +176,7 @@ export class LocationEngine {
     }
   }
 
-  private async handleLocationUpdate(loc: Location.LocationObject) {
+  private async handleLocationUpdate(loc: Location.LocationObject): Promise<DeviceLocationPing> {
     let batteryLevel = this.lastBatteryPct;
     try {
       const b = await Battery.getBatteryLevelAsync();
@@ -164,7 +191,9 @@ export class LocationEngine {
     this.lastLatitude = loc.coords.latitude;
     this.lastLongitude = loc.coords.longitude;
 
-    const speed = loc.coords.speed || 0;
+    // Android returns -1 when speed or heading are unavailable
+    const speed = Math.max(0, Number(loc.coords.speed) || 0);
+    const heading = Math.max(0, Number(loc.coords.heading) || 0);
     if (speed > 3.8 && this.currentMotionState !== MotionState.DRIVING) {
       this.currentMotionState = MotionState.DRIVING;
     } else if (speed > 0.8 && speed <= 3.8 && this.currentMotionState === MotionState.STATIONARY) {
@@ -181,8 +210,8 @@ export class LocationEngine {
       longitude: loc.coords.longitude,
       altitude_meters: loc.coords.altitude || 0,
       horizontal_accuracy_meters: loc.coords.accuracy || 10,
-      speed_mps: loc.coords.speed || 0,
-      heading_degrees: loc.coords.heading || 0,
+      speed_mps: speed,
+      heading_degrees: heading,
       battery_percentage: batteryLevel,
       motion_state: this.currentMotionState,
       h3_res10_index: h3Cell,
@@ -191,6 +220,7 @@ export class LocationEngine {
     if (this.onLocationCallback) {
       this.onLocationCallback(ping);
     }
+    return ping;
   }
 
   /**

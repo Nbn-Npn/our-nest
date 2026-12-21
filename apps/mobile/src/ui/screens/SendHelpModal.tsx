@@ -13,6 +13,10 @@ import {
 } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
+import { useGuardian } from '../../context/GuardianContext';
+import { FamilyHubService, FamilyIceCard } from '../../core/FamilyHubService';
+import { OfflineSmsFallback, StoredBreadcrumb } from '../../core/OfflineSmsFallback';
+import { IceMedicalCardModal } from './hub/StandoutSafetyModals';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
@@ -41,8 +45,18 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
   onSendHelp,
   onCancelSOS,
 }) => {
+  const { members, circleId, currentLocation, sendOfflineSmsSOS } = useGuardian();
   const [isHolding, setIsHolding] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
+  const [lastBreadcrumb, setLastBreadcrumb] = useState<StoredBreadcrumb | null>(null);
+  const [iceCards, setIceCards] = useState<FamilyIceCard[]>([]);
+  const [isIceOpen, setIsIceOpen] = useState(false);
+  const memberNamesLabel = (() => {
+    const names = (members || []).map((m) => m.name).filter(Boolean);
+    if (names.length === 0) return 'your family circle';
+    if (names.length === 1) return names[0];
+    return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  })();
 
   // Animated values
   const progressAnim = useRef(new Animated.Value(0)).current;
@@ -57,6 +71,10 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
       setHoldProgress(0);
       progressAnim.setValue(0);
       panX.setValue(0);
+      OfflineSmsFallback.getLastBreadcrumb().then(setLastBreadcrumb).catch(() => {});
+      FamilyHubService.getInstance().getHubData(circleId || 'circle-family-1').then((d) => {
+        setIceCards(d?.iceCards || []);
+      }).catch(() => {});
 
       const loop = Animated.loop(
         Animated.sequence([
@@ -168,7 +186,15 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
   const ANDROID_TOP_OFFSET = RNStatusBar.currentHeight ? RNStatusBar.currentHeight + 12 : 48;
 
   return (
-    <Modal visible={visible} animationType="fade" transparent={false} statusBarTranslucent>
+    <Modal
+      visible={visible}
+      animationType="fade"
+      transparent={false}
+      statusBarTranslucent
+      onRequestClose={() => {
+        if (!isSOSActive) onClose();
+      }}
+    >
       <View
         style={[
           styles.container,
@@ -283,6 +309,41 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
 
         {/* Bottom Action Area: Either Swipe-to-Cancel Slider OR Default Notice */}
         <View style={styles.bottomArea}>
+          {/* Quick Emergency Fallback Row: Offline SMS SOS + ICE Medical Card */}
+          <View style={styles.fallbackRow}>
+            <TouchableOpacity
+              style={[styles.fallbackBtn, isSOSActive && styles.fallbackBtnActiveSOS]}
+              activeOpacity={0.82}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                sendOfflineSmsSOS();
+              }}
+            >
+              <Text style={[styles.fallbackBtnText, isSOSActive && styles.fallbackBtnTextActiveSOS]}>
+                💬 Offline SMS SOS
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.fallbackBtn, isSOSActive && styles.fallbackBtnActiveSOS]}
+              activeOpacity={0.82}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setIsIceOpen(true);
+              }}
+            >
+              <Text style={[styles.fallbackBtnText, isSOSActive && styles.fallbackBtnTextActiveSOS]}>
+                🪪 Medical ICE Card
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <Text style={[styles.breadcrumbText, isSOSActive && { color: 'rgba(255,255,255,0.85)' }]}>
+            Last breadcrumb:{' '}
+            {(currentLocation?.latitude ?? lastBreadcrumb?.latitude)?.toFixed(4) ?? '—'},{' '}
+            {(currentLocation?.longitude ?? lastBreadcrumb?.longitude)?.toFixed(4) ?? '—'} · Battery{' '}
+            {Math.round(currentLocation?.battery_percentage ?? lastBreadcrumb?.batteryPct ?? 100)}%
+          </Text>
+
           {isSOSActive ? (
             <View style={styles.swipeContainer}>
               <Text style={styles.swipeTrackText}>Slide to cancel SOS   ➔</Text>
@@ -311,11 +372,18 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
             </View>
           ) : (
             <Text style={styles.footerText}>
-              Mom, Dad and Grandma will get a message with your location.
+              {memberNamesLabel} will get an alert with your live location.
             </Text>
           )}
         </View>
       </View>
+
+      <IceMedicalCardModal
+        visible={isIceOpen}
+        circleId={circleId || 'circle-family-1'}
+        iceCards={iceCards}
+        onClose={() => setIsIceOpen(false)}
+      />
     </Modal>
   );
 };
@@ -485,6 +553,41 @@ const styles = StyleSheet.create({
     maxWidth: 326,
     alignItems: 'center',
     marginBottom: 20,
+    gap: 10,
+  },
+  fallbackRow: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+  },
+  fallbackBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#FECACA',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fallbackBtnActiveSOS: {
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    borderColor: 'rgba(255,255,255,0.6)',
+  },
+  fallbackBtnText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 12.5,
+    color: '#B91C1C',
+  },
+  fallbackBtnTextActiveSOS: {
+    color: '#FFFFFF',
+  },
+  breadcrumbText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+    color: '#64748B',
+    textAlign: 'center',
   },
   footerText: {
     fontFamily: 'Nunito-Bold',

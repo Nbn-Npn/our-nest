@@ -69,6 +69,8 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const [selectedIcon, setSelectedIcon] = useState('🏠');
   const [diameter, setDiameter] = useState(300); // 300m diameter = 150m radius
   const [selectedColor, setSelectedColor] = useState('#10B981');
+  const selectedColorRef = useRef('#10B981');
+  selectedColorRef.current = selectedColor;
   const [createdSummary, setCreatedSummary] = useState<{
     name: string;
     diameter: number;
@@ -131,7 +133,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const updateDiameter = (newVal: number) => {
     const clamped = Math.max(50, Math.min(1200, Math.round(newVal)));
     setDiameter(clamped);
-    onRadiusChange?.(Math.round(clamped / 2), selectedColor);
+    onRadiusChange?.(Math.round(clamped / 2), selectedColorRef.current);
   };
 
   const updateDiameterFromPageX = (pageXCoord: number) => {

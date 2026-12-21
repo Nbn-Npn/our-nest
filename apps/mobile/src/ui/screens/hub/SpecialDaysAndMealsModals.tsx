@@ -9,16 +9,19 @@ import {
   TextInput,
   Platform,
   StatusBar,
+  Share,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import {
   FamilySpecialDay,
+  FamilyRecipe,
   WeeklyMealPlan,
   DAYS_OF_WEEK,
   FamilyHubService,
 } from '../../../core/FamilyHubService';
 import { useAppDialog } from '../../components/AppDialog';
+import { FamilyCalendarGrid } from '../../components/FamilyCalendarGrid';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -48,8 +51,21 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
   const [emoji, setEmoji] = useState('🎉');
   const [repeatsYearly, setRepeatsYearly] = useState(true);
   const [isAdding, setIsAdding] = useState(false);
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+  const [calDate, setCalDate] = useState(new Date().toISOString().split('T')[0]);
+  const [catFilter, setCatFilter] = useState<'All' | 'Yearly' | 'Milestone'>('All');
 
   if (!visible) return null;
+
+  const handleShareMilestone = async (sd: FamilySpecialDay) => {
+    const left = getDaysRemaining(sd.date);
+    try {
+      await Share.share({
+        title: sd.title,
+        message: `${sd.emoji} ${sd.title} — ${sd.date} (${left === 0 ? 'TODAY!' : left > 0 ? `${left} days left` : `${Math.abs(left)} days ago`}) · OUR NEST`,
+      });
+    } catch {}
+  };
 
   const emojis = ['🎉', '🎂', '🏔️', '✈️', '💍', '🎓', '🏠', '❤️'];
 
@@ -105,6 +121,29 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
         </View>
 
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+          <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 14, padding: 3, gap: 3 }}>
+            {(['list', 'calendar'] as const).map((mode) => (
+              <TouchableOpacity
+                key={mode}
+                style={{ flex: 1, paddingVertical: 7, borderRadius: 11, alignItems: 'center', backgroundColor: viewMode === mode ? '#FFFFFF' : 'transparent' }}
+                onPress={() => setViewMode(mode)}
+              >
+                <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: viewMode === mode ? '#17203A' : '#64748B' }}>
+                  {mode === 'list' ? '⏳ Countdowns' : '📅 Calendar View'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {viewMode === 'calendar' && (
+            <FamilyCalendarGrid
+              selectedDate={calDate}
+              onSelectDate={setCalDate}
+              markers={specialDays.map((s) => ({ date: s.date, color: '#F59E0B' }))}
+              repeatAnnualDates={specialDays.filter((s) => s.category === 'Yearly').map((s) => ({ mmdd: s.date.slice(5), color: '#F59E0B' }))}
+            />
+          )}
+
           {isAdding && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Add Countdown Milestone</Text>
@@ -147,7 +186,23 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
             </View>
           )}
 
-          {specialDays.map((sd) => {
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {(['All', 'Yearly', 'Milestone'] as const).map((cf) => (
+              <TouchableOpacity
+                key={cf}
+                style={[styles.yearlyPill, catFilter === cf && styles.yearlyPillActive, { flex: 1, alignItems: 'center' }]}
+                onPress={() => setCatFilter(cf)}
+              >
+                <Text style={[styles.yearlyPillText, catFilter === cf && { color: '#2F5FD0' }]}>{cf}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {specialDays
+            .filter((sd) => catFilter === 'All' || (catFilter === 'Yearly' ? sd.category === 'Yearly' : sd.category !== 'Yearly'))
+            .filter((sd) => viewMode === 'list' || sd.date === calDate || (sd.category === 'Yearly' && sd.date.slice(5) === calDate.slice(5)))
+            .sort((a, b) => Math.abs(getDaysRemaining(a.date)) - Math.abs(getDaysRemaining(b.date)))
+            .map((sd) => {
             const daysLeft = getDaysRemaining(sd.date);
             const countdownLabel =
               daysLeft === 0
@@ -175,6 +230,9 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
                 <View style={styles.countdownBadge}>
                   <Text style={styles.countdownText}>{countdownLabel}</Text>
                 </View>
+                <TouchableOpacity onPress={() => handleShareMilestone(sd)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+                  <Text style={{ fontSize: 14, color: '#2F5FD0' }}>↗</Text>
+                </TouchableOpacity>
                 <TouchableOpacity onPress={() => handleDelete(sd.id)}>
                   <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.2}>
                     <Path d="M18 6L6 18M6 6l12 12" />
@@ -192,18 +250,32 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
 /* ============================================================================
  * 6. WEEKLY MEALS PLANNER MODAL
  * ==========================================================================*/
-export const MealsModal: React.FC<HubModalBaseProps & { meals: WeeklyMealPlan }> = ({
+export const MealsModal: React.FC<
+  HubModalBaseProps & { meals: WeeklyMealPlan; recipes?: FamilyRecipe[] }
+> = ({
   visible,
   circleId,
   meals,
+  recipes = [],
   onClose,
 }) => {
   const { showDialog } = useAppDialog();
   const [selectedDay, setSelectedDay] = useState('Mon');
+  const [viewMode, setViewMode] = useState<'day' | 'week'>('day');
 
   if (!visible) return null;
 
   const dayPlan = meals[selectedDay] || { breakfast: '', lunch: '', dinner: '' };
+
+  const handleSendWeekToGroceries = async () => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const { addedCount } = await FamilyHubService.getInstance().buildSmartWeeklyGroceries(circleId);
+    showDialog({
+      title: 'Weekly Groceries Updated',
+      message: addedCount > 0 ? `Added ${addedCount} unique items from the week plan.` : 'All meal plan items are already in your Weekly Groceries list!',
+      type: 'success',
+    });
+  };
 
   const handleSendDayToGroceries = async () => {
     const itemsToAdd = [dayPlan.breakfast, dayPlan.lunch, dayPlan.dinner]
@@ -307,7 +379,46 @@ export const MealsModal: React.FC<HubModalBaseProps & { meals: WeeklyMealPlan }>
         </View>
 
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
-          <View style={styles.card}>
+          <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 14, padding: 3, gap: 3 }}>
+            {(['day', 'week'] as const).map((mode) => (
+              <TouchableOpacity
+                key={mode}
+                style={{ flex: 1, paddingVertical: 7, borderRadius: 11, alignItems: 'center', backgroundColor: viewMode === mode ? '#FFFFFF' : 'transparent' }}
+                onPress={() => setViewMode(mode)}
+              >
+                <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: viewMode === mode ? '#17203A' : '#64748B' }}>
+                  {mode === 'day' ? `✏️ Edit ${selectedDay}` : '📅 Full Week Grid'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {viewMode === 'week' ? (
+            <View style={{ gap: 10 }}>
+              {DAYS_OF_WEEK.map((d) => {
+                const plan = meals[d] || { breakfast: '', lunch: '', dinner: '' };
+                return (
+                  <TouchableOpacity
+                    key={d}
+                    style={[styles.card, { gap: 4 }]}
+                    onPress={() => {
+                      setSelectedDay(d);
+                      setViewMode('day');
+                    }}
+                  >
+                    <Text style={[styles.cardTitle, { color: '#0284C7' }]}>{d}</Text>
+                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' }}>🌅 {plan.breakfast || '—'}</Text>
+                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' }}>☀️ {plan.lunch || '—'}</Text>
+                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#17203A' }}>🌙 {plan.dinner || '—'}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+              <TouchableOpacity style={styles.groceryBtn} onPress={handleSendWeekToGroceries}>
+                <Text style={styles.groceryBtnText}>🛒 Send Full Week to Grocery List</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.card}>
             <Text style={styles.cardTitle}>{selectedDay} Menu</Text>
 
             <Text style={styles.mealLabel}>🌅 Breakfast</Text>
@@ -340,7 +451,36 @@ export const MealsModal: React.FC<HubModalBaseProps & { meals: WeeklyMealPlan }>
             <TouchableOpacity style={styles.groceryBtn} onPress={handleSendDayToGroceries}>
               <Text style={styles.groceryBtnText}>🛒 Send {selectedDay} Menu to Grocery List</Text>
             </TouchableOpacity>
+
+            {recipes.length > 0 && (
+              <View style={{ gap: 6, marginTop: 4 }}>
+                <Text style={styles.mealLabel}>📖 Quick Fill Dinner from Recipes</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                  {recipes.map((r) => (
+                    <TouchableOpacity
+                      key={r.id}
+                      style={[styles.yearlyPill, { backgroundColor: '#FFF7ED', borderColor: '#FDBA74' }]}
+                      onPress={() => handleUpdateMeal('dinner', r.title)}
+                    >
+                      <Text style={[styles.yearlyPillText, { color: '#C2410C' }]}>+ {r.title}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              </View>
+            )}
+
+            <TouchableOpacity
+              style={{ alignItems: 'center', paddingVertical: 6 }}
+              onPress={() => {
+                handleUpdateMeal('breakfast', '');
+                handleUpdateMeal('lunch', '');
+                handleUpdateMeal('dinner', '');
+              }}
+            >
+              <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12, color: '#94A3B8' }}>Clear {selectedDay} Meals</Text>
+            </TouchableOpacity>
           </View>
+          )}
         </ScrollView>
       </View>
     </Modal>

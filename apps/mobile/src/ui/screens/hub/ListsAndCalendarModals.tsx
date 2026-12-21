@@ -9,15 +9,21 @@ import {
   TextInput,
   Platform,
   StatusBar,
+  Share,
 } from 'react-native';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import {
   FamilyList,
   FamilyCalendarEvent,
+  FamilyTaskItem,
+  WeeklyMealPlan,
+  FamilySpecialDay,
+  FamilyTimetableEntry,
   FamilyHubService,
 } from '../../../core/FamilyHubService';
 import { useAppDialog } from '../../components/AppDialog';
+import { FamilyCalendarGrid, CalendarDotItem } from '../../components/FamilyCalendarGrid';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -37,10 +43,43 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
   const { showDialog } = useAppDialog();
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [newItemText, setNewItemText] = useState('');
+  const [newQty, setNewQty] = useState<string>('');
+  const [itemSearch, setItemSearch] = useState('');
+  const [sortUncheckedFirst, setSortUncheckedFirst] = useState(true);
 
   if (!visible) return null;
 
   const activeList = lists.find((l) => l.id === selectedListId) || lists[0] || null;
+  const visibleItems = activeList
+    ? [...activeList.items]
+        .filter((it) => !itemSearch.trim() || it.text.toLowerCase().includes(itemSearch.trim().toLowerCase()))
+        .sort((a, b) => (sortUncheckedFirst ? Number(a.done) - Number(b.done) : 0))
+    : [];
+
+  const handleResetChecks = async () => {
+    if (!activeList) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      lists: prev.lists.map((l) =>
+        l.id === activeList.id
+          ? { ...l, updatedAt: Date.now(), items: l.items.map((it) => ({ ...it, done: false })) }
+          : l
+      ),
+    }));
+  };
+
+  const handleShareList = async () => {
+    if (!activeList) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const lines = activeList.items.map((it) => `${it.done ? '☑' : '☐'} ${it.text}`).join('\n');
+    try {
+      await Share.share({
+        title: activeList.title,
+        message: `${activeList.title}\n\n${lines || '(Empty list)'}\n\n— OUR NEST`,
+      });
+    } catch {}
+  };
 
   const handleCreateList = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -80,8 +119,9 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
   const handleAddItem = async () => {
     if (!activeList || !newItemText.trim()) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const txt = newItemText.trim();
+    const txt = newQty ? `${newItemText.trim()} (${newQty})` : newItemText.trim();
     setNewItemText('');
+    setNewQty('');
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
       ...prev,
       lists: prev.lists.map((l) =>
@@ -204,17 +244,47 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
             <View style={styles.card}>
               <View style={styles.cardHeaderRow}>
                 <Text style={styles.cardTitle}>{activeList.title}</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  {activeList.items.some((it) => it.done) && (
-                    <TouchableOpacity onPress={handleClearDone}>
-                      <Text style={styles.clearLink}>Clear Done</Text>
-                    </TouchableOpacity>
-                  )}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <TouchableOpacity onPress={handleShareList}>
+                    <Text style={styles.clearLink}>Share</Text>
+                  </TouchableOpacity>
                   <TouchableOpacity onPress={() => handleDeleteList(activeList)}>
-                    <Text style={styles.deleteLink}>Delete List</Text>
+                    <Text style={styles.deleteLink}>Delete</Text>
                   </TouchableOpacity>
                 </View>
               </View>
+
+              {/* Quick List Utility Bar */}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                <TouchableOpacity
+                  style={[styles.layerPill, sortUncheckedFirst && { backgroundColor: '#EFF6FF', borderColor: '#2F5FD0' }]}
+                  onPress={() => setSortUncheckedFirst(!sortUncheckedFirst)}
+                >
+                  <Text style={[styles.layerPillText, sortUncheckedFirst && { color: '#2F5FD0' }]}>
+                    ↕ Unchecked First
+                  </Text>
+                </TouchableOpacity>
+                {activeList.items.some((it) => it.done) && (
+                  <>
+                    <TouchableOpacity style={styles.layerPill} onPress={handleResetChecks}>
+                      <Text style={styles.layerPillText}>↺ Uncheck All</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.layerPill} onPress={handleClearDone}>
+                      <Text style={[styles.layerPillText, { color: '#0284C7' }]}>Clear Done</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+              </View>
+
+              {activeList.items.length > 3 && (
+                <TextInput
+                  style={styles.fullInput}
+                  placeholder="Search items in this list..."
+                  placeholderTextColor="#94A3B8"
+                  value={itemSearch}
+                  onChangeText={setItemSearch}
+                />
+              )}
 
               {activeList.items.length > 0 && (() => {
                 const doneCount = activeList.items.filter((i) => i.done).length;
@@ -248,11 +318,23 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
                   <Text style={styles.addBtnText}>Add</Text>
                 </TouchableOpacity>
               </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11, color: '#64748B' }}>Qty:</Text>
+                {['×1', '×2', '×3', '×5'].map((q) => (
+                  <TouchableOpacity
+                    key={q}
+                    style={[styles.chip, newQty === q && styles.chipActive, { paddingVertical: 4, paddingHorizontal: 10 }]}
+                    onPress={() => setNewQty(newQty === q ? '' : q)}
+                  >
+                    <Text style={[styles.chipText, newQty === q && styles.chipTextActive]}>{q}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
 
-              {activeList.items.length === 0 ? (
-                <Text style={styles.emptyHint}>No items yet. Add items above!</Text>
+              {visibleItems.length === 0 ? (
+                <Text style={styles.emptyHint}>No items match. Add items above!</Text>
               ) : (
-                activeList.items.map((item) => (
+                visibleItems.map((item) => (
                   <View key={item.id} style={styles.listItemRow}>
                     <TouchableOpacity
                       style={[styles.checkbox, item.done && styles.checkboxChecked]}
@@ -293,11 +375,28 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
  * 2. FAMILY CALENDAR MODAL
  * ==========================================================================*/
 export const CalendarModal: React.FC<
-  HubModalBaseProps & { events: FamilyCalendarEvent[]; memberNames: string[] }
-> = ({ visible, circleId, events, memberNames, onClose }) => {
+  HubModalBaseProps & {
+    events: FamilyCalendarEvent[];
+    memberNames: string[];
+    tasks?: FamilyTaskItem[];
+    meals?: WeeklyMealPlan;
+    specialDays?: FamilySpecialDay[];
+    timetable?: FamilyTimetableEntry[];
+  }
+> = ({ visible, circleId, events, memberNames, tasks = [], meals = {}, specialDays = [], timetable = [], onClose }) => {
   const { showDialog } = useAppDialog();
+  const todayStr = new Date().toISOString().split('T')[0];
+  const [viewMode, setViewMode] = useState<'month' | 'week' | 'agenda'>('month');
+  const [selectedDate, setSelectedDate] = useState(todayStr);
+  const [memberFilter, setMemberFilter] = useState<string>('All');
+  const [showEvents, setShowEvents] = useState(true);
+  const [showTasks, setShowTasks] = useState(true);
+  const [showMeals, setShowMeals] = useState(true);
+  const [showSpecial, setShowSpecial] = useState(true);
+  const [showTimetable, setShowTimetable] = useState(false);
+
   const [title, setTitle] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(todayStr);
   const [time, setTime] = useState('5:00 PM');
   const [selectedMember, setSelectedMember] = useState('All Family');
   const [reminder15m, setReminder15m] = useState(true);
@@ -307,7 +406,55 @@ export const CalendarModal: React.FC<
 
   if (!visible) return null;
 
-  const sortedEvents = [...events].sort((a, b) => a.date.localeCompare(b.date));
+  const MEMBER_COLORS: Record<string, string> = {};
+  const palette = ['#2F5FD0', '#10B981', '#EC4899', '#F59E0B', '#8B5CF6', '#0EA5E9'];
+  memberNames.forEach((m, i) => { MEMBER_COLORS[m] = palette[i % palette.length]; });
+
+  const filteredEvents = events.filter(
+    (e) => memberFilter === 'All' || e.memberName === 'All Family' || e.memberName === memberFilter
+  );
+  const sortedEvents = [...filteredEvents].sort((a, b) => a.date.localeCompare(b.date));
+
+  const getWeekdayShort = (ymd: string): string => {
+    const d = new Date(`${ymd}T12:00:00`);
+    if (isNaN(d.getTime())) return 'Mon';
+    return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+  };
+
+  const selectedWeekday = getWeekdayShort(selectedDate);
+  const selectedDayEvents = showEvents ? sortedEvents.filter((e) => e.date === selectedDate) : [];
+  const selectedDaySpecial = showSpecial
+    ? specialDays.filter((s) => s.date === selectedDate || (s.category === 'Yearly' && s.date.slice(5) === selectedDate.slice(5)))
+    : [];
+  const selectedDayTasks = showTasks
+    ? tasks.filter((t) => {
+        if (t.done) return false;
+        if (memberFilter !== 'All' && t.assignedTo !== memberFilter && t.assignedTo !== 'All Family') return false;
+        if (selectedDate === todayStr && /today/i.test(t.dueTime)) return true;
+        return t.dueTime.includes(selectedDate);
+      })
+    : [];
+  const selectedDayMeal = showMeals ? meals[selectedWeekday] : undefined;
+  const selectedDayClasses = showTimetable
+    ? timetable.filter((c) => c.day === selectedWeekday && (memberFilter === 'All' || c.memberName === memberFilter))
+    : [];
+
+  const gridMarkers: CalendarDotItem[] = [];
+  if (showEvents) {
+    filteredEvents.forEach((e) => gridMarkers.push({ date: e.date, color: e.color || '#2F5FD0' }));
+  }
+  if (showSpecial) {
+    specialDays.forEach((s) => gridMarkers.push({ date: s.date, color: '#F59E0B' }));
+  }
+  if (showTasks) {
+    tasks.filter((t) => !t.done).forEach((t) => {
+      if (memberFilter !== 'All' && t.assignedTo !== memberFilter && t.assignedTo !== 'All Family') return;
+      if (/today/i.test(t.dueTime)) gridMarkers.push({ date: todayStr, color: '#EF4444' });
+    });
+  }
+  const repeatAnnualDates = showSpecial
+    ? specialDays.filter((s) => s.category === 'Yearly').map((s) => ({ mmdd: s.date.slice(5), color: '#F59E0B' }))
+    : [];
 
   const handleSaveEvent = async () => {
     if (!title.trim()) return;
@@ -473,6 +620,158 @@ export const CalendarModal: React.FC<
         </View>
 
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+          {/* Cozi / FamilyWall View Mode Switcher */}
+          <View style={styles.calModeRow}>
+            {([
+              { id: 'month' as const, label: 'Month' },
+              { id: 'week' as const, label: 'Week' },
+              { id: 'agenda' as const, label: 'Agenda' },
+            ]).map((m) => (
+              <TouchableOpacity
+                key={m.id}
+                style={[styles.calModePill, viewMode === m.id && styles.calModePillActive]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setViewMode(m.id);
+                }}
+              >
+                <Text style={[styles.calModeText, viewMode === m.id && styles.calModeTextActive]}>{m.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {/* Member Color Filter */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {['All', ...memberNames].map((m) => {
+              const active = memberFilter === m;
+              return (
+                <TouchableOpacity
+                  key={`mf-${m}`}
+                  style={[styles.chip, active && styles.chipActive, { flexDirection: 'row', alignItems: 'center', gap: 5 }]}
+                  onPress={() => setMemberFilter(m)}
+                >
+                  {m !== 'All' && (
+                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: active ? '#FFFFFF' : (MEMBER_COLORS[m] || '#2F5FD0') }} />
+                  )}
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>{m}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {/* Layer Toggles */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            {[
+              { label: 'Events', on: showEvents, toggle: () => setShowEvents(!showEvents), color: '#2F5FD0' },
+              { label: 'Tasks', on: showTasks, toggle: () => setShowTasks(!showTasks), color: '#EF4444' },
+              { label: 'Meals', on: showMeals, toggle: () => setShowMeals(!showMeals), color: '#0EA5E9' },
+              { label: 'Special Days', on: showSpecial, toggle: () => setShowSpecial(!showSpecial), color: '#F59E0B' },
+              { label: 'Timetable', on: showTimetable, toggle: () => setShowTimetable(!showTimetable), color: '#EC4899' },
+            ].map((l) => (
+              <TouchableOpacity
+                key={l.label}
+                style={[styles.layerPill, l.on && { backgroundColor: `${l.color}18`, borderColor: l.color }]}
+                onPress={l.toggle}
+              >
+                <Text style={[styles.layerPillText, l.on && { color: l.color }]}>{l.on ? '● ' : '○ '}{l.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+
+          {/* Interactive Month / Week Calendar Grid */}
+          {viewMode !== 'agenda' && (
+            <FamilyCalendarGrid
+              selectedDate={selectedDate}
+              onSelectDate={(d) => {
+                setSelectedDate(d);
+                setDate(d);
+              }}
+              markers={gridMarkers}
+              mode={viewMode}
+              repeatAnnualDates={repeatAnnualDates}
+            />
+          )}
+
+          {/* Selected Day Unified Feed (Cozi/FamilyWall style) */}
+          {viewMode !== 'agenda' && (
+            <View style={styles.card}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.cardTitle}>
+                  {selectedDate === todayStr ? `Today (${selectedWeekday})` : `${selectedDate} (${selectedWeekday})`}
+                </Text>
+                <TouchableOpacity
+                  style={styles.quickAddDayBtn}
+                  onPress={() => {
+                    setDate(selectedDate);
+                    setIsAdding(true);
+                  }}
+                >
+                  <Text style={styles.quickAddDayText}>+ Event</Text>
+                </TouchableOpacity>
+              </View>
+
+              {selectedDayEvents.map((evt) => (
+                <View key={evt.id} style={styles.dayFeedRow}>
+                  <View style={[styles.eventColorBar, { backgroundColor: evt.color, height: 28 }]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventTitle}>{evt.title}</Text>
+                    <Text style={styles.eventMeta}>📅 {evt.time} · {evt.memberName}</Text>
+                  </View>
+                  <TouchableOpacity onPress={() => handleDeleteEvent(evt.id)}>
+                    <Text style={styles.deleteLink}>Del</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+
+              {selectedDaySpecial.map((sd) => (
+                <View key={sd.id} style={[styles.dayFeedRow, { backgroundColor: '#FFFBEB', padding: 8, borderRadius: 12 }]}>
+                  <Text style={{ fontSize: 18 }}>{sd.emoji}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventTitle}>{sd.title}</Text>
+                    <Text style={styles.eventMeta}>Special Day · {sd.category}</Text>
+                  </View>
+                </View>
+              ))}
+
+              {selectedDayTasks.map((t) => (
+                <View key={t.id} style={[styles.dayFeedRow, { backgroundColor: '#FEF2F2', padding: 8, borderRadius: 12 }]}>
+                  <Text style={{ fontSize: 16 }}>✅</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventTitle}>{t.title}</Text>
+                    <Text style={styles.eventMeta}>Task for {t.assignedTo} · {t.dueTime}</Text>
+                  </View>
+                </View>
+              ))}
+
+              {selectedDayClasses.map((cl) => (
+                <View key={cl.id} style={[styles.dayFeedRow, { backgroundColor: '#FDF2F8', padding: 8, borderRadius: 12 }]}>
+                  <View style={[styles.eventColorBar, { backgroundColor: cl.color, height: 24 }]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventTitle}>{cl.title}</Text>
+                    <Text style={styles.eventMeta}>{cl.startTime} – {cl.endTime} · {cl.memberName}</Text>
+                  </View>
+                </View>
+              ))}
+
+              {selectedDayMeal && (selectedDayMeal.breakfast || selectedDayMeal.lunch || selectedDayMeal.dinner) && (
+                <View style={{ backgroundColor: '#F0F9FF', padding: 10, borderRadius: 12, gap: 3 }}>
+                  <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11, color: '#0369A1' }}>🍽️ {selectedWeekday} MEALS</Text>
+                  {!!selectedDayMeal.breakfast && <Text style={styles.eventMeta}>Breakfast: {selectedDayMeal.breakfast}</Text>}
+                  {!!selectedDayMeal.lunch && <Text style={styles.eventMeta}>Lunch: {selectedDayMeal.lunch}</Text>}
+                  {!!selectedDayMeal.dinner && <Text style={styles.eventMeta}>Dinner: {selectedDayMeal.dinner}</Text>}
+                </View>
+              )}
+
+              {selectedDayEvents.length === 0 &&
+                selectedDaySpecial.length === 0 &&
+                selectedDayTasks.length === 0 &&
+                selectedDayClasses.length === 0 &&
+                !(selectedDayMeal && (selectedDayMeal.breakfast || selectedDayMeal.lunch || selectedDayMeal.dinner)) && (
+                  <Text style={styles.emptyHint}>Nothing scheduled for this day yet.</Text>
+                )}
+            </View>
+          )}
+
           <View style={styles.importBarRow}>
             <TouchableOpacity
               style={[styles.importTriggerBtn, showImport && styles.importTriggerBtnActive]}
@@ -566,7 +865,7 @@ export const CalendarModal: React.FC<
             </View>
           )}
 
-          {sortedEvents.length === 0 ? (
+          {viewMode === 'agenda' && (sortedEvents.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyHint}>No events scheduled. Tap + or Import above.</Text>
             </View>
@@ -594,7 +893,7 @@ export const CalendarModal: React.FC<
                 </TouchableOpacity>
               </View>
             ))
-          )}
+          ))}
         </ScrollView>
       </View>
     </Modal>
@@ -781,4 +1080,14 @@ const styles = StyleSheet.create({
   reminderToggleText: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#475569' },
   remBadge: { backgroundColor: '#ECFDF5', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8 },
   remBadgeText: { fontFamily: 'Nunito-ExtraBold', fontSize: 10, color: '#059669' },
+  calModeRow: { flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 14, padding: 3, gap: 3 },
+  calModePill: { flex: 1, paddingVertical: 7, borderRadius: 11, alignItems: 'center' },
+  calModePillActive: { backgroundColor: '#FFFFFF', elevation: 2 },
+  calModeText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' },
+  calModeTextActive: { color: '#17203A', fontFamily: 'Nunito-ExtraBold' },
+  layerPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0' },
+  layerPillText: { fontFamily: 'Nunito-Bold', fontSize: 11.5, color: '#64748B' },
+  dayFeedRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  quickAddDayBtn: { backgroundColor: '#DCFCE7', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 },
+  quickAddDayText: { fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#15803D' },
 });

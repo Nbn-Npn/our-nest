@@ -186,7 +186,19 @@ export class TravelTrackingService {
   private isSyncingQueue = false;
   private lastDrivingAlertTime: Record<string, number> = {};
   private hasSentHomeEtaAlert: boolean = false;
+  private homeLocation: { lat: number; lng: number } = { lat: 28.1882, lng: 84.0621 };
+  private drivingAlertsEnabled: boolean = true;
   private lastKnownUserContext: { circleId: string; userId: string; userName: string } | null = null;
+
+  public setHomeLocation(lat: number, lng: number) {
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      this.homeLocation = { lat, lng };
+    }
+  }
+
+  public setDrivingAlertsEnabled(enabled: boolean) {
+    this.drivingAlertsEnabled = Boolean(enabled);
+  }
 
   public activeTrip: ActiveDrivingTrip = {
     isActive: false,
@@ -436,7 +448,11 @@ export class TravelTrackingService {
         }
 
         // Proactive Parent Alert for Driving Mistakes (Rate-limited to 60s per incident type)
-        if (currentIncident && (!this.lastDrivingAlertTime[currentIncident] || now - this.lastDrivingAlertTime[currentIncident] > 60000)) {
+        if (
+          this.drivingAlertsEnabled &&
+          currentIncident &&
+          (!this.lastDrivingAlertTime[currentIncident] || now - this.lastDrivingAlertTime[currentIncident] > 60000)
+        ) {
           this.lastDrivingAlertTime[currentIncident] = now;
           let alertTitle = '';
           let alertSub = '';
@@ -466,8 +482,8 @@ export class TravelTrackingService {
         }
 
         // Proactive Parent Alert: ETA to Home ("someone will reach home in X minutes")
-        const homeLat = 28.1882;
-        const homeLng = 84.0621;
+        const homeLat = this.homeLocation.lat;
+        const homeLng = this.homeLocation.lng;
         const distToHomeMeters = getHaversineDistanceMeters(lat, lng, homeLat, homeLng);
         if (speedMps > 3.0 && distToHomeMeters > 500 && distToHomeMeters < 12000 && !this.hasSentHomeEtaAlert) {
           const etaMinutes = Math.max(1, Math.round(distToHomeMeters / (speedMps * 60)));

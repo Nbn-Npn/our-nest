@@ -43,6 +43,12 @@ func (r *RedisClient) UpdateDeviceLocation(ctx context.Context, ping *domain.Loc
 	return err
 }
 
+// GetDeviceLocation retrieves cached live device state from Redis HGETALL
+func (r *RedisClient) GetDeviceLocation(ctx context.Context, deviceID string) (map[string]string, error) {
+	key := fmt.Sprintf("device:location:%s", deviceID)
+	return r.client.HGetAll(ctx, key).Result()
+}
+
 // GetCandidateGeofences checks H3 Res-10 cell for intersecting geofences (Tier 1 O(1) screening)
 func (r *RedisClient) GetCandidateGeofences(ctx context.Context, h3Cell string) ([]string, error) {
 	key := fmt.Sprintf("geofence:h3:%s", h3Cell)

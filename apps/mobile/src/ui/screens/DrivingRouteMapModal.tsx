@@ -47,14 +47,17 @@ const FALLBACK_ROUTE_POINTS = [
   { lat: 28.1605, lng: 84.0745, time: '6:02 PM', speed: '0 mph' },
 ];
 
-export const DrivingRouteMapModal: React.FC<DrivingRouteMapModalProps> = ({
+export const DrivingRouteMapModal: React.FC<DrivingRouteMapModalProps> = (props) => {
+  if (!props.visible) return null;
+  return <DrivingRouteMapModalInner {...props} />;
+};
+
+const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
   visible,
   member,
   tripData,
   onClose,
 }) => {
-  if (!visible) return null;
-
   const { userProfile } = useGuardian();
   const isMe = !member || member.user_id === 'user-me' || member.user_id === userProfile.phone || member.name === 'YOU' || member.name === userProfile.name;
   const effectiveTrip = tripData || (isMe ? TravelTrackingService.getInstance().getLatestTrip() : null);

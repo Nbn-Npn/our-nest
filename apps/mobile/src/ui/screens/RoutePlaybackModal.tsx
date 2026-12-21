@@ -56,7 +56,12 @@ interface RoutePlaybackModalProps {
   onClose: () => void;
 }
 
-export const RoutePlaybackModal: React.FC<RoutePlaybackModalProps> = ({
+export const RoutePlaybackModal: React.FC<RoutePlaybackModalProps> = (props) => {
+  if (!props.visible || !props.member) return null;
+  return <RoutePlaybackModalInner {...props} member={props.member} />;
+};
+
+const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> & { member: CircleMember }> = ({
   visible,
   member,
   timeRange = 'Today',
@@ -64,8 +69,6 @@ export const RoutePlaybackModal: React.FC<RoutePlaybackModalProps> = ({
   routeMode = 'driving',
   onClose,
 }) => {
-  if (!visible || !member) return null;
-
   const { userProfile } = useGuardian();
 
   const isMe = member.user_id === 'user-me' || member.user_id === userProfile.phone || member.name === 'YOU' || member.name === userProfile.name;

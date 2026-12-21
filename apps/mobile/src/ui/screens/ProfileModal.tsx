@@ -13,6 +13,7 @@ import {
   Linking,
   BackHandler,
   Image,
+  Share,
 } from 'react-native';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
@@ -76,6 +77,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     requestLocationPermission,
     openAppSettings,
     members,
+    activeInviteCode,
     simulateTamperEvent,
   } = useGuardian();
 
@@ -475,20 +477,22 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               style={styles.cardRow}
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                const code = activeInviteCode || 'SAFE-8921';
                 showDialog({
                   title: 'Family Invite Code',
-                  message: 'Share this 6-digit family invite code with your family member:\n\nSAFE-9824\n\nCode valid for 48 hours.',
-                  type: 'prompt',
+                  message: `Share this family invite code with your family member:\n\n${code}`,
+                  type: 'info',
                   buttons: [
                     { text: 'Done', style: 'cancel' },
                     {
-                      text: 'Copy Code',
-                      onPress: () => {
-                        showDialog({
-                          title: 'Copied!',
-                          message: 'Invite code SAFE-9824 copied to clipboard.',
-                          type: 'success',
-                        });
+                      text: 'Share Code',
+                      onPress: async () => {
+                        try {
+                          await Share.share({
+                            title: 'Join Our Family Circle',
+                            message: `Join our OUR NEST family circle! Invite code: ${code} · https://ournest.app/join`,
+                          });
+                        } catch {}
                       },
                     },
                   ],

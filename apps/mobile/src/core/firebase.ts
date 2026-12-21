@@ -14,10 +14,10 @@ import {
   deleteDoc,
   serverTimestamp,
   updateDoc,
+  arrayUnion,
 } from 'firebase/firestore';
-import { getAuth, signInAnonymously, onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
+import { getAuth, signInAnonymously, User as FirebaseUser } from 'firebase/auth';
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CircleMember, DeviceLocationPing, GeofenceZone, MotionState, UserRole } from '../types';
 
 export const firebaseConfig = {
@@ -35,13 +35,24 @@ export const db = getFirestore(app);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 
+// Remove undefined keys so Firestore SDK never crashes on setDoc/updateDoc
+function stripUndefined<T extends Record<string, any>>(obj: T): Partial<T> {
+  const out: Record<string, any> = {};
+  Object.keys(obj).forEach((k) => {
+    if (obj[k] !== undefined) {
+      out[k] = obj[k];
+    }
+  });
+  return out as Partial<T>;
+}
+
 // Data Contracts
 export interface CloudAlert {
   id: string;
   circleId?: string;
   userId?: string;
   userName?: string;
-  type: 'airplane' | 'route' | 'arrival' | 'departure' | 'battery' | 'sos' | 'weather' | 'danger';
+  type: 'airplane' | 'route' | 'arrival' | 'departure' | 'battery' | 'sos' | 'weather' | 'danger' | 'driving';
   title: string;
   subtitle: string;
   time?: string;
@@ -49,6 +60,7 @@ export interface CloudAlert {
   iconBg?: string;
   iconStroke?: string;
   actionLabel?: string;
+  dismissed?: boolean;
 }
 
 export interface CloudTimelineEvent {
@@ -73,6 +85,8 @@ export interface CloudChatMessage {
   senderId: string;
   senderName: string;
   senderRole?: string;
+  threadId?: string;
+  recipientId?: string;
   text: string;
   imageUrl?: string;
   timestamp: number;
@@ -89,7 +103,7 @@ export interface UserCircleItem {
   role?: string;
 }
 
-// Helper to generate a 6-digit invite code
+// Helper to generate a friendly invite code
 export function generateCloudInviteCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let randomPart = '';
@@ -116,17 +130,28 @@ export const FirebaseService = {
     birthday?: string;
     avatarColor?: string;
     avatarUrl?: string;
+    initial?: string;
   }) {
+    if (!userId) return;
     const userRef = doc(db, 'users', userId);
-    await setDoc(userRef, {
-      ...data,
+    const payload = stripUndefined({
+      id: userId,
+      name: data.name || 'Member',
+      phone: data.phone || undefined,
+      email: data.email && data.email.includes('@') ? data.email : undefined,
+      role: data.role,
+      birthday: data.birthday,
+      avatarColor: data.avatarColor,
+      avatarUrl: data.avatarUrl,
+      initial: data.initial || (data.name ? data.name.trim().charAt(0).toUpperCase() : undefined),
       updatedAt: serverTimestamp(),
-    }, { merge: true });
+    });
+    await setDoc(userRef, payload, { merge: true });
   },
 
-  // Create Circle
-  async createCircle(name: string, userId: string, role: string = 'Mom') {
-    const inviteCode = generateCloudInviteCode();
+  // Create Circle + exact-lookup invite code doc
+  async createCircle(name: string, userId: string, role: string = 'Mom', explicitInviteCode?: string) {
+    const inviteCode = (explicitInviteCode || generateCloudInviteCode()).trim().toUpperCase();
     const circleRef = doc(collection(db, 'circles'));
     const circleId = circleRef.id;
 
@@ -135,24 +160,41 @@ export const FirebaseService = {
       name,
       inviteCode,
       createdById: userId,
+      memberIds: [userId],
+      organizerIds: [userId],
       createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
 
     // Add creator as organizer member in circle
     const memberRef = doc(db, 'circles', circleId, 'members', userId);
     await setDoc(memberRef, {
+      id: userId,
+      circleId,
       userId,
       role,
       isOrganizer: true,
       statusText: 'Active now',
-      battery: 100,
+      batteryPct: 100,
+      createdAt: serverTimestamp(),
       joinedAt: serverTimestamp(),
       lastSeen: serverTimestamp(),
     });
 
+    // Publish exact-lookup invite code document (no list queries needed by joiners)
+    const codeRef = doc(db, 'inviteCodes', inviteCode);
+    await setDoc(codeRef, {
+      circleId,
+      name,
+      inviteCode,
+      createdById: userId,
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
+
     // Also register in user's circles subcollection for fast multi-circle switching
     const userCircleRef = doc(db, 'users', userId, 'circles', circleId);
     await setDoc(userCircleRef, {
+      id: circleId,
       circleId,
       name,
       role,
@@ -163,54 +205,73 @@ export const FirebaseService = {
     return { circleId, inviteCode, name };
   },
 
-  // Join Circle by Code
+  // Join Circle by exact Invite Code lookup
   async joinCircleByCode(inviteCode: string, userId: string, role: string = 'Son', name: string = 'Member') {
     const formattedCode = inviteCode.trim().toUpperCase();
-    const circlesQuery = query(collection(db, 'circles'), where('inviteCode', '==', formattedCode));
-    const snap = await getDocs(circlesQuery);
+    let circleId = '';
+    let circleName = 'Family Circle';
 
-    if (snap.empty) {
-      throw new Error('Invalid family invite code. Please verify with your circle organizer.');
+    // 1. Exact lookup on /inviteCodes/{code} (works under strict rules)
+    const codeSnap = await getDoc(doc(db, 'inviteCodes', formattedCode)).catch(() => null);
+    if (codeSnap && codeSnap.exists()) {
+      const codeData = codeSnap.data();
+      circleId = codeData.circleId;
+      circleName = codeData.name || circleName;
+    } else {
+      // 2. Fallback query on /circles if user is already a member or rules permit
+      const circlesQuery = query(collection(db, 'circles'), where('inviteCode', '==', formattedCode));
+      const snap = await getDocs(circlesQuery).catch(() => null);
+      if (!snap || snap.empty) {
+        throw new Error('Invalid family invite code. Please verify with your circle organizer.');
+      }
+      const circleDoc = snap.docs[0];
+      circleId = circleDoc.id;
+      circleName = circleDoc.data().name || circleName;
     }
 
-    const circleDoc = snap.docs[0];
-    const circleData = circleDoc.data();
-    const circleId = circleDoc.id;
-
+    // Create member document first so existsAfter(...) passes on circle memberIds update
     const memberRef = doc(db, 'circles', circleId, 'members', userId);
     await setDoc(memberRef, {
+      id: userId,
+      circleId,
       userId,
       role,
       name,
       isOrganizer: false,
       statusText: 'Joined circle',
-      battery: 100,
+      batteryPct: 100,
       joinedAt: serverTimestamp(),
       lastSeen: serverTimestamp(),
     }, { merge: true });
 
-    // Also save in user's circles subcollection
+    // Append self to parent circle's memberIds
+    const circleRef = doc(db, 'circles', circleId);
+    await updateDoc(circleRef, {
+      memberIds: arrayUnion(userId),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+
+    // Save in user's circles subcollection
     const userCircleRef = doc(db, 'users', userId, 'circles', circleId);
     await setDoc(userCircleRef, {
+      id: circleId,
       circleId,
-      name: circleData.name || 'Family Circle',
+      name: circleName,
       role,
-      inviteCode: circleData.inviteCode,
+      inviteCode: formattedCode,
       joinedAt: serverTimestamp(),
     }, { merge: true });
 
-    return { circleId, name: circleData.name, inviteCode: circleData.inviteCode };
+    return { circleId, name: circleName, inviteCode: formattedCode };
   },
 
   // Update Circle Name
   async updateCircleName(circleId: string, userId: string, newName: string) {
     if (!circleId || !newName.trim()) return;
     const trimmed = newName.trim();
-    // 1. Update circle doc
     const circleRef = doc(db, 'circles', circleId);
-    await updateDoc(circleRef, { name: trimmed }).catch(() => {});
+    await updateDoc(circleRef, { name: trimmed, updatedAt: serverTimestamp() }).catch(() => {});
 
-    // 2. Update user's circles subcollection
     if (userId) {
       const userCircleRef = doc(db, 'users', userId, 'circles', circleId);
       await updateDoc(userCircleRef, { name: trimmed }).catch(() => {});
@@ -220,36 +281,59 @@ export const FirebaseService = {
   // Delete / Leave Circle
   async deleteCircle(circleId: string, userId: string) {
     if (!circleId) return;
-    // Remove from user's circles subcollection
     if (userId) {
       const userCircleRef = doc(db, 'users', userId, 'circles', circleId);
       await deleteDoc(userCircleRef).catch(() => {});
       const memberRef = doc(db, 'circles', circleId, 'members', userId);
       await deleteDoc(memberRef).catch(() => {});
     }
-    // Delete main circle doc if user is creator
     const circleRef = doc(db, 'circles', circleId);
     await deleteDoc(circleRef).catch(() => {});
   },
 
-  // Listen to circles a user belongs to
+  // Update Member Ghost Mode
+  async updateMemberGhostMode(
+    circleId: string,
+    userId: string,
+    ghostMode: boolean,
+    ghostDiameterMeters: number = 1000
+  ) {
+    if (!circleId || !userId) return;
+    const memberRef = doc(db, 'circles', circleId, 'members', userId);
+    await updateDoc(memberRef, {
+      ghostMode: Boolean(ghostMode),
+      ghostDiameterMeters: Math.max(0, Math.min(50000, Math.round(ghostDiameterMeters))),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  },
+
+  // Listen to circles a user belongs to (computes real member count when accessible)
   listenUserCircles(userId: string, onUpdate: (circles: UserCircleItem[]) => void) {
     if (!userId) return () => {};
     const circlesCol = collection(db, 'users', userId, 'circles');
     return onSnapshot(circlesCol, async (snapshot) => {
-      const items: UserCircleItem[] = [];
-      snapshot.forEach((d) => {
-        const data = d.data();
-        items.push({
-          id: data.circleId || d.id,
-          name: data.name || 'Family Circle',
-          memberCount: 4,
-          description: `Family Network · ${data.role || 'Member'}`,
-          inviteCode: data.inviteCode,
-          role: data.role,
-        });
-      });
+      const items: UserCircleItem[] = await Promise.all(
+        snapshot.docs.map(async (d) => {
+          const data = d.data();
+          const cId = data.circleId || d.id;
+          let memberCount = 1;
+          try {
+            const membersSnap = await getDocs(collection(db, 'circles', cId, 'members'));
+            if (membersSnap.size > 0) memberCount = membersSnap.size;
+          } catch {}
+          return {
+            id: cId,
+            name: data.name || 'Family Circle',
+            memberCount,
+            description: `Family Network · ${data.role || 'Member'}`,
+            inviteCode: data.inviteCode,
+            role: data.role,
+          };
+        })
+      );
       onUpdate(items);
+    }, (err) => {
+      console.log('[FirebaseService] User circles listener error:', err.message);
     });
   },
 
@@ -257,24 +341,35 @@ export const FirebaseService = {
   async publishAlert(circleId: string, alert: Omit<CloudAlert, 'id'>) {
     if (!circleId) return;
     const alertRef = doc(collection(db, 'circles', circleId, 'alerts'));
-    await setDoc(alertRef, {
+    const payload = stripUndefined({
       ...alert,
       id: alertRef.id,
       circleId,
       timestamp: alert.timestamp || Date.now(),
+      dismissed: false,
       createdAt: serverTimestamp(),
     });
+    await setDoc(alertRef, payload);
     return alertRef.id;
+  },
+
+  async deleteAlert(circleId: string, alertId: string) {
+    if (!circleId || !alertId) return;
+    const alertRef = doc(db, 'circles', circleId, 'alerts', alertId);
+    await updateDoc(alertRef, { dismissed: true, updatedAt: serverTimestamp() }).catch(async () => {
+      await deleteDoc(alertRef).catch(() => {});
+    });
   },
 
   listenCircleAlerts(circleId: string, onUpdate: (alerts: CloudAlert[]) => void) {
     if (!circleId) return () => {};
     const alertsCol = collection(db, 'circles', circleId, 'alerts');
-    const q = query(alertsCol, orderBy('timestamp', 'desc'), limit(30));
+    const q = query(alertsCol, orderBy('timestamp', 'desc'), limit(40));
     return onSnapshot(q, (snapshot) => {
       const list: CloudAlert[] = [];
       snapshot.forEach((d) => {
         const data = d.data();
+        if (data.dismissed === true) return;
         list.push({
           id: d.id,
           circleId: data.circleId || circleId,
@@ -288,6 +383,7 @@ export const FirebaseService = {
           iconBg: data.iconBg,
           iconStroke: data.iconStroke,
           actionLabel: data.actionLabel,
+          dismissed: Boolean(data.dismissed),
         });
       });
       onUpdate(list);
@@ -300,13 +396,14 @@ export const FirebaseService = {
   async logTimelineEvent(circleId: string, event: Omit<CloudTimelineEvent, 'id'>) {
     if (!circleId) return;
     const eventRef = doc(collection(db, 'circles', circleId, 'timeline'));
-    await setDoc(eventRef, {
+    const payload = stripUndefined({
       ...event,
       id: eventRef.id,
       circleId,
       timestamp: event.timestamp || Date.now(),
       createdAt: serverTimestamp(),
     });
+    await setDoc(eventRef, payload);
     return eventRef.id;
   },
 
@@ -348,38 +445,47 @@ export const FirebaseService = {
     userName?: string,
     role?: string,
     avatarUrl?: string,
-    avatarColor?: string
+    avatarColor?: string,
+    ghostOptions?: { isGhost?: boolean; ghostRadiusMeters?: number }
   ) {
     if (!circleId || !userId) return;
 
     const locRef = doc(db, 'circles', circleId, 'locations', userId);
-    const speed = ping.speed_mps || 0;
+    const speed = Math.max(0, ping.speed_mps || 0);
     const isDriving = speed > 5;
     const statusText = isDriving ? `Driving · ${Math.round(speed * 3.6)} km/h` : 'Active now';
+    const batteryPct = Math.max(0, Math.min(100, Math.round(ping.battery_percentage ?? 100)));
 
-    await setDoc(locRef, {
+    const payload = stripUndefined({
+      id: userId,
+      device_id: userId,
+      circleId,
       userId,
       userName: userName || 'Member',
       role: role || 'Mom',
-      avatarUrl: avatarUrl || undefined,
+      avatarUrl: avatarUrl || null,
       avatarColor: avatarColor || '#7A4CC2',
       latitude: ping.latitude,
       longitude: ping.longitude,
       altitude: ping.altitude_meters || 0,
-      accuracy: ping.horizontal_accuracy_meters || 5,
-      speed: speed,
-      heading: ping.heading_degrees || 0,
-      battery: ping.battery_percentage || 100,
+      accuracy: Math.max(0, ping.horizontal_accuracy_meters || 5),
+      speed,
+      heading: Math.max(0, Math.min(360, ping.heading_degrees || 0)),
+      battery: batteryPct,
+      batteryPct,
       statusText,
+      isGhost: Boolean(ghostOptions?.isGhost),
+      ghostRadiusMeters: ghostOptions?.isGhost ? Math.max(0, Math.min(50000, ghostOptions.ghostRadiusMeters || 1000)) : 0,
       timestamp: Date.now(),
       updatedAt: serverTimestamp(),
-    }, { merge: true });
+    });
 
-    // Also update member lastSeen
+    await setDoc(locRef, payload, { merge: true });
+
     const memberRef = doc(db, 'circles', circleId, 'members', userId);
     await updateDoc(memberRef, {
       statusText,
-      battery: ping.battery_percentage || 100,
+      batteryPct,
       lastSeen: serverTimestamp(),
     }).catch(() => {});
   },
@@ -395,6 +501,7 @@ export const FirebaseService = {
         const data = d.data();
         const member: CircleMember = {
           user_id: data.userId || d.id,
+          device_id: data.device_id || data.userId || d.id,
           circle_id: circleId,
           name: data.userName || 'Family Member',
           email: '',
@@ -404,8 +511,8 @@ export const FirebaseService = {
           avatar_initial: (data.userName || 'M').charAt(0).toUpperCase(),
           avatar_url: data.avatarUrl || data.avatar_url || undefined,
           color: data.avatarColor || data.color || '#2F5FD0',
-          status_text: data.statusText || 'Active now',
-          location_name: 'Near you',
+          status_text: data.isGhost ? 'Ghost Mode · Approximate area' : (data.statusText || 'Active now'),
+          location_name: data.isGhost ? 'Approximate Area' : 'Near you',
           last_location: {
             device_id: data.userId || d.id,
             circle_id: circleId,
@@ -416,7 +523,7 @@ export const FirebaseService = {
             horizontal_accuracy_meters: data.accuracy || 5,
             speed_mps: data.speed || 0,
             heading_degrees: data.heading || 0,
-            battery_percentage: data.battery || 100,
+            battery_percentage: data.batteryPct ?? data.battery ?? 100,
             motion_state: (data.speed || 0) > 5 ? MotionState.DRIVING : MotionState.STATIONARY,
             h3_res10_index: '',
           },
@@ -424,6 +531,8 @@ export const FirebaseService = {
         updatedMembers.push(member);
       });
       onUpdate(updatedMembers);
+    }, (err) => {
+      console.log('[FirebaseService] Locations listener error:', err.message);
     });
   },
 
@@ -439,7 +548,7 @@ export const FirebaseService = {
           geofence_id: d.id,
           circle_id: circleId,
           name: data.name,
-          type: (data.type as 'SAFE' | 'DANGER') || 'SAFE',
+          type: (data.type as 'SAFE' | 'DANGER' | 'CUSTOM') || 'SAFE',
           is_active: data.isActive !== false,
           radius_meters: data.radiusMeters || 150,
           color: data.color || (data.type === 'DANGER' ? '#EF4444' : '#2F5FD0'),
@@ -455,12 +564,24 @@ export const FirebaseService = {
         });
       });
       onUpdate(zones);
+    }, (err) => {
+      console.log('[FirebaseService] Geofences listener error:', err.message);
     });
   },
 
-  async addGeofence(circleId: string, zone: { name: string; latitude: number; longitude: number; radiusMeters?: number; color?: string; type?: 'SAFE' | 'DANGER'; icon?: string }) {
+  async addGeofence(circleId: string, zone: {
+    name: string;
+    latitude: number;
+    longitude: number;
+    radiusMeters?: number;
+    color?: string;
+    type?: 'SAFE' | 'DANGER' | 'CUSTOM';
+    icon?: string;
+  }) {
     const geoRef = doc(collection(db, 'circles', circleId, 'geofences'));
     await setDoc(geoRef, {
+      id: geoRef.id,
+      circleId,
       name: zone.name,
       latitude: zone.latitude,
       longitude: zone.longitude,
@@ -470,13 +591,14 @@ export const FirebaseService = {
       icon: zone.icon || (zone.type === 'DANGER' ? '⚠️' : '🏠'),
       isActive: true,
       createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
     return geoRef.id;
   },
 
   async updateGeofence(circleId: string, zoneId: string, updates: any) {
     const geoRef = doc(db, 'circles', circleId, 'geofences', zoneId);
-    await updateDoc(geoRef, updates);
+    await updateDoc(geoRef, stripUndefined({ ...updates, updatedAt: serverTimestamp() }));
   },
 
   async deleteGeofence(circleId: string, zoneId: string) {
@@ -492,8 +614,7 @@ export const FirebaseService = {
       const filename = `img_${Date.now()}_${Math.random().toString(36).substring(7)}.jpg`;
       const fileRef = storageRef(storage, `circles/${circleId}/chat_media/${filename}`);
       await uploadBytes(fileRef, blob);
-      const downloadUrl = await getDownloadURL(fileRef);
-      return downloadUrl;
+      return await getDownloadURL(fileRef);
     } catch (e: any) {
       console.log('[FirebaseService] Cloud Storage upload error, using local/data URI fallback:', e.message);
       return uri;
@@ -502,28 +623,43 @@ export const FirebaseService = {
 
   async sendChatMessage(
     circleId: string,
-    msg: { senderId: string; senderName: string; senderRole?: string; text: string; imageUrl?: string }
+    msg: {
+      senderId: string;
+      senderName: string;
+      senderRole?: string;
+      text: string;
+      imageUrl?: string;
+      threadId?: string;
+      recipientId?: string;
+      avatarColor?: string;
+      avatarInitial?: string;
+    }
   ) {
     if (!circleId) return;
     const msgRef = doc(collection(db, 'circles', circleId, 'messages'));
-    await setDoc(msgRef, {
+    const payload = stripUndefined({
       id: msgRef.id,
       circleId,
       senderId: msg.senderId,
       senderName: msg.senderName,
       senderRole: msg.senderRole || 'Member',
+      threadId: msg.threadId || 'group',
+      recipientId: msg.recipientId || null,
+      avatarColor: msg.avatarColor,
+      avatarInitial: msg.avatarInitial,
       text: msg.text.trim(),
       imageUrl: msg.imageUrl || null,
       timestamp: Date.now(),
       createdAt: serverTimestamp(),
     });
+    await setDoc(msgRef, payload);
     return msgRef.id;
   },
 
   listenCircleMessages(circleId: string, onUpdate: (messages: CloudChatMessage[]) => void) {
     if (!circleId) return () => {};
     const msgsCol = collection(db, 'circles', circleId, 'messages');
-    const q = query(msgsCol, orderBy('timestamp', 'asc'), limit(50));
+    const q = query(msgsCol, orderBy('timestamp', 'asc'), limit(100));
     return onSnapshot(q, (snapshot) => {
       const list: CloudChatMessage[] = [];
       snapshot.forEach((d) => {
@@ -534,6 +670,10 @@ export const FirebaseService = {
           senderId: data.senderId,
           senderName: data.senderName || 'Member',
           senderRole: data.senderRole || 'Member',
+          threadId: data.threadId || 'group',
+          recipientId: data.recipientId || undefined,
+          avatarColor: data.avatarColor,
+          avatarInitial: data.avatarInitial,
           text: data.text || '',
           imageUrl: data.imageUrl || undefined,
           timestamp: data.timestamp || Date.now(),
@@ -549,12 +689,24 @@ export const FirebaseService = {
   async recordCloudTrip(circleId: string, trip: any) {
     if (!circleId) return;
     const tripRef = doc(collection(db, 'circles', circleId, 'trips'));
-    await setDoc(tripRef, {
-      ...trip,
+    const allowedTrip = stripUndefined({
       id: tripRef.id,
       circleId,
+      userId: trip.userId,
+      title: trip.title,
+      startTime: trip.startTime,
+      endTime: trip.endTime,
+      durationMin: trip.durationMin,
+      distanceKm: trip.distanceKm,
+      topSpeedKmh: trip.topSpeedKmh,
+      avgSpeedKmh: trip.avgSpeedKmh,
+      hardBraking: trip.hardBraking,
+      rapidAccel: trip.rapidAccel,
+      phoneUsageMin: trip.phoneUsageMin,
+      safetyScore: trip.safetyScore,
       createdAt: serverTimestamp(),
     });
+    await setDoc(tripRef, allowedTrip);
     return tripRef.id;
   },
 
@@ -571,134 +723,108 @@ export const FirebaseService = {
     });
   },
 
-  // Seed Dummy Data in Cloud Firestore if circle is new/empty
+  // Family Hub Cloud Sync (/circles/{circleId}/hub/state)
+  async saveHubData(circleId: string, hub: any, updatedBy?: string) {
+    if (!circleId || !hub) return;
+    const hubRef = doc(db, 'circles', circleId, 'hub', 'state');
+    const payload = stripUndefined({
+      lists: hub.lists || [],
+      calendar: hub.calendar || [],
+      budget: hub.budget || { monthlyLimit: 2500, transactions: [] },
+      documents: hub.documents || [],
+      documentFolders: hub.documentFolders || [],
+      specialDays: hub.specialDays || [],
+      meals: hub.meals || {},
+      timetable: hub.timetable || [],
+      recipes: hub.recipes || [],
+      gallery: hub.gallery || [],
+      galleryAlbums: hub.galleryAlbums || [],
+      notes: hub.notes || [],
+      tasks: hub.tasks || [],
+      kidAppControls: hub.kidAppControls || [],
+      iceCards: hub.iceCards || [],
+      updatedBy: updatedBy || auth.currentUser?.uid,
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(hubRef, payload, { merge: true }).catch(() => {});
+  },
+
+  listenHubData(circleId: string, onUpdate: (hub: any) => void) {
+    if (!circleId) return () => {};
+    const hubRef = doc(db, 'circles', circleId, 'hub', 'state');
+    return onSnapshot(hubRef, (snap) => {
+      if (snap.exists()) {
+        onUpdate(snap.data());
+      }
+    }, (err) => {
+      console.log('[FirebaseService] Hub listener error:', err.message);
+    });
+  },
+
+  // Paired Devices Cloud Sync (/circles/{circleId}/devices/{deviceId})
+  async saveDevice(circleId: string, device: {
+    id: string;
+    name: string;
+    type: 'WATCH' | 'TAG' | 'OBD' | 'TRACKER';
+    assignedTo: string;
+    battery: number;
+    status: 'ONLINE' | 'STANDBY';
+    lastSync: string;
+  }) {
+    if (!circleId || !device.id) return;
+    const devRef = doc(db, 'circles', circleId, 'devices', device.id);
+    await setDoc(devRef, {
+      id: device.id,
+      circleId,
+      name: device.name,
+      type: device.type,
+      assignedTo: device.assignedTo,
+      battery: Math.max(0, Math.min(100, Math.round(device.battery))),
+      status: device.status,
+      lastSync: device.lastSync,
+      updatedAt: serverTimestamp(),
+    }, { merge: true }).catch(() => {});
+  },
+
+  async deleteDevice(circleId: string, deviceId: string) {
+    if (!circleId || !deviceId) return;
+    await deleteDoc(doc(db, 'circles', circleId, 'devices', deviceId)).catch(() => {});
+  },
+
+  listenDevices(circleId: string, onUpdate: (devices: any[]) => void) {
+    if (!circleId) return () => {};
+    const col = collection(db, 'circles', circleId, 'devices');
+    return onSnapshot(col, (snap) => {
+      const items: any[] = [];
+      snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
+      onUpdate(items);
+    }, (err) => {
+      console.log('[FirebaseService] Devices listener error:', err.message);
+    });
+  },
+
+  // Seed safe initial geofences/messages/alerts in Firestore for a newly created circle
   async seedDummyCloudData(circleId: string, baseLat: number = 28.1882, baseLng: number = 84.0621) {
     if (!circleId) return;
     try {
-      const membersSnap = await getDocs(collection(db, 'circles', circleId, 'members'));
-      // Only seed if less than 2 members (e.g. only current user or empty)
-      if (membersSnap.size <= 1) {
-        console.log(`[FirebaseService] Seeding real dummy family accounts into Firestore for circle ${circleId}...`);
-
-        const dummies = [
-          {
-            id: 'user-maya',
-            name: 'Maya',
-            role: 'Daughter',
-            statusText: 'At School · since 8:10',
-            battery: 88,
-            lat: baseLat + 0.0090,
-            lng: baseLng + 0.0095,
-            speed: 0,
-          },
-          {
-            id: 'user-sam',
-            name: 'Sam',
-            role: 'Son',
-            statusText: 'Driving · 24 mph',
-            battery: 67,
-            lat: baseLat - 0.0115,
-            lng: baseLng - 0.0095,
-            speed: 10.7,
-          },
-          {
-            id: 'user-biscuit',
-            name: 'Biscuit',
-            role: 'Pet',
-            statusText: 'At Lakeside Park',
-            battery: 98,
-            lat: baseLat + 0.0035,
-            lng: baseLng - 0.0085,
-            speed: 1.1,
-          },
+      const geoSnap = await getDocs(collection(db, 'circles', circleId, 'geofences'));
+      if (geoSnap.empty) {
+        const places: Array<{ name: string; lat: number; lng: number; radius: number; color: string; type: 'SAFE' | 'DANGER'; icon: string }> = [
+          { name: 'Home Sanctuary', lat: baseLat, lng: baseLng, radius: 180, color: '#10B981', type: 'SAFE', icon: '🏠' },
+          { name: 'High School', lat: baseLat + 0.009, lng: baseLng + 0.0095, radius: 180, color: '#0F7F72', type: 'SAFE', icon: '🎓' },
+          { name: 'Highway Construction (Avoid)', lat: baseLat - 0.006, lng: baseLng - 0.004, radius: 220, color: '#EF4444', type: 'DANGER', icon: '⚠️' },
         ];
-
-        for (const d of dummies) {
-          // Member doc
-          await setDoc(doc(db, 'circles', circleId, 'members', d.id), {
-            userId: d.id,
-            name: d.name,
-            role: d.role,
-            statusText: d.statusText,
-            battery: d.battery,
-            joinedAt: serverTimestamp(),
-            lastSeen: serverTimestamp(),
-          }, { merge: true });
-
-          // Location doc
-          await setDoc(doc(db, 'circles', circleId, 'locations', d.id), {
-            userId: d.id,
-            userName: d.name,
-            role: d.role,
-            latitude: d.lat,
-            longitude: d.lng,
-            altitude: 15,
-            accuracy: 5,
-            speed: d.speed,
-            heading: 0,
-            battery: d.battery,
-            statusText: d.statusText,
-            timestamp: Date.now(),
-            updatedAt: serverTimestamp(),
-          }, { merge: true });
-        }
-
-        // Safe & Danger Places
-        const places = [
-          { name: 'Home Sanctuary', lat: baseLat, lng: baseLng, radius: 180, color: '#10B981', type: 'SAFE' },
-          { name: 'High School', lat: baseLat + 0.0090, lng: baseLng + 0.0095, radius: 180, color: '#0F7F72', type: 'SAFE' },
-          { name: 'Highway Construction (Avoid)', lat: baseLat - 0.0060, lng: baseLng - 0.0040, radius: 220, color: '#EF4444', type: 'DANGER' },
-          { name: 'Old Quarry Pit (Hazard)', lat: baseLat + 0.0150, lng: baseLng + 0.0180, radius: 250, color: '#F59E0B', type: 'DANGER' },
-        ];
-
         for (const p of places) {
-          const pRef = doc(collection(db, 'circles', circleId, 'geofences'));
-          await setDoc(pRef, {
+          await this.addGeofence(circleId, {
             name: p.name,
             latitude: p.lat,
             longitude: p.lng,
             radiusMeters: p.radius,
             color: p.color,
             type: p.type,
-            isActive: true,
-            createdAt: serverTimestamp(),
-          });
+            icon: p.icon,
+          }).catch(() => {});
         }
-
-        // Initial Real Chat Messages
-        await this.sendChatMessage(circleId, {
-          senderId: 'user-maya',
-          senderName: 'Maya',
-          senderRole: 'Daughter',
-          text: 'Hey Mom, made it to 1st period on time! 🎒',
-        });
-        await this.sendChatMessage(circleId, {
-          senderId: 'user-sam',
-          senderName: 'Sam',
-          senderRole: 'Son',
-          text: 'Headed to Oak Street right now. Traffic is smooth.',
-        });
-
-        // Initial Real Alerts
-        await this.publishAlert(circleId, {
-          userId: 'user-sam',
-          type: 'airplane',
-          title: "Sam's phone is in Airplane Mode",
-          subtitle: 'Location paused at 3:15 PM · battery 78%',
-          actionLabel: 'Message Sam',
-          iconBg: '#FFF0C2',
-          iconStroke: '#17203A',
-          timestamp: Date.now() - 1800000,
-        });
-        await this.publishAlert(circleId, {
-          userId: 'user-biscuit',
-          type: 'route',
-          title: 'Warning: Biscuit near Highway Construction Zone',
-          subtitle: 'Approached danger area to avoid',
-          iconBg: '#FEE2E2',
-          iconStroke: '#EF4444',
-          timestamp: Date.now() - 3600000,
-        });
       }
     } catch (err: any) {
       console.log('[FirebaseService] Seeding cloud error:', err.message);
@@ -709,13 +835,41 @@ export const FirebaseService = {
   async triggerSOS(circleId: string, userId: string, lat: number, lng: number) {
     const sosRef = doc(collection(db, 'circles', circleId, 'emergencies'));
     await setDoc(sosRef, {
+      id: sosRef.id,
       userId,
       circleId,
+      emergencyType: 'SOS',
       latitude: lat,
       longitude: lng,
       status: 'TRIGGERED',
+      timestamp: Date.now(),
       createdAt: serverTimestamp(),
     });
     return sosRef.id;
+  },
+
+  async resolveSOS(circleId: string, emergencyId?: string) {
+    if (!circleId) return;
+    if (emergencyId) {
+      await updateDoc(doc(db, 'circles', circleId, 'emergencies', emergencyId), {
+        status: 'RESOLVED',
+        resolvedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+      return;
+    }
+    const q = query(collection(db, 'circles', circleId, 'emergencies'), where('status', '==', 'TRIGGERED'));
+    const snap = await getDocs(q).catch(() => null);
+    if (snap) {
+      await Promise.all(
+        snap.docs.map((d) =>
+          updateDoc(d.ref, {
+            status: 'RESOLVED',
+            resolvedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {})
+        )
+      );
+    }
   },
 };

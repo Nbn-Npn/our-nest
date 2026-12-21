@@ -40,12 +40,16 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
   onSave,
 }) => {
   const [enabled, setEnabled] = useState(currentSettings.enabled);
+  const [privacyMode, setPrivacyMode] = useState<'exact' | 'zone_only' | 'fuzzy'>(
+    currentSettings.enabled ? (currentSettings.mode || 'fuzzy') : 'exact'
+  );
   const [duration, setDuration] = useState<GhostModeSettings['duration']>(currentSettings.duration);
   const [diameter, setDiameter] = useState(currentSettings.diameterMeters || 1000);
 
   useEffect(() => {
     if (visible) {
       setEnabled(currentSettings.enabled);
+      setPrivacyMode(currentSettings.enabled ? (currentSettings.mode || 'fuzzy') : 'exact');
       setDuration(currentSettings.duration);
       setDiameter(currentSettings.diameterMeters || 1000);
     }
@@ -73,7 +77,8 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
   const handleSave = () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     onSave({
-      enabled,
+      enabled: privacyMode !== 'exact' ? true : enabled,
+      mode: privacyMode === 'exact' && enabled ? 'fuzzy' : privacyMode,
       duration,
       diameterMeters: diameter,
     });
@@ -129,6 +134,30 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
                 <View style={[styles.toggleKnob, enabled ? styles.toggleKnobOn : styles.toggleKnobOff]} />
               </View>
             </TouchableOpacity>
+
+            {/* SECTION 0: PRIVACY MODE (EXACT / ZONE-ONLY / FUZZY) */}
+            <Text style={styles.sectionHeader}>PRIVACY MODE</Text>
+            <View style={{ flexDirection: 'row', gap: 6, marginBottom: 14 }}>
+              {([
+                { key: 'exact' as const, label: '📍 Exact' },
+                { key: 'zone_only' as const, label: '🏫 Zone-Only' },
+                { key: 'fuzzy' as const, label: '👻 Fuzzy' },
+              ]).map((m) => (
+                <TouchableOpacity
+                  key={m.key}
+                  style={[styles.periodChip, privacyMode === m.key && styles.periodChipActive, { flex: 1, alignItems: 'center' }]}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setPrivacyMode(m.key);
+                    setEnabled(m.key !== 'exact');
+                  }}
+                >
+                  <Text style={[styles.periodChipText, privacyMode === m.key && styles.periodChipTextActive]}>
+                    {m.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
 
             {/* SECTION 1: TIME PERIOD */}
             <Text style={styles.sectionHeader}>1. SELECT TIME PERIOD</Text>

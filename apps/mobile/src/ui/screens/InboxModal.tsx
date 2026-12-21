@@ -20,6 +20,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAppDialog } from '../components/AppDialog';
 import { useGuardian } from '../../context/GuardianContext';
 import { FirebaseService } from '../../core/firebase';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 interface InboxModalProps {
   visible: boolean;
@@ -209,9 +210,12 @@ const SUGGESTED_REPLIES = [
 export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
   const { showDialog } = useAppDialog();
   const {
+    deviceId,
     circleId,
+    members,
     messages: liveCircleMessages,
     sendMessage: sendLiveMessage,
+    clearMessages: clearLiveMessages,
     userProfile,
     circleName,
   } = useGuardian();
@@ -222,52 +226,83 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
   const [showChatSettings, setShowChatSettings] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
 
-  // Sync real-time Firestore/Server circle messages into the group chat thread
-  useEffect(() => {
-    if (liveCircleMessages && liveCircleMessages.length > 0) {
-      const formatted: ChatMessage[] = liveCircleMessages.map((m) => {
-        const isMe =
-          m.senderId === 'me' ||
-          m.senderName === 'YOU' ||
-          m.senderName === userProfile?.name;
-        const d = new Date(m.timestamp);
-        let hours = d.getHours();
-        const minutes = d.getMinutes().toString().padStart(2, '0');
-        const ampm = hours >= 12 ? 'PM' : 'AM';
-        hours = hours % 12 || 12;
-        const timeStr = `${hours}:${minutes} ${ampm}`;
+  const formatMsgTime = (rawTs: any): string => {
+    const num =
+      typeof rawTs === 'number' && Number.isFinite(rawTs)
+        ? rawTs
+        : rawTs
+        ? new Date(rawTs).getTime()
+        : Date.now();
+    const d = new Date(Number.isFinite(num) ? num : Date.now());
+    let hours = d.getHours();
+    const minutes = d.getMinutes().toString().padStart(2, '0');
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    hours = hours % 12 || 12;
+    return `${hours}:${minutes} ${ampm}`;
+  };
 
+  // Build real threads dynamically from active circle members + real-time messages
+  useEffect(() => {
+    const mapCloudMsg = (m: any): ChatMessage => {
+      const isMe =
+        m.senderId === deviceId ||
+        m.senderId === 'me' ||
+        m.senderName === 'YOU' ||
+        m.senderName === userProfile?.name;
+      return {
+        id: m.id,
+        senderId: m.senderId,
+        senderName: isMe ? 'YOU' : m.senderName,
+        senderInitial:
+          m.avatarInitial ||
+          (isMe ? (userProfile?.initial || 'M') : (m.senderName || 'M').charAt(0).toUpperCase()),
+        avatarColor: m.avatarColor || (isMe ? (userProfile?.avatarColor || '#2F5FD0') : '#2F5FD0'),
+        text: m.text,
+        imageUrl: m.imageUrl,
+        timestamp: formatMsgTime(m.timestamp || m.createdAt),
+        isMe,
+      };
+    };
+
+    const groupMsgs = (liveCircleMessages || [])
+      .filter((m) => !m.threadId || m.threadId === 'group')
+      .map(mapCloudMsg);
+
+    const groupThread: ChatThread = {
+      id: 'group',
+      name: circleName ? `${circleName} Group` : 'Our Family Group',
+      isGroup: true,
+      memberCount: members.length + 1,
+      initial: '👨‍👩‍👧‍👦',
+      avatarColor: '#2F5FD0',
+      statusText: `${members.length + 1} members · Active`,
+      unreadCount: 0,
+      messages: groupMsgs,
+    };
+
+    const directThreads: ChatThread[] = members
+      .filter((m) => m.user_id !== deviceId && m.name !== 'YOU')
+      .map((m) => {
+        const threadId = `dm_${m.user_id}`;
+        const threadMsgs = (liveCircleMessages || [])
+          .filter((msg) => msg.threadId === threadId)
+          .map(mapCloudMsg);
         return {
-          id: m.id,
-          senderId: m.senderId,
-          senderName: isMe ? 'YOU' : m.senderName,
-          senderInitial:
-            m.avatarInitial ||
-            (isMe ? (userProfile?.initial || 'M') : m.senderName.charAt(0).toUpperCase()),
-          avatarColor: m.avatarColor || (isMe ? (userProfile?.avatarColor || '#2F5FD0') : '#2F5FD0'),
-          text: m.text,
-          imageUrl: m.imageUrl,
-          timestamp: timeStr,
-          isMe,
+          id: threadId,
+          name: m.name,
+          isGroup: false,
+          initial: m.avatar_initial || m.name.charAt(0).toUpperCase(),
+          avatarColor: m.color || '#2F5FD0',
+          statusText: m.status_text || m.location_name || 'Online',
+          unreadCount: 0,
+          messages: threadMsgs,
         };
       });
 
-      setChats((prev) =>
-        prev.map((c) => {
-          if (c.isGroup) {
-            return {
-              ...c,
-              name: circleName ? `${circleName} Group` : c.name,
-              messages: formatted,
-            };
-          }
-          return c;
-        })
-      );
-    }
-  }, [liveCircleMessages, userProfile, circleName]);
+    setChats([groupThread, ...directThreads]);
+  }, [liveCircleMessages, userProfile, circleName, members, deviceId]);
 
-  // Group & Direct Chat Settings Toggles
+  // Group & Direct Chat Settings Toggles (persisted in AsyncStorage)
   const [groupMute, setGroupMute] = useState(false);
   const [groupSosOverride, setGroupSosOverride] = useState(true);
   const [groupDrivingAlerts, setGroupDrivingAlerts] = useState(true);
@@ -277,6 +312,48 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
   const [directSosOverride, setDirectSosOverride] = useState(true);
   const [directCheckInAlerts, setDirectCheckInAlerts] = useState(true);
   const [directDrivingAlerts, setDirectDrivingAlerts] = useState(true);
+
+  useEffect(() => {
+    AsyncStorage.getItem('@safefamily_chat_settings')
+      .then((raw) => {
+        if (!raw) return;
+        const s = JSON.parse(raw);
+        if (s.groupMute !== undefined) setGroupMute(Boolean(s.groupMute));
+        if (s.groupSosOverride !== undefined) setGroupSosOverride(Boolean(s.groupSosOverride));
+        if (s.groupDrivingAlerts !== undefined) setGroupDrivingAlerts(Boolean(s.groupDrivingAlerts));
+        if (s.groupLiveLocation !== undefined) setGroupLiveLocation(Boolean(s.groupLiveLocation));
+        if (s.directMute !== undefined) setDirectMute(Boolean(s.directMute));
+        if (s.directSosOverride !== undefined) setDirectSosOverride(Boolean(s.directSosOverride));
+        if (s.directCheckInAlerts !== undefined) setDirectCheckInAlerts(Boolean(s.directCheckInAlerts));
+        if (s.directDrivingAlerts !== undefined) setDirectDrivingAlerts(Boolean(s.directDrivingAlerts));
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    AsyncStorage.setItem(
+      '@safefamily_chat_settings',
+      JSON.stringify({
+        groupMute,
+        groupSosOverride,
+        groupDrivingAlerts,
+        groupLiveLocation,
+        directMute,
+        directSosOverride,
+        directCheckInAlerts,
+        directDrivingAlerts,
+      })
+    ).catch(() => {});
+  }, [
+    groupMute,
+    groupSosOverride,
+    groupDrivingAlerts,
+    groupLiveLocation,
+    directMute,
+    directSosOverride,
+    directCheckInAlerts,
+    directDrivingAlerts,
+  ]);
 
   const chatScrollRef = useRef<ScrollView | null>(null);
 
@@ -311,8 +388,9 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
         {
           text: 'Clear',
           style: 'destructive',
-          onPress: () => {
+          onPress: async () => {
             if (!activeChatId) return;
+            await clearLiveMessages(activeChatId).catch(() => {});
             setChats((prev) =>
               prev.map((c) =>
                 c.id === activeChatId ? { ...c, messages: [] } : c
@@ -368,90 +446,18 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
     setInputText('');
 
     const targetChat = chats.find((c) => c.id === activeChatId);
+    const threadId = targetChat?.isGroup ? 'group' : (targetChat?.id || 'group');
+    const recipientId = targetChat?.isGroup ? undefined : targetChat?.id.replace(/^dm_/, '');
 
-    if (targetChat?.isGroup) {
-      // Send directly to live Circle Firestore, Cloud Storage & Server
-      try {
-        await sendLiveMessage(msg || (imageUrl ? '📷 Photo' : ''), imageUrl);
-      } catch (err) {
-        console.log('Live message error:', err);
-      }
-      setTimeout(() => {
-        chatScrollRef.current?.scrollToEnd({ animated: true });
-      }, 100);
-      return;
+    // Persist both Group and 1-on-1 messages to live Firestore & Unified Server
+    try {
+      await sendLiveMessage(msg || (imageUrl ? '📷 Photo' : ''), imageUrl, threadId, recipientId);
+    } catch (err) {
+      console.log('Live message error:', err);
     }
-
-    const newMsg: ChatMessage = {
-      id: `msg-${Date.now()}`,
-      senderId: 'me',
-      senderName: 'YOU',
-      senderInitial: 'YOU',
-      avatarColor: '#2F5FD0',
-      text: msg || (imageUrl ? '📷 Photo' : ''),
-      imageUrl,
-      timestamp: 'Just now',
-      isMe: true,
-    };
-
-    setChats((prev) =>
-      prev.map((c) =>
-        c.id === activeChatId
-          ? { ...c, messages: [...c.messages, newMsg] }
-          : c
-      )
-    );
-
     setTimeout(() => {
       chatScrollRef.current?.scrollToEnd({ animated: true });
     }, 100);
-
-    // Realistic auto-reply simulation for 1-on-1 member chat
-    if (targetChat) {
-      setTimeout(() => {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        let replyText = 'Got it! See you soon 😊';
-        let replyName = targetChat.name;
-        let replyInitial = targetChat.initial;
-        let replyColor = targetChat.avatarColor;
-
-        if (targetChat.isGroup) {
-          replyName = 'Maya';
-          replyInitial = 'M';
-          replyColor = '#2F5FD0';
-          replyText = 'Sounds good everyone! See you at home ❤️';
-        } else if (targetChat.id === 'chat-maya') {
-          replyText = 'Thanks mom! Love you ❤️';
-        } else if (targetChat.id === 'chat-sam') {
-          replyText = 'Will do, see you later!';
-        } else if (targetChat.id === 'chat-dad') {
-          replyText = 'Will do, picking it up now!';
-        }
-
-        const autoReply: ChatMessage = {
-          id: `reply-${Date.now()}`,
-          senderId: targetChat.id,
-          senderName: replyName,
-          senderInitial: replyInitial,
-          avatarColor: replyColor,
-          text: replyText,
-          timestamp: 'Just now',
-          isMe: false,
-        };
-
-        setChats((prev) =>
-          prev.map((c) =>
-            c.id === activeChatId
-              ? { ...c, messages: [...c.messages, autoReply] }
-              : c
-          )
-        );
-
-        setTimeout(() => {
-          chatScrollRef.current?.scrollToEnd({ animated: true });
-        }, 120);
-      }, 1200);
-    }
   };
 
   const totalUnreadChatCount = chats.reduce((acc, c) => acc + c.unreadCount, 0);
@@ -589,7 +595,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
                       </Text>
                     </View>
 
-                    <Text style={styles.groupMetaText}>4 Circle Members · Active</Text>
+                    <Text style={styles.groupMetaText}>{members.length + 1} Circle Members · Active</Text>
                   </View>
 
                   {chat.unreadCount > 0 && (

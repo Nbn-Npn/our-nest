@@ -14,7 +14,7 @@ import { useGuardian } from '../../context/GuardianContext';
 import { CloudAlert } from '../../core/firebase';
 
 export const AlertsScreen: React.FC = React.memo(() => {
-  const { alerts, dismissAlert } = useGuardian();
+  const { alerts, dismissAlert, members } = useGuardian();
 
   const renderIcon = (type: CloudAlert['type'], strokeColor: string) => {
     switch (type) {
@@ -165,10 +165,24 @@ export const AlertsScreen: React.FC = React.memo(() => {
 
   const handleAction = (item: CloudAlert) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    if (item.actionLabel?.toLowerCase().includes('call') || item.type === 'sos') {
+    const targetMember = members.find(
+      (m) =>
+        (item.userId && m.user_id === item.userId) ||
+        (item.userName && m.name.toLowerCase() === item.userName.toLowerCase())
+    );
+    const phone = targetMember?.phone_number?.trim();
+
+    if (item.type === 'sos') {
       Linking.openURL('tel:911');
+    } else if (item.actionLabel?.toLowerCase().includes('call')) {
+      if (phone) {
+        Linking.openURL(`tel:${phone}`);
+      } else {
+        Linking.openURL(`sms:?body=Hey ${item.userName || 'there'}, checking in on you with SafeFamily.`);
+      }
     } else if (item.userName) {
-      Linking.openURL(`sms:?body=Hey ${item.userName}, checking in on you with SafeFamily.`);
+      const target = phone ? `sms:${phone}` : 'sms:';
+      Linking.openURL(`${target}?body=Hey ${item.userName}, checking in on you with SafeFamily.`);
     } else {
       Linking.openURL('sms:?body=Checking in with you.');
     }
@@ -206,7 +220,7 @@ export const AlertsScreen: React.FC = React.memo(() => {
 
           <View style={styles.cardMetaRight}>
             <Text style={styles.cardTime}>
-              {formatAlertTime(item.timestamp, item.time)}
+              {formatAlertTime(getAlertTimestamp(item), item.time)}
             </Text>
             <TouchableOpacity
               style={styles.dismissBtn}
@@ -242,8 +256,18 @@ export const AlertsScreen: React.FC = React.memo(() => {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
 
-  const todayAlerts = alerts.filter((a) => (a.timestamp || 0) >= startOfToday);
-  const earlierAlerts = alerts.filter((a) => (a.timestamp || 0) < startOfToday);
+  const getAlertTimestamp = (a: CloudAlert): number => {
+    if (typeof a.timestamp === 'number' && Number.isFinite(a.timestamp)) return a.timestamp;
+    const rawCreated = (a as any).createdAt;
+    if (rawCreated) {
+      const parsed = new Date(rawCreated).getTime();
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return Date.now();
+  };
+
+  const todayAlerts = alerts.filter((a) => getAlertTimestamp(a) >= startOfToday);
+  const earlierAlerts = alerts.filter((a) => getAlertTimestamp(a) < startOfToday);
 
   return (
     <View style={styles.container}>

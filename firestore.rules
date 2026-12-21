@@ -61,10 +61,12 @@ rules_version = '2';
 //      - ghostMode: bool (optional)
 //      - ghostDiameterMeters: number (optional, 0-50000)
 //      - batteryPct: number (optional, 0-100)
+//      - battery: number (optional, 0-100)
 //      - isCharging: bool (optional)
 //      - wifiSsid: string (optional, max 100 chars)
 //      - statusText: string (optional, max 100 chars)
 //      - status: string (optional, max 50 chars)
+//      - privacyMode: string (optional, max 30 chars, e.g. 'exact', 'zone_only', 'fuzzy')
 //      - avatar_url / avatarUrl: string (optional, max 500 chars)
 //      - avatar_initial / avatarInitial: string (optional, max 10 chars)
 //      - color: string (optional, max 30 chars)
@@ -72,6 +74,7 @@ rules_version = '2';
 //      - diagnostic_alert: string (optional, max 200 chars)
 //      - last_location: map (optional, max 25 keys)
 //      - lastSeen: timestamp (optional)
+//      - joinedAt: timestamp or number (optional)
 //      - createdAt: timestamp (optional, immutable)
 //      - updatedAt: timestamp (optional)
 //
@@ -85,6 +88,7 @@ rules_version = '2';
 //      - longitude: number (required, -180.0 to 180.0)
 //      - radiusMeters / radius_meters: number (optional, 0-100000)
 //      - color: string (optional, max 30 chars)
+//      - icon: string (optional, max 20 chars)
 //      - isActive / is_active: bool (optional)
 //      - notifyOnEntry: bool (optional)
 //      - notifyOnExit: bool (optional)
@@ -101,7 +105,11 @@ rules_version = '2';
 //      - id / device_id: string (optional, max 128 chars)
 //      - circleId / circle_id: string (optional, max 128 chars)
 //      - userId / user_id: string (optional, max 128 chars)
-//      - timestamp_epoch_ms: number (optional)
+//      - userName: string (optional, max 100 chars)
+//      - role: string (optional, max 50 chars)
+//      - avatarUrl: string (optional, max 500 chars, null allowed)
+//      - avatarColor: string (optional, max 30 chars)
+//      - timestamp / timestamp_epoch_ms: number (optional)
 //      - latitude: number (required, -90.0 to 90.0)
 //      - longitude: number (required, -180.0 to 180.0)
 //      - altitude / altitude_meters: number (optional)
@@ -113,7 +121,8 @@ rules_version = '2';
 //      - h3_res10_index: string (optional, max 50 chars)
 //      - statusText: string (optional, max 100 chars)
 //      - isGhost: bool (optional)
-//      - ghostRadiusMeters: number (optional, >= 0)
+//      - ghostRadiusMeters: number (optional, 0-50000)
+//      - privacyMode: string (optional, max 30 chars, e.g. 'exact', 'zone_only', 'fuzzy')
 //      - recordedAt: timestamp (optional)
 //      - updatedAt: timestamp (optional)
 //
@@ -149,6 +158,7 @@ rules_version = '2';
 //      - iconBg: string (optional, max 50 chars)
 //      - iconStroke: string (optional, max 50 chars)
 //      - actionLabel: string (optional, max 100 chars)
+//      - dismissed: bool (optional)
 //      - createdAt: timestamp (optional, immutable)
 //      - updatedAt: timestamp (optional)
 //
@@ -176,6 +186,8 @@ rules_version = '2';
 //    Fields:
 //      - id: string (optional, max 128 chars)
 //      - circleId: string (optional, max 128 chars)
+//      - threadId: string (optional, max 128 chars)
+//      - recipientId: string (optional, max 128 chars, null allowed)
 //      - senderId: string (optional, max 128 chars)
 //      - senderName: string (optional, max 100 chars)
 //      - senderRole: string (optional, max 50 chars)
@@ -205,6 +217,106 @@ rules_version = '2';
 //      - phoneUsageMin: number (optional, >= 0)
 //      - safetyScore: number (optional, 0-100)
 //      - createdAt: timestamp or string or number (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 11. Collection: inviteCodes
+//    Path: /inviteCodes/{inviteCode}
+//    Access: Exact get lookup only (no list/enumeration)
+//    Fields:
+//      - circleId: string (required, 1-128 chars, immutable)
+//      - name: string (optional, max 100 chars)
+//      - inviteCode: string (required, 1-30 chars, matches doc ID, immutable)
+//      - createdById: string (required, 1-128 chars, immutable)
+//      - createdAt: timestamp (optional, immutable)
+//
+// 12. Subcollection: circle hub state
+//    Path: /circles/{circleId}/hub/{docId}
+//    Fields:
+//      - lists: list (optional, max 500 items)
+//      - calendar: list (optional, max 500 items)
+//      - budget: map (optional, max 20 keys; monthlyLimit >= 0, transactions list max 1000)
+//      - documents: list (optional, max 500 items)
+//      - documentFolders: list (optional, max 50 items)
+//      - specialDays: list (optional, max 500 items)
+//      - meals: map (optional, max 31 keys)
+//      - timetable: list (optional, max 500 items)
+//      - recipes: list (optional, max 500 items)
+//      - gallery: list (optional, max 500 items)
+//      - galleryAlbums: list (optional, max 50 items)
+//      - notes: list (optional, max 200 items)
+//      - tasks: list (optional, max 500 items)
+//      - kidAppControls: list (optional, max 100 items)
+//      - iceCards: list (optional, max 50 items)
+//      - updatedAt: timestamp (optional)
+//      - updatedBy: string (optional, max 128 chars)
+//
+// 13. Subcollection: paired circle devices
+//    Path: /circles/{circleId}/devices/{deviceId}
+//    Fields:
+//      - id: string (optional, max 128 chars, immutable)
+//      - circleId: string (optional, max 128 chars, immutable)
+//      - name: string (required, 1-100 chars)
+//      - type: string (required, enum: WATCH | TAG | OBD | TRACKER)
+//      - assignedTo: string (optional, max 128 chars, null allowed)
+//      - battery: number (optional, 0-100)
+//      - status: string (optional, max 50 chars)
+//      - lastSync: timestamp or number or string (optional, max 50 chars if string)
+//      - healthSummary: string (optional, max 200 chars, null allowed)
+//      - fallDetected: bool (optional)
+//      - createdAt: timestamp (optional, immutable)
+//      - updatedAt: timestamp (optional)
+//
+// 14. Subcollection: walk-home / transit safety timers
+//    Path: /circles/{circleId}/safetyTimers/{timerId}
+//    Fields:
+//      - id: string (optional, max 128 chars, immutable)
+//      - circleId: string (optional, max 128 chars, immutable)
+//      - userId: string (optional, max 128 chars, immutable)
+//      - userName: string (required, 1-100 chars)
+//      - destinationName: string (required, 1-150 chars)
+//      - destLat: number (optional, -90.0 to 90.0, null allowed)
+//      - destLng: number (optional, -180.0 to 180.0, null allowed)
+//      - durationMin: number (optional, 1-720)
+//      - safePin: string (optional, max 20 chars, null allowed)
+//      - status: string (optional, enum: ACTIVE | CHECK_IN_PENDING | ESCALATED | COMPLETED | CANCELLED)
+//      - startedAt: timestamp or number or string (optional, max 50 chars if string)
+//      - expiresAt: timestamp or number or string (optional, max 50 chars if string)
+//      - lastMoveAt: timestamp or number or string (optional, max 50 chars if string)
+//      - completedAt: timestamp or number or string (optional, max 50 chars if string, null allowed)
+//      - updatedAt: timestamp (optional)
+//
+// 15. Subcollection: elderly care daily check-ins
+//    Path: /circles/{circleId}/elderlyCheckIns/{checkInId}
+//    Fields:
+//      - id: string (optional, max 128 chars, immutable)
+//      - circleId: string (optional, max 128 chars, immutable)
+//      - memberUserId: string (required, 1-128 chars, immutable)
+//      - memberName: string (required, 1-100 chars)
+//      - enabled: bool (optional)
+//      - cutoffHour: number (optional, 0-23)
+//      - cutoffMinute: number (optional, 0-59)
+//      - graceMinutes: number (optional, 0-240)
+//      - lastCheckInAt: timestamp or number or string (optional, max 50 chars if string, null allowed)
+//      - lastActivitySource: string (optional, max 50 chars)
+//      - status: string (optional, enum: OK | NUDGE_SENT | OVERDUE)
+//      - caregiverName: string (optional, max 100 chars, null allowed)
+//      - updatedAt: timestamp (optional)
+//
+// 16. Subcollection: neighborhood safety & weather hazards
+//    Path: /circles/{circleId}/hazards/{hazardId}
+//    Fields:
+//      - id: string (optional, max 128 chars, immutable)
+//      - circleId: string (optional, max 128 chars, immutable)
+//      - title: string (required, 1-150 chars)
+//      - category: string (optional, enum: WEATHER | TRAFFIC | CRIME | FLOOD | FIRE)
+//      - severity: string (optional, enum: INFO | WARNING | CRITICAL)
+//      - latitude: number (required, -90.0 to 90.0)
+//      - longitude: number (required, -180.0 to 180.0)
+//      - radiusMeters: number (optional, 0-100000)
+//      - description: string (optional, max 1000 chars)
+//      - reportedBy: string (optional, max 100 chars)
+//      - expiresAt: timestamp or number or string (optional, max 50 chars if string)
+//      - createdAt: timestamp (optional, immutable)
 //      - updatedAt: timestamp (optional)
 //
 // ===============================================================
@@ -265,6 +377,28 @@ service cloud.firestore {
            request.auth.uid in getCircleData(circleId).memberIds)
         ))
       );
+    }
+
+    // Check if an authenticated user is only appending their own UID to circle memberIds
+    function isSelfJoiningMemberIds(circleId) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt']) &&
+        'memberIds' in request.resource.data &&
+        request.resource.data.memberIds is list &&
+        request.auth.uid in request.resource.data.memberIds &&
+        (
+          (
+            !('memberIds' in resource.data) &&
+            request.resource.data.memberIds.size() == 1
+          ) ||
+          (
+            'memberIds' in resource.data &&
+            resource.data.memberIds is list &&
+            !(request.auth.uid in resource.data.memberIds) &&
+            request.resource.data.memberIds.hasAll(resource.data.memberIds) &&
+            request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+          )
+        ) &&
+        existsAfter(/databases/$(database)/documents/circles/$(circleId)/members/$(request.auth.uid));
     }
 
     // ===============================================================
@@ -333,11 +467,11 @@ service cloud.firestore {
       let allowedKeys = [
         'id', 'circleId', 'userId', 'user_id', 'device_id', 'name',
         'email', 'phone_number', 'phoneNumber', 'role', 'isOrganizer',
-        'ghostMode', 'ghostDiameterMeters', 'batteryPct', 'isCharging',
-        'wifiSsid', 'statusText', 'status', 'avatar_url', 'avatarUrl',
+        'ghostMode', 'ghostDiameterMeters', 'batteryPct', 'battery', 'isCharging',
+        'wifiSsid', 'statusText', 'status', 'privacyMode', 'avatar_url', 'avatarUrl',
         'avatar_initial', 'avatarInitial', 'color', 'location_name',
         'locationName', 'diagnostic_alert', 'last_location', 'lastSeen',
-        'createdAt', 'updatedAt'
+        'joinedAt', 'createdAt', 'updatedAt'
       ];
 
       return data.keys().hasOnly(allowedKeys) &&
@@ -355,10 +489,12 @@ service cloud.firestore {
         (!('ghostMode' in data) || data.ghostMode is bool) &&
         (!('ghostDiameterMeters' in data) || (data.ghostDiameterMeters is number && data.ghostDiameterMeters >= 0 && data.ghostDiameterMeters <= 50000)) &&
         (!('batteryPct' in data) || (data.batteryPct is number && data.batteryPct >= 0 && data.batteryPct <= 100)) &&
+        (!('battery' in data) || (data.battery is number && data.battery >= 0 && data.battery <= 100)) &&
         (!('isCharging' in data) || data.isCharging is bool) &&
         (!('wifiSsid' in data) || (data.wifiSsid is string && data.wifiSsid.size() <= 100)) &&
         (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 100)) &&
         (!('status' in data) || (data.status is string && data.status.size() <= 50)) &&
+        (!('privacyMode' in data) || (data.privacyMode is string && data.privacyMode.size() <= 30)) &&
         (!('avatar_url' in data) || (data.avatar_url is string && data.avatar_url.size() <= 500)) &&
         (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
         (!('avatar_initial' in data) || (data.avatar_initial is string && data.avatar_initial.size() <= 10)) &&
@@ -369,6 +505,7 @@ service cloud.firestore {
         (!('diagnostic_alert' in data) || (data.diagnostic_alert is string && data.diagnostic_alert.size() <= 200)) &&
         (!('last_location' in data) || (data.last_location is map && data.last_location.size() <= 25)) &&
         (!('lastSeen' in data) || data.lastSeen is timestamp) &&
+        (!('joinedAt' in data) || (data.joinedAt is timestamp || data.joinedAt is number)) &&
         (!('createdAt' in data) || data.createdAt is timestamp) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -378,7 +515,7 @@ service cloud.firestore {
       let allowedKeys = [
         'id', 'geofence_id', 'circleId', 'circle_id', 'name',
         'latitude', 'longitude', 'radiusMeters', 'radius_meters',
-        'color', 'isActive', 'is_active', 'notifyOnEntry', 'notifyOnExit',
+        'color', 'icon', 'isActive', 'is_active', 'notifyOnEntry', 'notifyOnExit',
         'type', 'coordinates', 'h3_cells', 'center', 'createdAt', 'updatedAt'
       ];
 
@@ -393,6 +530,7 @@ service cloud.firestore {
         (!('radiusMeters' in data) || (data.radiusMeters is number && data.radiusMeters >= 0 && data.radiusMeters <= 100000)) &&
         (!('radius_meters' in data) || (data.radius_meters is number && data.radius_meters >= 0 && data.radius_meters <= 100000)) &&
         (!('color' in data) || (data.color is string && data.color.size() <= 30)) &&
+        (!('icon' in data) || (data.icon is string && data.icon.size() <= 20)) &&
         (!('isActive' in data) || data.isActive is bool) &&
         (!('is_active' in data) || data.is_active is bool) &&
         (!('notifyOnEntry' in data) || data.notifyOnEntry is bool) &&
@@ -409,11 +547,12 @@ service cloud.firestore {
     function isValidLocation(data) {
       let allowedKeys = [
         'id', 'device_id', 'circle_id', 'circleId', 'user_id', 'userId',
-        'timestamp_epoch_ms', 'latitude', 'longitude', 'altitude_meters',
+        'userName', 'role', 'avatarUrl', 'avatarColor',
+        'timestamp_epoch_ms', 'timestamp', 'latitude', 'longitude', 'altitude_meters',
         'altitude', 'horizontal_accuracy_meters', 'accuracy', 'speed_mps',
         'speedMps', 'speed', 'heading_degrees', 'heading', 'battery_percentage',
         'batteryPct', 'battery', 'motion_state', 'motionState',
-        'h3_res10_index', 'statusText', 'isGhost', 'ghostRadiusMeters',
+        'h3_res10_index', 'statusText', 'isGhost', 'ghostRadiusMeters', 'privacyMode',
         'recordedAt', 'updatedAt'
       ];
 
@@ -426,7 +565,12 @@ service cloud.firestore {
         (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
         (!('user_id' in data) || (data.user_id is string && data.user_id.size() <= 128)) &&
         (!('userId' in data) || (data.userId is string && data.userId.size() <= 128)) &&
+        (!('userName' in data) || (data.userName is string && data.userName.size() <= 100)) &&
+        (!('role' in data) || (data.role is string && data.role.size() <= 50)) &&
+        (!('avatarUrl' in data) || data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+        (!('avatarColor' in data) || (data.avatarColor is string && data.avatarColor.size() <= 30)) &&
         (!('timestamp_epoch_ms' in data) || data.timestamp_epoch_ms is number) &&
+        (!('timestamp' in data) || data.timestamp is number) &&
         (!('altitude_meters' in data) || data.altitude_meters is number) &&
         (!('altitude' in data) || data.altitude is number) &&
         (!('horizontal_accuracy_meters' in data) || (data.horizontal_accuracy_meters is number && data.horizontal_accuracy_meters >= 0)) &&
@@ -444,7 +588,8 @@ service cloud.firestore {
         (!('h3_res10_index' in data) || (data.h3_res10_index is string && data.h3_res10_index.size() <= 50)) &&
         (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 100)) &&
         (!('isGhost' in data) || data.isGhost is bool) &&
-        (!('ghostRadiusMeters' in data) || (data.ghostRadiusMeters is number && data.ghostRadiusMeters >= 0)) &&
+        (!('ghostRadiusMeters' in data) || (data.ghostRadiusMeters is number && data.ghostRadiusMeters >= 0 && data.ghostRadiusMeters <= 50000)) &&
+        (!('privacyMode' in data) || (data.privacyMode is string && data.privacyMode.size() <= 30)) &&
         (!('recordedAt' in data) || data.recordedAt is timestamp) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -478,7 +623,7 @@ service cloud.firestore {
       let allowedKeys = [
         'id', 'circleId', 'userId', 'userName', 'type', 'title',
         'subtitle', 'time', 'timestamp', 'iconBg', 'iconStroke',
-        'actionLabel', 'createdAt', 'updatedAt'
+        'actionLabel', 'dismissed', 'createdAt', 'updatedAt'
       ];
 
       return data.keys().hasOnly(allowedKeys) &&
@@ -494,6 +639,7 @@ service cloud.firestore {
         (!('iconBg' in data) || (data.iconBg is string && data.iconBg.size() <= 50)) &&
         (!('iconStroke' in data) || (data.iconStroke is string && data.iconStroke.size() <= 50)) &&
         (!('actionLabel' in data) || (data.actionLabel is string && data.actionLabel.size() <= 100)) &&
+        (!('dismissed' in data) || data.dismissed is bool) &&
         (!('createdAt' in data) || data.createdAt is timestamp) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -527,14 +673,16 @@ service cloud.firestore {
     // Domain Validator: Circle Chat Message Document (/circles/{circleId}/messages/{messageId})
     function isValidChatMessage(data) {
       let allowedKeys = [
-        'id', 'circleId', 'senderId', 'senderName', 'senderRole',
-        'text', 'imageUrl', 'avatarColor', 'avatarInitial',
+        'id', 'circleId', 'threadId', 'recipientId', 'senderId', 'senderName',
+        'senderRole', 'text', 'imageUrl', 'avatarColor', 'avatarInitial',
         'timestamp', 'createdAt', 'updatedAt'
       ];
 
       return data.keys().hasOnly(allowedKeys) &&
         (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
         (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('threadId' in data) || (data.threadId is string && data.threadId.size() <= 128)) &&
+        (!('recipientId' in data) || data.recipientId == null || (data.recipientId is string && data.recipientId.size() <= 128)) &&
         (!('senderId' in data) || (data.senderId is string && data.senderId.size() <= 128)) &&
         (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 100)) &&
         (!('senderRole' in data) || (data.senderRole is string && data.senderRole.size() <= 50)) &&
@@ -579,6 +727,152 @@ service cloud.firestore {
         (!('phoneUsageMin' in data) || (data.phoneUsageMin is number && data.phoneUsageMin >= 0)) &&
         (!('safetyScore' in data) || (data.safetyScore is number && data.safetyScore >= 0 && data.safetyScore <= 100)) &&
         (!('createdAt' in data) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 50) || data.createdAt is number) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Invite Code Lookup Document (/inviteCodes/{inviteCode})
+    function isValidInviteCode(data, inviteCode) {
+      let allowedKeys = [
+        'circleId', 'name', 'inviteCode', 'createdById', 'createdAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.circleId is string && data.circleId.size() > 0 && data.circleId.size() <= 128 &&
+        data.inviteCode is string && data.inviteCode.size() > 0 && data.inviteCode.size() <= 30 &&
+        data.inviteCode == inviteCode &&
+        data.createdById is string && data.createdById.size() > 0 && data.createdById.size() <= 128 &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 100)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp);
+    }
+
+    // Domain Validator: Family Hub State Document (/circles/{circleId}/hub/{docId})
+    function isValidHubDoc(data) {
+      let allowedKeys = [
+        'lists', 'calendar', 'budget', 'documents', 'documentFolders',
+        'specialDays', 'meals', 'timetable', 'recipes', 'gallery',
+        'galleryAlbums', 'notes', 'tasks', 'kidAppControls', 'iceCards',
+        'updatedAt', 'updatedBy'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        (!('lists' in data) || (data.lists is list && data.lists.size() <= 500)) &&
+        (!('calendar' in data) || (data.calendar is list && data.calendar.size() <= 500)) &&
+        (!('budget' in data) || (
+          data.budget is map &&
+          data.budget.size() <= 20 &&
+          (!('monthlyLimit' in data.budget) || (data.budget.monthlyLimit is number && data.budget.monthlyLimit >= 0)) &&
+          (!('transactions' in data.budget) || (data.budget.transactions is list && data.budget.transactions.size() <= 1000))
+        )) &&
+        (!('documents' in data) || (data.documents is list && data.documents.size() <= 500)) &&
+        (!('documentFolders' in data) || (data.documentFolders is list && data.documentFolders.size() <= 50)) &&
+        (!('specialDays' in data) || (data.specialDays is list && data.specialDays.size() <= 500)) &&
+        (!('meals' in data) || (data.meals is map && data.meals.size() <= 31)) &&
+        (!('timetable' in data) || (data.timetable is list && data.timetable.size() <= 500)) &&
+        (!('recipes' in data) || (data.recipes is list && data.recipes.size() <= 500)) &&
+        (!('gallery' in data) || (data.gallery is list && data.gallery.size() <= 500)) &&
+        (!('galleryAlbums' in data) || (data.galleryAlbums is list && data.galleryAlbums.size() <= 50)) &&
+        (!('notes' in data) || (data.notes is list && data.notes.size() <= 200)) &&
+        (!('tasks' in data) || (data.tasks is list && data.tasks.size() <= 500)) &&
+        (!('kidAppControls' in data) || (data.kidAppControls is list && data.kidAppControls.size() <= 100)) &&
+        (!('iceCards' in data) || (data.iceCards is list && data.iceCards.size() <= 50)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));
+    }
+
+    // Domain Validator: Paired Circle Device Document (/circles/{circleId}/devices/{deviceId})
+    function isValidCircleDevice(data) {
+      let allowedKeys = [
+        'id', 'circleId', 'name', 'type', 'assignedTo',
+        'battery', 'status', 'lastSync', 'healthSummary', 'fallDetected',
+        'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+        data.type in ['WATCH', 'TAG', 'OBD', 'TRACKER'] &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('assignedTo' in data) || data.assignedTo == null || (data.assignedTo is string && data.assignedTo.size() <= 128)) &&
+        (!('battery' in data) || (data.battery is number && data.battery >= 0 && data.battery <= 100)) &&
+        (!('status' in data) || (data.status is string && data.status.size() <= 50)) &&
+        (!('lastSync' in data) || data.lastSync is timestamp || data.lastSync is number || (data.lastSync is string && data.lastSync.size() <= 50)) &&
+        (!('healthSummary' in data) || data.healthSummary == null || (data.healthSummary is string && data.healthSummary.size() <= 200)) &&
+        (!('fallDetected' in data) || data.fallDetected is bool) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Safety Timer Document (/circles/{circleId}/safetyTimers/{timerId})
+    function isValidSafetyTimer(data) {
+      let allowedKeys = [
+        'id', 'circleId', 'userId', 'userName', 'destinationName',
+        'destLat', 'destLng', 'durationMin', 'safePin', 'status',
+        'startedAt', 'expiresAt', 'lastMoveAt', 'completedAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.userName is string && data.userName.size() > 0 && data.userName.size() <= 100 &&
+        data.destinationName is string && data.destinationName.size() > 0 && data.destinationName.size() <= 150 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('userId' in data) || (data.userId is string && data.userId.size() <= 128)) &&
+        (!('destLat' in data) || data.destLat == null || (data.destLat is number && data.destLat >= -90.0 && data.destLat <= 90.0)) &&
+        (!('destLng' in data) || data.destLng == null || (data.destLng is number && data.destLng >= -180.0 && data.destLng <= 180.0)) &&
+        (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 720)) &&
+        (!('safePin' in data) || data.safePin == null || (data.safePin is string && data.safePin.size() <= 20)) &&
+        (!('status' in data) || data.status in ['ACTIVE', 'CHECK_IN_PENDING', 'ESCALATED', 'COMPLETED', 'CANCELLED']) &&
+        (!('startedAt' in data) || data.startedAt is timestamp || data.startedAt is number || (data.startedAt is string && data.startedAt.size() <= 50)) &&
+        (!('expiresAt' in data) || data.expiresAt is timestamp || data.expiresAt is number || (data.expiresAt is string && data.expiresAt.size() <= 50)) &&
+        (!('lastMoveAt' in data) || data.lastMoveAt is timestamp || data.lastMoveAt is number || (data.lastMoveAt is string && data.lastMoveAt.size() <= 50)) &&
+        (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp || data.completedAt is number || (data.completedAt is string && data.completedAt.size() <= 50)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Elderly Check-In Document (/circles/{circleId}/elderlyCheckIns/{checkInId})
+    function isValidElderlyCheckIn(data) {
+      let allowedKeys = [
+        'id', 'circleId', 'memberUserId', 'memberName', 'enabled',
+        'cutoffHour', 'cutoffMinute', 'graceMinutes', 'lastCheckInAt',
+        'lastActivitySource', 'status', 'caregiverName', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.memberUserId is string && data.memberUserId.size() > 0 && data.memberUserId.size() <= 128 &&
+        data.memberName is string && data.memberName.size() > 0 && data.memberName.size() <= 100 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('enabled' in data) || data.enabled is bool) &&
+        (!('cutoffHour' in data) || (data.cutoffHour is number && data.cutoffHour >= 0 && data.cutoffHour <= 23)) &&
+        (!('cutoffMinute' in data) || (data.cutoffMinute is number && data.cutoffMinute >= 0 && data.cutoffMinute <= 59)) &&
+        (!('graceMinutes' in data) || (data.graceMinutes is number && data.graceMinutes >= 0 && data.graceMinutes <= 240)) &&
+        (!('lastCheckInAt' in data) || data.lastCheckInAt == null || data.lastCheckInAt is timestamp || data.lastCheckInAt is number || (data.lastCheckInAt is string && data.lastCheckInAt.size() <= 50)) &&
+        (!('lastActivitySource' in data) || (data.lastActivitySource is string && data.lastActivitySource.size() <= 50)) &&
+        (!('status' in data) || data.status in ['OK', 'NUDGE_SENT', 'OVERDUE']) &&
+        (!('caregiverName' in data) || data.caregiverName == null || (data.caregiverName is string && data.caregiverName.size() <= 100)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Safety Hazard Document (/circles/{circleId}/hazards/{hazardId})
+    function isValidHazard(data) {
+      let allowedKeys = [
+        'id', 'circleId', 'title', 'category', 'severity',
+        'latitude', 'longitude', 'radiusMeters', 'description',
+        'reportedBy', 'expiresAt', 'createdAt', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 150 &&
+        data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+        data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+        (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+        (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
+        (!('category' in data) || data.category in ['WEATHER', 'TRAFFIC', 'CRIME', 'FLOOD', 'FIRE']) &&
+        (!('severity' in data) || data.severity in ['INFO', 'WARNING', 'CRITICAL']) &&
+        (!('radiusMeters' in data) || (data.radiusMeters is number && data.radiusMeters >= 0 && data.radiusMeters <= 100000)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+        (!('reportedBy' in data) || (data.reportedBy is string && data.reportedBy.size() <= 100)) &&
+        (!('expiresAt' in data) || data.expiresAt is timestamp || data.expiresAt is number || (data.expiresAt is string && data.expiresAt.size() <= 50)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
@@ -640,13 +934,14 @@ service cloud.firestore {
         request.resource.data.createdById == request.auth.uid &&
         isValidCircle(request.resource.data);
 
-      // Update: Circle creator or designated organizers, with schema validation & immutable creator
-      allow update: if isAuthenticated() && (
-          request.auth.uid == resource.data.createdById ||
-          ('organizerIds' in resource.data && resource.data.organizerIds is list && request.auth.uid in resource.data.organizerIds)
-        ) &&
+      // Update: Circle creator/designated organizers, OR authenticated user only appending their own UID to memberIds
+      allow update: if isAuthenticated() &&
         isValidCircle(request.resource.data) &&
-        areImmutableFieldsUnchanged(['id', 'createdById', 'createdAt']);
+        areImmutableFieldsUnchanged(['id', 'createdById', 'createdAt']) && (
+          request.auth.uid == resource.data.createdById ||
+          ('organizerIds' in resource.data && resource.data.organizerIds is list && request.auth.uid in resource.data.organizerIds) ||
+          isSelfJoiningMemberIds(circleId)
+        );
 
       // Delete: Circle creator or designated organizers
       allow delete: if isAuthenticated() && (
@@ -836,6 +1131,131 @@ service cloud.firestore {
           isValidDrivingTrip(request.resource.data) &&
           areImmutableFieldsUnchanged(['id', 'circleId', 'createdAt']);
       }
+
+      // =============================================================
+      // Subcollection 12: Family Hub State
+      // Path: /circles/{circleId}/hub/{docId}
+      // =============================================================
+      match /hub/{docId} {
+        // Read: Verified circle members only
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create / Update: Verified circle members with validated schema
+        allow create, update: if isMemberOfCircle(circleId) &&
+          isValidHubDoc(request.resource.data);
+
+        // Delete: Circle creator only
+        allow delete: if isCircleCreator(circleId);
+      }
+
+      // =============================================================
+      // Subcollection 13: Paired Circle Devices
+      // Path: /circles/{circleId}/devices/{deviceId}
+      // =============================================================
+      match /devices/{deviceId} {
+        // Read: Verified circle members only
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Verified circle member with validated payload
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidCircleDevice(request.resource.data);
+
+        // Update: Verified circle member with validated payload & immutable fields
+        allow update: if isMemberOfCircle(circleId) &&
+          isValidCircleDevice(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'circleId', 'createdAt']);
+
+        // Delete: Verified circle member
+        allow delete: if isMemberOfCircle(circleId);
+      }
+
+      // =============================================================
+      // Subcollection 14: Walk-Home / Transit Safety Timers
+      // Path: /circles/{circleId}/safetyTimers/{timerId}
+      // =============================================================
+      match /safetyTimers/{timerId} {
+        // Read: Verified circle members only
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Verified circle member with valid payload
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidSafetyTimer(request.resource.data);
+
+        // Update: Verified circle member with valid payload & immutable fields
+        allow update: if isMemberOfCircle(circleId) &&
+          isValidSafetyTimer(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'circleId', 'userId']);
+
+        // Delete: Verified circle member
+        allow delete: if isMemberOfCircle(circleId);
+      }
+
+      // =============================================================
+      // Subcollection 15: Elderly Care Daily Check-Ins
+      // Path: /circles/{circleId}/elderlyCheckIns/{checkInId}
+      // =============================================================
+      match /elderlyCheckIns/{checkInId} {
+        // Read: Verified circle members only
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Verified circle member with valid payload
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidElderlyCheckIn(request.resource.data);
+
+        // Update: Verified circle member with valid payload & immutable fields
+        allow update: if isMemberOfCircle(circleId) &&
+          isValidElderlyCheckIn(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'circleId', 'memberUserId']);
+
+        // Delete: Verified circle member
+        allow delete: if isMemberOfCircle(circleId);
+      }
+
+      // =============================================================
+      // Subcollection 16: Neighborhood Safety & Weather Hazards
+      // Path: /circles/{circleId}/hazards/{hazardId}
+      // =============================================================
+      match /hazards/{hazardId} {
+        // Read: Verified circle members only
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Verified circle member with valid payload
+        allow create: if isMemberOfCircle(circleId) &&
+          isValidHazard(request.resource.data);
+
+        // Update: Verified circle member with valid payload & immutable fields
+        allow update: if isMemberOfCircle(circleId) &&
+          isValidHazard(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'circleId', 'createdAt']);
+
+        // Delete: Verified circle member
+        allow delete: if isMemberOfCircle(circleId);
+      }
+    }
+
+    // ===============================================================
+    // Collection 11: Invite Codes (Exact Lookup Only)
+    // Path: /inviteCodes/{inviteCode}
+    // ===============================================================
+    match /inviteCodes/{inviteCode} {
+      // Exact invite-code lookup only; prevent listing/enumeration
+      allow get: if isAuthenticated();
+      allow list: if false;
+
+      // Create: Authenticated creator matching createdById and doc ID
+      allow create: if isAuthenticated() &&
+        request.resource.data.createdById == request.auth.uid &&
+        isValidInviteCode(request.resource.data, inviteCode);
+
+      // Update: Creator only, validated schema, immutable ownership/circle/code fields
+      allow update: if isAuthenticated() &&
+        resource.data.createdById == request.auth.uid &&
+        isValidInviteCode(request.resource.data, inviteCode) &&
+        areImmutableFieldsUnchanged(['createdById', 'circleId', 'inviteCode', 'createdAt']);
+
+      // Delete: Creator only
+      allow delete: if isAuthenticated() &&
+        resource.data.createdById == request.auth.uid;
     }
   }
 }

@@ -48,6 +48,13 @@ model Circle {
   chatMessages    ChatMessage[]
   drivingTrips    DrivingTrip[]
   alerts          AlertEvent[]
+  devices         CircleDevice[]
+  tamperEvents    TamperEvent[]
+  hubState        CircleHubState?
+  safetyTimers    SafetyTimer[]
+  guestPasses     GuestPass[]
+  elderlyCheckIns ElderlyCheckIn[]
+  hazards         SafetyHazard[]
 }
 
 model CircleMember {
@@ -79,6 +86,7 @@ model Geofence {
   longitude       Float
   radiusMeters    Float            @default(150)
   color           String           @default("#2F5FD0")
+  icon            String           @default("🏠")
   type            String           @default("SAFE") // SAFE (place to go to), DANGER (place to avoid)
   isActive        Boolean          @default(true)
   notifyOnEntry   Boolean          @default(true)
@@ -146,10 +154,14 @@ model ChatMessage {
   circleId   String
   senderId   String
   senderName String
-  senderRole String   @default("Member")
-  text       String
-  imageUrl   String?
-  createdAt  DateTime @default(now())
+  senderRole    String   @default("Member")
+  threadId      String   @default("group")
+  recipientId   String?
+  avatarColor   String?
+  avatarInitial String?
+  text          String
+  imageUrl      String?
+  createdAt     DateTime @default(now())
 
   circle     Circle   @relation(fields: [circleId], references: [id], onDelete: Cascade)
   sender     User     @relation(fields: [senderId], references: [id], onDelete: Cascade)
@@ -180,14 +192,126 @@ model AlertEvent {
   id          String   @id @default(uuid())
   circleId    String
   userId      String?
+  userName    String?
   type        String   // arrival, departure, danger, battery, sos, airplane, route, weather
   title       String
   subtitle    String
   actionLabel String?
   iconBg      String   @default("#E3EBFC")
   iconStroke  String   @default("#2F5FD0")
+  dismissed   Boolean  @default(false)
   createdAt   DateTime @default(now())
 
   user        User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
   circle      Circle   @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model CircleDevice {
+  id         String   @id @default(uuid())
+  circleId   String
+  name       String
+  type       String   @default("TRACKER") // WATCH, TAG, OBD, TRACKER
+  assignedTo String   @default("Family")
+  battery       Int      @default(100)
+  status        String   @default("ONLINE") // ONLINE, STANDBY
+  lastSync      String   @default("Active now")
+  healthSummary String?
+  fallDetected  Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  circle     Circle   @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model TamperEvent {
+  id         String   @id @default(uuid())
+  circleId   String
+  userId     String
+  eventType  String
+  eventCode  Int      @default(0)
+  batteryPct Int      @default(0)
+  latitude   Float    @default(0)
+  longitude  Float    @default(0)
+  rawHex     String?
+  createdAt  DateTime @default(now())
+
+  circle     Circle   @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model CircleHubState {
+  circleId  String   @id
+  dataJson  String
+  updatedAt DateTime @updatedAt
+
+  circle    Circle   @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model SafetyTimer {
+  id              String    @id @default(uuid())
+  circleId        String
+  userId          String
+  userName        String
+  destinationName String
+  destLat         Float?
+  destLng         Float?
+  durationMin     Int       @default(20)
+  safePin         String?
+  status          String    @default("ACTIVE") // ACTIVE, CHECK_IN_PENDING, ESCALATED, COMPLETED, CANCELLED
+  startedAt       DateTime  @default(now())
+  expiresAt       DateTime
+  lastMoveAt      DateTime  @default(now())
+  completedAt     DateTime?
+
+  circle          Circle    @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model GuestPass {
+  id            String   @id @default(uuid())
+  circleId      String
+  createdById   String
+  createdByName String
+  guestName     String
+  token         String   @unique
+  scope         String   @default("LIVE_LOCATION") // LIVE_LOCATION, ACTIVE_TRIP
+  durationMin   Int      @default(120)
+  expiresAt     DateTime
+  isRevoked     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  circle        Circle   @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model ElderlyCheckIn {
+  id                 String    @id @default(uuid())
+  circleId           String
+  memberUserId       String
+  memberName         String
+  enabled            Boolean   @default(true)
+  cutoffHour         Int       @default(10)
+  cutoffMinute       Int       @default(0)
+  graceMinutes       Int       @default(30)
+  lastCheckInAt      DateTime?
+  lastActivitySource String    @default("MANUAL_TAP")
+  status             String    @default("OK") // OK, NUDGE_SENT, OVERDUE
+  caregiverName      String?
+  updatedAt          DateTime  @updatedAt
+
+  circle             Circle    @relation(fields: [circleId], references: [id], onDelete: Cascade)
+}
+
+model SafetyHazard {
+  id           String   @id @default(uuid())
+  circleId     String
+  title        String
+  category     String   @default("WEATHER") // WEATHER, TRAFFIC, CRIME, FLOOD, FIRE
+  severity     String   @default("WARNING") // INFO, WARNING, CRITICAL
+  latitude     Float
+  longitude    Float
+  radiusMeters Float    @default(500)
+  description  String   @default("")
+  reportedBy   String   @default("System")
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  circle       Circle   @relation(fields: [circleId], references: [id], onDelete: Cascade)
 }

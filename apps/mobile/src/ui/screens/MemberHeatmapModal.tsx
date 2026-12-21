@@ -33,13 +33,16 @@ interface HeatSpot {
 
 const PERIOD_OPTIONS = ['24h', '7 Days', '15 Days', '30 Days'] as const;
 
-export const MemberHeatmapModal: React.FC<MemberHeatmapModalProps> = ({
+export const MemberHeatmapModal: React.FC<MemberHeatmapModalProps> = (props) => {
+  if (!props.visible || !props.member) return null;
+  return <MemberHeatmapModalInner {...props} member={props.member} />;
+};
+
+const MemberHeatmapModalInner: React.FC<Omit<MemberHeatmapModalProps, 'member'> & { member: CircleMember }> = ({
   visible,
   member,
   onClose,
 }) => {
-  if (!visible || !member) return null;
-
   const [period, setPeriod] = useState<(typeof PERIOD_OPTIONS)[number]>('7 Days');
 
   const hotspots: HeatSpot[] = useMemo(() => {

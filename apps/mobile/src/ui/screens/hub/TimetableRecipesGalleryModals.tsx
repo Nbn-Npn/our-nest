@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -31,47 +31,52 @@ interface HubModalBaseProps {
   onClose: () => void;
 }
 
+function getTodayShort(): string {
+  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date().getDay()];
+}
+
 /* ============================================================================
- * 7. FAMILY TIMETABLE MODAL
+ * 7. FAMILY TIMETABLE MODAL (DAY / WEEK OVERVIEW + MON–FRI QUICK APPLY)
  * ==========================================================================*/
 export const TimetableModal: React.FC<
   HubModalBaseProps & { timetable: FamilyTimetableEntry[]; memberNames: string[] }
 > = ({ visible, circleId, timetable, memberNames, onClose }) => {
-  const [selectedDay, setSelectedDay] = useState('Mon');
+  const [selectedDay, setSelectedDay] = useState(getTodayShort());
+  const [viewMode, setViewMode] = useState<'day' | 'week'>('day');
   const [title, setTitle] = useState('');
   const [startTime, setStartTime] = useState('9:00 AM');
   const [endTime, setEndTime] = useState('10:30 AM');
   const [memberName, setMemberName] = useState(memberNames[0] || 'Maya');
   const [memberFilter, setMemberFilter] = useState<string>('All');
+  const [applyWeekdays, setApplyWeekdays] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
 
   if (!visible) return null;
 
-  const dayItems = timetable.filter(
-    (t) => t.day === selectedDay && (memberFilter === 'All' || t.memberName === memberFilter)
-  );
+  const filteredAll = timetable.filter((t) => memberFilter === 'All' || t.memberName === memberFilter);
+  const dayItems = filteredAll.filter((t) => t.day === selectedDay);
 
   const handleSave = async () => {
     if (!title.trim()) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     const palette = ['#EC4899', '#2F5FD0', '#10B981', '#F59E0B', '#8B5CF6'];
     const color = palette[timetable.length % palette.length];
+    const targetDays = applyWeekdays ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] : [selectedDay];
+    const newEntries: FamilyTimetableEntry[] = targetDays.map((day, i) => ({
+      id: `tt-${Date.now()}-${i}`,
+      day,
+      startTime: startTime.trim() || '9:00 AM',
+      endTime: endTime.trim() || '10:00 AM',
+      title: title.trim(),
+      memberName,
+      color,
+    }));
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
       ...prev,
-      timetable: [
-        ...prev.timetable,
-        {
-          id: `tt-${Date.now()}`,
-          day: selectedDay,
-          startTime: startTime.trim() || '9:00 AM',
-          endTime: endTime.trim() || '10:00 AM',
-          title: title.trim(),
-          memberName,
-          color,
-        },
-      ],
+      timetable: [...prev.timetable, ...newEntries],
     }));
     setTitle('');
+    setApplyWeekdays(false);
     setIsAdding(false);
   };
 
@@ -94,7 +99,7 @@ export const TimetableModal: React.FC<
           </TouchableOpacity>
           <View style={styles.headerCenter}>
             <Text style={styles.headerTitle}>Timetable</Text>
-            <Text style={styles.headerSub}>Share school & work schedules</Text>
+            <Text style={styles.headerSub}>School, sports &amp; work schedules</Text>
           </View>
           <TouchableOpacity
             style={[styles.iconCircleBtn, { backgroundColor: '#FCE7F3' }]}
@@ -114,7 +119,10 @@ export const TimetableModal: React.FC<
                 <TouchableOpacity
                   key={d}
                   style={[styles.dayPill, active && styles.dayPillActive]}
-                  onPress={() => setSelectedDay(d)}
+                  onPress={() => {
+                    setSelectedDay(d);
+                    setViewMode('day');
+                  }}
                 >
                   <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>{d}</Text>
                 </TouchableOpacity>
@@ -124,6 +132,20 @@ export const TimetableModal: React.FC<
         </View>
 
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+          <View style={styles.segmentRow}>
+            {(['day', 'week'] as const).map((m) => (
+              <TouchableOpacity
+                key={m}
+                style={[styles.segmentBtn, viewMode === m && styles.segmentBtnActive]}
+                onPress={() => setViewMode(m)}
+              >
+                <Text style={[styles.segmentText, viewMode === m && styles.segmentTextActive]}>
+                  {m === 'day' ? `${selectedDay} Schedule` : '📅 Full Week Grid'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {['All', ...memberNames].map((m) => (
               <TouchableOpacity
@@ -138,7 +160,7 @@ export const TimetableModal: React.FC<
 
           {isAdding && (
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>Add Class / Activity ({selectedDay})</Text>
+              <Text style={styles.cardTitle}>Add Class / Activity</Text>
               <TextInput
                 style={styles.fullInput}
                 placeholder="Subject or activity title"
@@ -173,13 +195,54 @@ export const TimetableModal: React.FC<
                   </TouchableOpacity>
                 ))}
               </ScrollView>
+              <TouchableOpacity
+                style={[styles.chip, applyWeekdays && { backgroundColor: '#FCE7F3', borderWidth: 1, borderColor: '#EC4899' }, { alignSelf: 'flex-start' }]}
+                onPress={() => setApplyWeekdays(!applyWeekdays)}
+              >
+                <Text style={[styles.chipText, applyWeekdays && { color: '#BE185D' }]}>
+                  {applyWeekdays ? '🔁 Applying to Mon–Fri' : '🔁 Repeat Mon–Fri (Weekdays)'}
+                </Text>
+              </TouchableOpacity>
               <TouchableOpacity style={styles.primaryBtn} onPress={handleSave}>
                 <Text style={styles.primaryBtnText}>Add to Timetable</Text>
               </TouchableOpacity>
             </View>
           )}
 
-          {dayItems.length === 0 ? (
+          {viewMode === 'week' ? (
+            <View style={{ gap: 10 }}>
+              {DAYS_OF_WEEK.map((d) => {
+                const items = filteredAll.filter((t) => t.day === d);
+                return (
+                  <TouchableOpacity
+                    key={d}
+                    style={styles.card}
+                    onPress={() => {
+                      setSelectedDay(d);
+                      setViewMode('day');
+                    }}
+                  >
+                    <View style={styles.cardHeaderRow}>
+                      <Text style={[styles.cardTitle, { color: d === getTodayShort() ? '#DB2777' : '#17203A' }]}>
+                        {d}{d === getTodayShort() ? ' · Today' : ''}
+                      </Text>
+                      <Text style={styles.rowSub}>{items.length} item{items.length === 1 ? '' : 's'}</Text>
+                    </View>
+                    {items.length === 0 ? (
+                      <Text style={styles.rowSub}>Free day</Text>
+                    ) : (
+                      items.map((it) => (
+                        <View key={it.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: it.color }} />
+                          <Text style={[styles.rowSub, { color: '#17203A' }]}>{it.startTime} · {it.title} ({it.memberName})</Text>
+                        </View>
+                      ))
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : dayItems.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyHint}>No schedule entries for {selectedDay}. Tap + to add.</Text>
             </View>
@@ -208,7 +271,7 @@ export const TimetableModal: React.FC<
 };
 
 /* ============================================================================
- * 8. FAMILY RECIPES MODAL
+ * 8. FAMILY RECIPES MODAL (SEARCH, SERVINGS, COOK MODE, ADD TO DINNER, SHARE)
  * ==========================================================================*/
 export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[] }> = ({
   visible,
@@ -218,14 +281,27 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
   onClose,
 }) => {
   const { showDialog } = useAppDialog();
+  const [search, setSearch] = useState('');
   const [title, setTitle] = useState('');
   const [prepTime, setPrepTime] = useState('25 mins');
+  const [servings, setServings] = useState('4');
   const [ingredients, setIngredients] = useState('');
   const [steps, setSteps] = useState('');
   const [imageUri, setImageUri] = useState<string | undefined>(undefined);
   const [isAdding, setIsAdding] = useState(false);
+  const [cookRecipe, setCookRecipe] = useState<FamilyRecipe | null>(null);
+  const [checkedIngs, setCheckedIngs] = useState<Record<string, boolean>>({});
 
   if (!visible) return null;
+
+  const visibleRecipes = recipes.filter((r) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      r.title.toLowerCase().includes(q) ||
+      r.ingredients.some((i) => i.toLowerCase().includes(q))
+    );
+  });
 
   const handleSendIngredientsToGroceries = async (rec: FamilyRecipe) => {
     if (!rec.ingredients || rec.ingredients.length === 0) return;
@@ -268,6 +344,35 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
     });
   };
 
+  const handleAddToTonight = async (rec: FamilyRecipe) => {
+    const today = getTodayShort();
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      meals: {
+        ...prev.meals,
+        [today]: {
+          ...(prev.meals[today] || { breakfast: '', lunch: '', dinner: '' }),
+          dinner: rec.title,
+        },
+      },
+    }));
+    showDialog({
+      title: 'Added to Meal Plan',
+      message: `Set "${rec.title}" as ${today}'s dinner!`,
+      type: 'success',
+    });
+  };
+
+  const handleShareRecipe = async (rec: FamilyRecipe) => {
+    try {
+      await Share.share({
+        title: rec.title,
+        message: `${rec.title} (${rec.prepTime} · Serves ${rec.servings})\n\nIngredients:\n${rec.ingredients.map((i) => `• ${i}`).join('\n')}\n\nSteps:\n${rec.steps}\n\n— OUR NEST`,
+      });
+    } catch {}
+  };
+
   const handlePickPhoto = async () => {
     try {
       const res = await ImagePicker.launchImageLibraryAsync({
@@ -290,11 +395,8 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
           id: `rec-${Date.now()}`,
           title: title.trim(),
           prepTime: prepTime.trim() || '30 mins',
-          servings: '4',
-          ingredients: ingredients
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean),
+          servings,
+          ingredients: ingredients.split(',').map((s) => s.trim()).filter(Boolean),
           steps: steps.trim(),
           imageUri,
           addedBy: userName,
@@ -341,6 +443,14 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
         </View>
 
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+          <TextInput
+            style={styles.fullInput}
+            placeholder="Search recipes or ingredients..."
+            placeholderTextColor="#94A3B8"
+            value={search}
+            onChangeText={setSearch}
+          />
+
           {isAdding && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Add Family Recipe</Text>
@@ -358,6 +468,14 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
                 value={prepTime}
                 onChangeText={setPrepTime}
               />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={styles.rowSub}>Servings:</Text>
+                {['2', '4', '6', '8'].map((sv) => (
+                  <TouchableOpacity key={sv} style={[styles.chip, servings === sv && styles.chipActive]} onPress={() => setServings(sv)}>
+                    <Text style={[styles.chipText, servings === sv && styles.chipTextActive]}>{sv}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
               <TextInput
                 style={styles.fullInput}
                 placeholder="Ingredients (comma separated)"
@@ -384,32 +502,50 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
             </View>
           )}
 
-          {recipes.length === 0 ? (
+          {visibleRecipes.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyHint}>No recipes yet. Tap + to share a favorite family dish!</Text>
             </View>
           ) : (
-            recipes.map((rec) => (
+            visibleRecipes.map((rec) => (
               <View key={rec.id} style={styles.card}>
                 <View style={styles.cardHeaderRow}>
                   <Text style={styles.rowTitle}>{rec.title}</Text>
-                  <TouchableOpacity onPress={() => handleDelete(rec.id)}>
-                    <Text style={styles.deleteLink}>Delete</Text>
-                  </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <TouchableOpacity onPress={() => handleShareRecipe(rec)}>
+                      <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: '#2F5FD0' }}>Share</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => handleDelete(rec.id)}>
+                      <Text style={styles.deleteLink}>Delete</Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
-                <Text style={styles.rowSub}>⏱ {rec.prepTime} · Added by {rec.addedBy}</Text>
+                <Text style={styles.rowSub}>⏱ {rec.prepTime} · 🍽 {rec.servings || '4'} servings · By {rec.addedBy}</Text>
                 {!!rec.imageUri && (
                   <Image source={{ uri: rec.imageUri }} style={{ width: '100%', height: 150, borderRadius: 12 }} resizeMode="cover" />
                 )}
                 {rec.ingredients.length > 0 && (
                   <Text style={styles.recipeBody}>Ingredients: {rec.ingredients.join(', ')}</Text>
                 )}
-                {!!rec.steps && <Text style={styles.recipeBody}>{rec.steps}</Text>}
-                {rec.ingredients.length > 0 && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   <TouchableOpacity
-                    style={styles.groceryBtn}
-                    onPress={() => handleSendIngredientsToGroceries(rec)}
+                    style={[styles.groceryBtn, { flex: 1, backgroundColor: '#FFF7ED', borderColor: '#FDBA74' }]}
+                    onPress={() => {
+                      setCheckedIngs({});
+                      setCookRecipe(rec);
+                    }}
                   >
+                    <Text style={[styles.groceryBtnText, { color: '#C2410C' }]}>👨‍🍳 Cook Mode</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.groceryBtn, { flex: 1 }]}
+                    onPress={() => handleAddToTonight(rec)}
+                  >
+                    <Text style={styles.groceryBtnText}>🍽 Set Dinner</Text>
+                  </TouchableOpacity>
+                </View>
+                {rec.ingredients.length > 0 && (
+                  <TouchableOpacity style={styles.groceryBtn} onPress={() => handleSendIngredientsToGroceries(rec)}>
                     <Text style={styles.groceryBtnText}>🛒 Send Ingredients to Groceries</Text>
                   </TouchableOpacity>
                 )}
@@ -417,25 +553,126 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
             ))
           )}
         </ScrollView>
+
+        {/* Interactive Cook Mode Modal */}
+        {cookRecipe && (
+          <Modal visible animationType="slide" onRequestClose={() => setCookRecipe(null)}>
+            <View style={styles.container}>
+              <View style={styles.header}>
+                <TouchableOpacity style={styles.iconCircleBtn} onPress={() => setCookRecipe(null)}>
+                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+                    <Path d="M18 6L6 18M6 6l12 12" />
+                  </Svg>
+                </TouchableOpacity>
+                <View style={styles.headerCenter}>
+                  <Text style={styles.headerTitle}>{cookRecipe.title}</Text>
+                  <Text style={styles.headerSub}>Cook Mode · Check off ingredients</Text>
+                </View>
+                <View style={{ width: 38 }} />
+              </View>
+              <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Ingredients ({cookRecipe.ingredients.length})</Text>
+                  {cookRecipe.ingredients.map((ing, i) => {
+                    const key = `${cookRecipe.id}-${i}`;
+                    const done = Boolean(checkedIngs[key]);
+                    return (
+                      <TouchableOpacity
+                        key={key}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 }}
+                        onPress={() => setCheckedIngs((prev) => ({ ...prev, [key]: !done }))}
+                      >
+                        <Text style={{ fontSize: 18 }}>{done ? '✅' : '⬜'}</Text>
+                        <Text style={[styles.recipeBody, { fontSize: 15, textDecorationLine: done ? 'line-through' : 'none', color: done ? '#94A3B8' : '#17203A' }]}>
+                          {ing}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Steps</Text>
+                  <Text style={[styles.recipeBody, { fontSize: 15.5, lineHeight: 24, color: '#17203A' }]}>
+                    {cookRecipe.steps || 'No instructions added yet.'}
+                  </Text>
+                </View>
+              </ScrollView>
+            </View>
+          </Modal>
+        )}
       </View>
     </Modal>
   );
 };
 
 /* ============================================================================
- * 9. FAMILY GALLERY MODAL
+ * 9. FAMILY GALLERY MODAL (ALBUMS, FAVORITES, CAMERA, MULTI-UPLOAD & LIGHTBOX)
  * ==========================================================================*/
-export const GalleryModal: React.FC<HubModalBaseProps & { gallery: FamilyGalleryItem[] }> = ({
-  visible,
-  circleId,
-  userName,
-  gallery,
-  onClose,
-}) => {
+const DEFAULT_ALBUMS = ['Family Trips', 'Milestones', 'Everyday'];
+
+export const GalleryModal: React.FC<
+  HubModalBaseProps & { gallery: FamilyGalleryItem[]; albums?: string[] }
+> = ({ visible, circleId, userName, gallery, albums = DEFAULT_ALBUMS, onClose }) => {
   const { showDialog } = useAppDialog();
-  const [viewingItem, setViewingItem] = useState<FamilyGalleryItem | null>(null);
+  const [selectedAlbum, setSelectedAlbum] = useState<string>('All');
+  const [memberFilter, setMemberFilter] = useState<string>('All');
+  const [viewingIndex, setViewingIndex] = useState<number | null>(null);
+
+  const albumList = albums.length > 0 ? albums : DEFAULT_ALBUMS;
+  const uploaders = useMemo(
+    () => ['All', ...Array.from(new Set(gallery.map((g) => g.addedBy).filter(Boolean)))],
+    [gallery]
+  );
 
   if (!visible) return null;
+
+  const visibleGallery = gallery.filter((g) => {
+    if (selectedAlbum === 'Favorites' && !g.favorite) return false;
+    if (selectedAlbum !== 'All' && selectedAlbum !== 'Favorites' && (g.album || 'Everyday') !== selectedAlbum) return false;
+    if (memberFilter !== 'All' && g.addedBy !== memberFilter) return false;
+    return true;
+  });
+
+  const viewingItem = viewingIndex !== null ? visibleGallery[viewingIndex] || null : null;
+
+  const handleCreateAlbum = () => {
+    showDialog({
+      title: 'New Photo Album',
+      message: 'Create an album for your family memories:',
+      type: 'prompt',
+      inputPlaceholder: 'e.g. Summer 2026, Birthdays',
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Create',
+          onPress: async (name) => {
+            const clean = (name || '').trim();
+            if (!clean || albumList.includes(clean)) return;
+            await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+              ...prev,
+              galleryAlbums: [...(prev.galleryAlbums || DEFAULT_ALBUMS), clean],
+            }));
+          },
+        },
+      ],
+    });
+  };
+
+  const handleToggleFavorite = async (item: FamilyGalleryItem) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      gallery: prev.gallery.map((g) => (g.id === item.id ? { ...g, favorite: !g.favorite } : g)),
+    }));
+  };
+
+  const handleMoveAlbum = async (item: FamilyGalleryItem, nextAlbum: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      gallery: prev.gallery.map((g) => (g.id === item.id ? { ...g, album: nextAlbum } : g)),
+    }));
+  };
 
   const handleEditCaption = (item: FamilyGalleryItem) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -450,12 +687,10 @@ export const GalleryModal: React.FC<HubModalBaseProps & { gallery: FamilyGallery
           text: 'Save',
           onPress: async (newCap) => {
             if (!newCap || !newCap.trim()) return;
-            const trimmed = newCap.trim();
             await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
               ...prev,
-              gallery: prev.gallery.map((g) => (g.id === item.id ? { ...g, caption: trimmed } : g)),
+              gallery: prev.gallery.map((g) => (g.id === item.id ? { ...g, caption: newCap.trim() } : g)),
             }));
-            setViewingItem((prev) => (prev && prev.id === item.id ? { ...prev, caption: trimmed } : prev));
           },
         },
       ],
@@ -472,26 +707,31 @@ export const GalleryModal: React.FC<HubModalBaseProps & { gallery: FamilyGallery
     } catch {}
   };
 
-  const handleUploadPhoto = async () => {
+  const handleUploadPhotos = async (fromCamera: boolean) => {
     try {
-      const res = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.8,
-      });
-      if (!res.canceled && res.assets?.[0]?.uri) {
+      const res = fromCamera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8 })
+        : await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            quality: 0.8,
+            allowsMultipleSelection: true,
+          });
+      if (!res.canceled && res.assets?.length) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        const targetAlbum = selectedAlbum !== 'All' && selectedAlbum !== 'Favorites' ? selectedAlbum : 'Everyday';
+        const now = Date.now();
+        const items: FamilyGalleryItem[] = res.assets.map((asset, i) => ({
+          id: `gal-${now}-${i}`,
+          uri: asset.uri,
+          caption: `Shared by ${userName}`,
+          album: targetAlbum,
+          favorite: false,
+          addedBy: userName,
+          createdAt: now + i,
+        }));
         await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
           ...prev,
-          gallery: [
-            {
-              id: `gal-${Date.now()}`,
-              uri: res.assets[0].uri,
-              caption: `Shared by ${userName}`,
-              addedBy: userName,
-              createdAt: Date.now(),
-            },
-            ...prev.gallery,
-          ],
+          gallery: [...items, ...prev.gallery],
         }));
       }
     } catch {}
@@ -502,7 +742,7 @@ export const GalleryModal: React.FC<HubModalBaseProps & { gallery: FamilyGallery
       ...prev,
       gallery: prev.gallery.filter((g) => g.id !== id),
     }));
-    setViewingItem(null);
+    setViewingIndex(null);
   };
 
   return (
@@ -517,55 +757,136 @@ export const GalleryModal: React.FC<HubModalBaseProps & { gallery: FamilyGallery
           </TouchableOpacity>
           <View style={styles.headerCenter}>
             <Text style={styles.headerTitle}>Family Gallery</Text>
-            <Text style={styles.headerSub}>{gallery.length} shared memories</Text>
+            <Text style={styles.headerSub}>{gallery.length} memories · {albumList.length} albums</Text>
           </View>
-          <TouchableOpacity
-            style={[styles.iconCircleBtn, { backgroundColor: '#FEF9C3' }]}
-            onPress={handleUploadPhoto}
-          >
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#CA8A04" strokeWidth={2.5}>
-              <Path d="M12 5v14M5 12h14" />
-            </Svg>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#EFF6FF' }]} onPress={() => handleUploadPhotos(true)}>
+              <Text style={{ fontSize: 16 }}>📷</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#FEF9C3' }]} onPress={() => handleUploadPhotos(false)}>
+              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#CA8A04" strokeWidth={2.5}>
+                <Path d="M12 5v14M5 12h14" />
+              </Svg>
+            </TouchableOpacity>
+          </View>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40 }}>
-          {gallery.length === 0 ? (
+        <View style={styles.tabBarWrap}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabBarScroll}>
+            {['All', 'Favorites', ...albumList].map((al) => {
+              const active = selectedAlbum === al;
+              return (
+                <TouchableOpacity
+                  key={al}
+                  style={[styles.dayPill, active && styles.dayPillActive]}
+                  onPress={() => setSelectedAlbum(al)}
+                >
+                  <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>
+                    {al === 'Favorites' ? '❤️ Favorites' : al}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+            <TouchableOpacity style={[styles.dayPill, { backgroundColor: '#FEF9C3' }]} onPress={handleCreateAlbum}>
+              <Text style={[styles.dayPillText, { color: '#A16207' }]}>+ Album</Text>
+            </TouchableOpacity>
+          </ScrollView>
+        </View>
+
+        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+          {uploaders.length > 2 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {uploaders.map((u) => (
+                <TouchableOpacity key={u} style={[styles.chip, memberFilter === u && styles.chipActive]} onPress={() => setMemberFilter(u)}>
+                  <Text style={[styles.chipText, memberFilter === u && styles.chipTextActive]}>{u}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
+
+          {visibleGallery.length === 0 ? (
             <View style={styles.emptyCard}>
-              <Text style={styles.emptyHint}>No photos or videos yet. Tap + to add family memories!</Text>
-              <TouchableOpacity style={[styles.primaryBtn, { marginTop: 14, paddingHorizontal: 22 }]} onPress={handleUploadPhoto}>
-                <Text style={styles.primaryBtnText}>Upload First Photo</Text>
+              <Text style={styles.emptyHint}>No photos in this album yet. Tap 📷 or + to add multiple memories!</Text>
+              <TouchableOpacity style={[styles.primaryBtn, { marginTop: 14, paddingHorizontal: 22 }]} onPress={() => handleUploadPhotos(false)}>
+                <Text style={styles.primaryBtnText}>Upload Photos</Text>
               </TouchableOpacity>
             </View>
           ) : (
             <View style={styles.galleryGrid}>
-              {gallery.map((item) => (
+              {visibleGallery.map((item, idx) => (
                 <TouchableOpacity
                   key={item.id}
                   style={styles.galleryTile}
-                  onPress={() => setViewingItem(item)}
+                  onPress={() => setViewingIndex(idx)}
                   activeOpacity={0.85}
                 >
                   <Image source={{ uri: item.uri }} style={styles.galleryImg} resizeMode="cover" />
+                  {item.favorite && (
+                    <View style={styles.favBadge}>
+                      <Text style={{ fontSize: 13 }}>❤️</Text>
+                    </View>
+                  )}
+                  <View style={styles.albumBadge}>
+                    <Text style={styles.albumBadgeText}>{item.album || 'Everyday'}</Text>
+                  </View>
                 </TouchableOpacity>
               ))}
             </View>
           )}
         </ScrollView>
 
-        {viewingItem && (
-          <Modal visible={true} transparent={true} animationType="fade" onRequestClose={() => setViewingItem(null)}>
+        {viewingItem && viewingIndex !== null && (
+          <Modal visible={true} transparent={true} animationType="fade" onRequestClose={() => setViewingIndex(null)}>
             <View style={styles.lightboxBackdrop}>
               <Image source={{ uri: viewingItem.uri }} style={styles.lightboxImg} resizeMode="contain" />
               <Text style={styles.lightboxCaption}>{viewingItem.caption}</Text>
+              <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11.5, color: '#94A3B8' }}>
+                {viewingItem.addedBy} · {new Date(viewingItem.createdAt).toLocaleDateString()} · {viewingIndex + 1}/{visibleGallery.length}
+              </Text>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, maxHeight: 34 }}>
+                {albumList.map((al) => {
+                  const active = (viewingItem.album || 'Everyday') === al;
+                  return (
+                    <TouchableOpacity
+                      key={`lb-${al}`}
+                      style={[styles.chip, active && { backgroundColor: '#F59E0B' }]}
+                      onPress={() => handleMoveAlbum(viewingItem, al)}
+                    >
+                      <Text style={[styles.chipText, active && { color: '#FFFFFF' }]}>📁 {al}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
               <View style={styles.lightboxActions}>
+                <TouchableOpacity
+                  style={[styles.lightboxEdit, { opacity: viewingIndex > 0 ? 1 : 0.4 }]}
+                  disabled={viewingIndex <= 0}
+                  onPress={() => setViewingIndex(viewingIndex - 1)}
+                >
+                  <Text style={styles.lightboxBtnText}>‹ Prev</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.lightboxEdit} onPress={() => handleToggleFavorite(viewingItem)}>
+                  <Text style={styles.lightboxBtnText}>{viewingItem.favorite ? '❤️ Fav' : '🤍 Fav'}</Text>
+                </TouchableOpacity>
                 <TouchableOpacity style={styles.lightboxEdit} onPress={() => handleEditCaption(viewingItem)}>
                   <Text style={styles.lightboxBtnText}>Caption</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.lightboxShare} onPress={() => handleSharePhoto(viewingItem)}>
                   <Text style={styles.lightboxBtnText}>Share</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.lightboxClose} onPress={() => setViewingItem(null)}>
+                <TouchableOpacity
+                  style={[styles.lightboxEdit, { opacity: viewingIndex < visibleGallery.length - 1 ? 1 : 0.4 }]}
+                  disabled={viewingIndex >= visibleGallery.length - 1}
+                  onPress={() => setViewingIndex(viewingIndex + 1)}
+                >
+                  <Text style={styles.lightboxBtnText}>Next ›</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.lightboxActions}>
+                <TouchableOpacity style={styles.lightboxClose} onPress={() => setViewingIndex(null)}>
                   <Text style={styles.lightboxBtnText}>Close</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.lightboxDelete} onPress={() => handleDelete(viewingItem.id)}>
@@ -610,6 +931,11 @@ const styles = StyleSheet.create({
   dayPillActive: { backgroundColor: '#2F5FD0' },
   dayPillText: { fontFamily: 'Nunito-Bold', fontSize: 13, color: '#475569' },
   dayPillTextActive: { color: '#FFFFFF', fontFamily: 'Nunito-ExtraBold' },
+  segmentRow: { flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 14, padding: 3, gap: 3 },
+  segmentBtn: { flex: 1, paddingVertical: 7, borderRadius: 11, alignItems: 'center' },
+  segmentBtnActive: { backgroundColor: '#FFFFFF', elevation: 2 },
+  segmentText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' },
+  segmentTextActive: { color: '#17203A', fontFamily: 'Nunito-ExtraBold' },
   body: { flex: 1, padding: 16 },
   card: {
     backgroundColor: '#FFFFFF',
@@ -680,22 +1006,25 @@ const styles = StyleSheet.create({
     backgroundColor: '#E2E8F0',
   },
   galleryImg: { width: '100%', height: '100%' },
+  favBadge: { position: 'absolute', top: 8, right: 8, backgroundColor: 'rgba(255,255,255,0.9)', borderRadius: 12, paddingHorizontal: 5, paddingVertical: 2 },
+  albumBadge: { position: 'absolute', bottom: 8, left: 8, backgroundColor: 'rgba(15,23,42,0.68)', borderRadius: 8, paddingHorizontal: 7, paddingVertical: 2 },
+  albumBadgeText: { fontFamily: 'Nunito-ExtraBold', fontSize: 10, color: '#FFFFFF' },
   lightboxBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.94)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
-    gap: 16,
+    padding: 18,
+    gap: 12,
   },
-  lightboxImg: { width: '100%', height: '65%', borderRadius: 16 },
-  lightboxCaption: { fontFamily: 'Nunito-Bold', fontSize: 14, color: '#FFFFFF' },
-  lightboxActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
-  lightboxEdit: { backgroundColor: '#475569', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 14 },
-  lightboxShare: { backgroundColor: '#10B981', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 14 },
-  lightboxClose: { backgroundColor: '#2F5FD0', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 14 },
-  lightboxDelete: { backgroundColor: '#EF4444', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 14 },
-  lightboxBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13.5, color: '#FFFFFF' },
+  lightboxImg: { width: '100%', height: '58%', borderRadius: 16 },
+  lightboxCaption: { fontFamily: 'Nunito-Bold', fontSize: 14, color: '#FFFFFF', textAlign: 'center' },
+  lightboxActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
+  lightboxEdit: { backgroundColor: '#475569', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 12 },
+  lightboxShare: { backgroundColor: '#10B981', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 12 },
+  lightboxClose: { backgroundColor: '#2F5FD0', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 14 },
+  lightboxDelete: { backgroundColor: '#EF4444', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 14 },
+  lightboxBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 12.5, color: '#FFFFFF' },
   groceryBtn: {
     marginTop: 4,
     backgroundColor: '#ECFDF5',

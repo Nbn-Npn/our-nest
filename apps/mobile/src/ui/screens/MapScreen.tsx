@@ -8,6 +8,8 @@ import { OpenStreetMapCanvas, OpenStreetMapRef } from '../components/OpenStreetM
 import { SendHelpModal } from './SendHelpModal';
 import { MemberDetailModal } from './MemberDetailModal';
 import { AddPlaceModal } from './AddPlaceModal';
+import { WalkHomeTimerModal } from './hub/StandoutSafetyModals';
+import { WeatherRadarModal } from './hub/AiAndWeatherModals';
 import { getMemberTravelHistory } from '../../data/travelHistory';
 import { useAppDialog } from '../components/AppDialog';
 
@@ -95,10 +97,22 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
     updateGeofence,
     deleteGeofence,
     ghostMode,
+    hazards,
+    showRadarOverlay,
+    setShowRadarOverlay,
+    safetyTimers,
+    locationPermission,
+    requestLocationPermission,
+    refreshGpsNow,
   } = useGuardian();
   const { showDialog } = useAppDialog();
   const osmRef = useRef<OpenStreetMapRef | null>(null);
   const [isSendHelpOpen, setIsSendHelpOpen] = useState(false);
+  const [isWalkHomeOpen, setIsWalkHomeOpen] = useState(false);
+  const [isWeatherOpen, setIsWeatherOpen] = useState(false);
+  const hasActiveGuard = (safetyTimers || []).some(
+    (t) => t.status === 'ACTIVE' || t.status === 'CHECK_IN_PENDING' || t.status === 'ESCALATED'
+  );
   const [selectedMember, setSelectedMember] = useState<CircleMember | null>(null);
   const [isTravelRouteActive, setIsTravelRouteActive] = useState<boolean>(false);
   const [longPressLocation, setLongPressLocation] = useState<{ latitude: number; longitude: number } | null>(null);
@@ -150,10 +164,12 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
     }
   }, [currentLocation]);
 
-  const handleLocateMe = () => {
-    if (currentLocation) {
-      osmRef.current?.flyTo(currentLocation.latitude, currentLocation.longitude, 16);
+  const handleLocateMe = async () => {
+    const isStale = !currentLocation || Date.now() - (currentLocation.timestamp_epoch_ms || 0) > 20000;
+    if (isStale) {
+      await refreshGpsNow();
     }
+    osmRef.current?.flyTo(userLat, userLng, 16);
   };
 
   const handleSelectMember = (member: CircleMember) => {
@@ -261,11 +277,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
     }
 
     osmRef.current?.flyTo(zoneData.lat, zoneData.lng, 16);
-    longPressLocationRef.current = null;
-    setLongPressLocation(null);
-    setEditingZone(null);
-    setIsAddPlaceFromCircle(false);
-    onClearPendingZone?.();
+    // Keep modal open so AddPlaceModal's success confirmation renders; onClose clears state.
   };
 
   const handleDeleteZone = async (zoneId: string) => {
@@ -292,6 +304,8 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
         ref={osmRef}
         members={members}
         geofences={geofences}
+        hazards={hazards}
+        showRadarOverlay={showRadarOverlay}
         currentLocation={currentLocation}
         userProfile={userProfile}
         ghostMode={ghostMode}
@@ -330,6 +344,20 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
       />
       )}
 
+      {/* Permission prompt pill when GPS access is not granted */}
+      {locationPermission !== 'granted' && !selectedMember && !longPressLocation && !editingZone && (
+        <TouchableOpacity
+          style={styles.gpsPermPill}
+          activeOpacity={0.85}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            requestLocationPermission().then(() => refreshGpsNow());
+          }}
+        >
+          <Text style={styles.gpsPermPillText}>📍 Tap to enable Live GPS tracking</Text>
+        </TouchableOpacity>
+      )}
+
       {/* 1. SOS Button on Bottom Left */}
       {!selectedMember && !longPressLocation && !editingZone && (
         <TouchableOpacity
@@ -361,6 +389,40 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
           ]}
           pointerEvents="box-none"
         >
+          {/* Walk-Home Safety Guard Button */}
+          <TouchableOpacity
+            style={[
+              styles.floatingButton,
+              hasActiveGuard && { backgroundColor: '#FEF3C7', borderWidth: 2, borderColor: '#F59E0B' },
+            ]}
+            activeOpacity={0.8}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setIsWalkHomeOpen(true);
+            }}
+          >
+            <Text style={{ fontSize: 21 }}>🛡️</Text>
+          </TouchableOpacity>
+
+          {/* Weather & Hazards Radar Toggle Button */}
+          <TouchableOpacity
+            style={[
+              styles.floatingButton,
+              showRadarOverlay && { backgroundColor: '#DBEAFE', borderWidth: 2, borderColor: '#2563EB' },
+            ]}
+            activeOpacity={0.8}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setShowRadarOverlay(!showRadarOverlay);
+            }}
+            onLongPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              setIsWeatherOpen(true);
+            }}
+          >
+            <Text style={{ fontSize: 21 }}>⛈️</Text>
+          </TouchableOpacity>
+
           {/* Layer Button */}
           <TouchableOpacity
             style={styles.floatingButton}
@@ -404,6 +466,9 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
           </TouchableOpacity>
         </View>
       )}
+
+      <WalkHomeTimerModal visible={isWalkHomeOpen} onClose={() => setIsWalkHomeOpen(false)} />
+      <WeatherRadarModal visible={isWeatherOpen} onClose={() => setIsWeatherOpen(false)} />
     </View>
   );
 });
@@ -412,6 +477,24 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#0F172A',
+  },
+  gpsPermPill: {
+    position: 'absolute',
+    top: 108,
+    alignSelf: 'center',
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1.5,
+    borderColor: '#F59E0B',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    zIndex: 45,
+    elevation: 6,
+  },
+  gpsPermPillText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 12.5,
+    color: '#92400E',
   },
 
   /* SOS button on bottom left */

@@ -72,7 +72,12 @@ const PEEK_SHEET_HEIGHT = Math.max(265, Math.round(SCREEN_HEIGHT * 0.33));
 const EXPANDED_SHEET_HEIGHT = Math.round(SCREEN_HEIGHT * 0.85);
 const TIME_RANGES = ['Today', 'Past 24h', 'Yesterday', 'Past 7 days'];
 
-export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
+export const MemberDetailModal: React.FC<MemberDetailModalProps> = (props) => {
+  if (!props.member) return null;
+  return <MemberDetailModalInner {...props} member={props.member} />;
+};
+
+const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & { member: CircleMember }> = ({
   visible,
   member,
   initialExpanded = false,
@@ -81,9 +86,8 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
   onToggleTravelRoute,
   isTravelRouteActive = false,
 }) => {
-  if (!member) return null;
-
   const {
+    circleId,
     ghostMode,
     setGhostMode,
     latestTrip,
@@ -286,15 +290,16 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
 
     // 1. Fetch persistent database trips
     ApiService.getUserTrips(member.user_id)
-      .then((trips) => {
-        if (Array.isArray(trips) && trips.length > 0) {
-          setDbTrips(trips);
+      .then((res) => {
+        const list = Array.isArray(res) ? res : res?.trips;
+        if (Array.isArray(list) && list.length > 0) {
+          setDbTrips(list);
         }
       })
       .catch((e) => console.log('Trips fetch error:', e));
 
     // 2. Real-time Firebase timeline listener
-    const targetCircleId = member.circle_id || 'SAFE-8921';
+    const targetCircleId = member.circle_id || circleId || 'circle-family-1';
     const unsub = FirebaseService.listenUserTimeline(targetCircleId, member.user_id, (events: CloudTimelineEvent[]) => {
       if (events && events.length > 0) {
         setCloudTimeline(events);
@@ -1398,6 +1403,7 @@ export const MemberDetailModal: React.FC<MemberDetailModalProps> = ({
         <DrivingReportModal
           visible={isDrivingReportModalOpen}
           member={member}
+          trips={dbTrips}
           onClose={() => setIsDrivingReportModalOpen(false)}
         />
 

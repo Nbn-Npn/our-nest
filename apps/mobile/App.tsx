@@ -9,10 +9,12 @@ import { AlertsScreen } from './src/ui/screens/AlertsScreen';
 import { ProfileModal } from './src/ui/screens/ProfileModal';
 import { InboxModal } from './src/ui/screens/InboxModal';
 import { MemberDetailModal } from './src/ui/screens/MemberDetailModal';
+import { CrashAlarmModal } from './src/ui/screens/CrashAlarmModal';
 import { BottomNavBar, NavTab } from './src/ui/components/BottomNavBar';
 import { TopNavBar } from './src/ui/components/TopNavBar';
 import { CircleSelectorModal } from './src/ui/components/CircleSelectorModal';
 import { AppDialogProvider, useAppDialog } from './src/ui/components/AppDialog';
+import { AnimatedLogoSplash } from './src/ui/components/AnimatedLogoSplash';
 import { OnboardingFlow } from './src/ui/screens/onboarding/OnboardingFlow';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CircleMember, GeofenceZone } from './src/types';
@@ -32,12 +34,14 @@ const MainNavigation: React.FC = () => {
     setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
   }, []);
   const [isInboxOpen, setIsInboxOpen] = useState(false);
+  const [lastInboxSeenAt, setLastInboxSeenAt] = useState<number>(Date.now());
   const [isCircleSelectorOpen, setIsCircleSelectorOpen] = useState(false);
   const [isMemberDetailOpen, setIsMemberDetailOpen] = useState(false);
   const [selectedCircleMember, setSelectedCircleMember] = useState<CircleMember | null>(null);
   const [pendingZoneEdit, setPendingZoneEdit] = useState<GeofenceZone | null>(null);
   const [pendingAddPlace, setPendingAddPlace] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [splashDone, setSplashDone] = useState(false);
 
   useEffect(() => {
     AsyncStorage.getItem('safefamily_onboarded_v1').then((res) => {
@@ -49,8 +53,10 @@ const MainNavigation: React.FC = () => {
 
   const { showDialog } = useAppDialog();
   const {
+    deviceId,
     userProfile,
     members,
+    messages,
     circleId,
     circleName,
     userCircles,
@@ -65,6 +71,10 @@ const MainNavigation: React.FC = () => {
     isAmbientAudioStreaming,
     cancelSOS,
   } = useGuardian();
+
+  const hasUnreadInbox = messages.some(
+    (m) => m.senderId !== deviceId && (m.timestamp || 0) > lastInboxSeenAt
+  );
 
   const [fontsLoaded] = useFonts({
     Fredoka_400Regular: require('./assets/fonts/Fredoka-Regular.ttf'),
@@ -137,8 +147,11 @@ const MainNavigation: React.FC = () => {
           profileInitial={userProfile.initial}
           profileColor={userProfile.avatarColor}
           profileAvatarUrl={userProfile.avatar_url}
-          hasUnreadInbox={true}
-          onInboxPress={() => setIsInboxOpen(true)}
+          hasUnreadInbox={hasUnreadInbox}
+          onInboxPress={() => {
+            setLastInboxSeenAt(Date.now());
+            setIsInboxOpen(true);
+          }}
           onCirclePress={() => setIsCircleSelectorOpen(true)}
           onProfilePress={() => setIsProfileOpen(true)}
         />
@@ -259,7 +272,7 @@ const MainNavigation: React.FC = () => {
         onClose={() => setIsProfileOpen(false)}
         userName={userProfile.name}
         userRole={userProfile.role}
-        memberCount={4}
+        memberCount={members.length + 1}
         onReplayOnboarding={() => setShowOnboarding(true)}
       />
       )}
@@ -268,8 +281,21 @@ const MainNavigation: React.FC = () => {
       {isInboxOpen && (
       <InboxModal
         visible={isInboxOpen}
-        onClose={() => setIsInboxOpen(false)}
+        onClose={() => {
+          setLastInboxSeenAt(Date.now());
+          setIsInboxOpen(false);
+        }}
       />
+      )}
+
+      {/* Vehicle Crash Detection Countdown Alarm Modal */}
+      {isCrashAlarmActive && (
+        <CrashAlarmModal
+          visible={isCrashAlarmActive}
+          features={crashFeatures}
+          onCancel={cancelCrashAlarm}
+          onConfirmSOS={confirmCrashSOS}
+        />
       )}
 
       {/* First-Time User Onboarding & Auth Flow */}
@@ -282,6 +308,11 @@ const MainNavigation: React.FC = () => {
           handleTabChange('map');
         }}
       />
+      )}
+
+      {/* Animated Thread-to-Logo Launch Splash */}
+      {!splashDone && (
+        <AnimatedLogoSplash ready={fontsLoaded} onFinish={() => setSplashDone(true)} />
       )}
     </SafeAreaView>
   );

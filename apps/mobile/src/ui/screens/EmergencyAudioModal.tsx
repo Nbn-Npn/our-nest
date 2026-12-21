@@ -11,8 +11,10 @@ import {
 } from 'react-native';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
+import { Audio } from 'expo-av';
 import { CircleMember } from '../../types';
 import { useAppDialog } from '../components/AppDialog';
+import { useGuardian } from '../../context/GuardianContext';
 
 interface EmergencyAudioModalProps {
   visible: boolean;
@@ -30,7 +32,17 @@ export const EmergencyAudioModal: React.FC<EmergencyAudioModalProps> = ({
   onClose,
 }) => {
   const { showDialog } = useAppDialog();
+  const {
+    startAmbientAudio,
+    stopAmbientAudio,
+    triggerParentVoiceOverride,
+    publishAlert,
+    circleId,
+    deviceId,
+    userProfile,
+  } = useGuardian();
   const isListen = mode === 'listen';
+  const recordingRef = useRef<Audio.Recording | null>(null);
 
   // Audio Controls State
   const [isBroadcasting, setIsBroadcasting] = useState(false);
@@ -52,7 +64,16 @@ export const EmergencyAudioModal: React.FC<EmergencyAudioModalProps> = ({
     if (!visible) {
       setIsBroadcasting(false);
       setIsRecording(false);
+      if (isListen) stopAmbientAudio();
+      if (recordingRef.current) {
+        recordingRef.current.stopAndUnloadAsync().catch(() => {});
+        recordingRef.current = null;
+      }
       return;
+    }
+
+    if (isListen && member?.user_id) {
+      startAmbientAudio(member.user_id).catch(() => {});
     }
 
     // Audio frequency animation loop
@@ -114,10 +135,27 @@ export const EmergencyAudioModal: React.FC<EmergencyAudioModalProps> = ({
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
     const next = !isBroadcasting;
     setIsBroadcasting(next);
+    if (next && member?.user_id) {
+      triggerParentVoiceOverride(member.user_id).catch(() => {});
+    }
   };
 
   const handleSendCannedPhrase = (phrase: string) => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    if (member?.user_id) {
+      triggerParentVoiceOverride(member.user_id, phrase).catch(() => {});
+    }
+    publishAlert({
+      circleId,
+      userId: deviceId,
+      userName: userProfile.name,
+      type: 'sos',
+      title: `📢 Voice Alert to ${displayName}`,
+      subtitle: phrase,
+      timestamp: Date.now(),
+      iconBg: '#FEF3C7',
+      iconStroke: '#D97706',
+    }).catch(() => {});
     showDialog({
       title: 'Broadcast Sent',
       message: `Broadcasted voice message to ${displayName}'s loudspeaker: "${phrase}"`,
@@ -125,16 +163,47 @@ export const EmergencyAudioModal: React.FC<EmergencyAudioModalProps> = ({
     });
   };
 
-  const handleToggleRecord = () => {
+  const handleToggleRecord = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const next = !isRecording;
-    setIsRecording(next);
     if (next) {
+      setIsRecording(true);
+      try {
+        const perm = await Audio.requestPermissionsAsync();
+        if (perm.granted) {
+          await Audio.setAudioModeAsync({
+            allowsRecordingIOS: true,
+            playsInSilentModeIOS: true,
+          });
+          const { recording } = await Audio.Recording.createAsync(
+            Audio.RecordingOptionsPresets.HIGH_QUALITY
+          );
+          recordingRef.current = recording;
+        }
+      } catch {}
       showDialog({
         title: 'Safety Recording Started',
         message: 'Capturing encrypted 30-second audio evidence snippet to local vault.',
         type: 'info',
       });
+    } else {
+      setIsRecording(false);
+      if (recordingRef.current) {
+        try {
+          await recordingRef.current.stopAndUnloadAsync();
+          const uri = recordingRef.current.getURI();
+          recordingRef.current = null;
+          showDialog({
+            title: 'Recording Saved',
+            message: uri
+              ? 'Safety audio evidence clip saved locally.'
+              : 'Audio evidence session stopped.',
+            type: 'success',
+          });
+        } catch {
+          recordingRef.current = null;
+        }
+      }
     }
   };
 

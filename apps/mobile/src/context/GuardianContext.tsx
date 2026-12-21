@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useEffect, useState, useRef, useMemo, ReactNode } from 'react';
-import { Linking } from 'react-native';
+import { Linking, AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
+import * as Network from 'expo-network';
 import {
   CircleMember,
   CrashFeatureVector,
@@ -19,13 +20,14 @@ import { CrashDetector } from '../crash/CrashDetector';
 import { TelemetryClient } from '../telemetry/TelemetryClient';
 import { EmergencyVoiceOverride } from '../emergency/EmergencyVoiceOverride';
 import { WebRTCManager } from '../emergency/WebRTCManager';
-import { ApiService } from '../core/api';
+import { ApiConfig, ApiService } from '../core/api';
 import { TravelTrackingService } from '../core/TravelTrackingService';
+import { FamilyHubService } from '../core/FamilyHubService';
+import { OfflineSmsFallback } from '../core/OfflineSmsFallback';
+import { WeatherService, LiveWeatherData } from '../core/WeatherService';
 import {
   FirebaseService,
-  auth,
   CloudAlert,
-  CloudTimelineEvent,
   CloudChatMessage,
   UserCircleItem,
 } from '../core/firebase';
@@ -53,8 +55,10 @@ export interface AppSettings {
 
 export interface GhostModeSettings {
   enabled: boolean;
+  mode?: 'exact' | 'zone_only' | 'fuzzy';
   duration: '2h' | '8h' | 'tomorrow' | 'always';
   diameterMeters: number; // e.g. 1000m
+  expiresAt?: number;
 }
 
 export interface LiveDrivingTrip {
@@ -74,11 +78,24 @@ export interface LiveDrivingTrip {
   phoneUsageEvents: number;
 }
 
+export interface ConnectedDeviceItem {
+  id: string;
+  name: string;
+  type: 'WATCH' | 'TAG' | 'OBD' | 'TRACKER';
+  assignedTo: string;
+  battery: number;
+  status: 'ONLINE' | 'STANDBY';
+  lastSync: string;
+  healthSummary?: string;
+  fallDetected?: boolean;
+}
+
 export interface GuardianContextValue {
   // Device & User Info
   deviceId: string;
   circleId: string;
   circleName: string;
+  activeInviteCode: string;
   userRole: UserRole;
   currentMotionState: MotionState;
   currentLocation: DeviceLocationPing | null;
@@ -91,7 +108,7 @@ export interface GuardianContextValue {
 
   // Multi-Circle Management
   userCircles: UserCircleItem[];
-  switchCircle: (newCircleId: string, newCircleName: string) => Promise<void>;
+  switchCircle: (newCircleId: string, newCircleName: string, inviteCode?: string) => Promise<void>;
   createCircle: (name: string) => Promise<{ circleId: string; inviteCode: string; name: string }>;
   joinCircle: (inviteCode: string) => Promise<{ circleId: string; name: string; inviteCode: string }>;
   updateCircleName: (newName: string) => Promise<void>;
@@ -104,7 +121,8 @@ export interface GuardianContextValue {
 
   // Real-time Chat
   messages: CloudChatMessage[];
-  sendMessage: (text: string, imageUrl?: string) => Promise<void>;
+  sendMessage: (text: string, imageUrl?: string, threadId?: string, recipientId?: string) => Promise<void>;
+  clearMessages: (threadId?: string) => Promise<void>;
 
   // Travel Timeline
   logTimelineEvent: (
@@ -126,9 +144,13 @@ export interface GuardianContextValue {
   ghostMode: GhostModeSettings;
   setGhostMode: (settings: GhostModeSettings) => Promise<void>;
 
-  // Family Circle State
+  // Family Circle State & Paired Devices
   members: CircleMember[];
   geofences: GeofenceZone[];
+  devices: ConnectedDeviceItem[];
+  addDevice: (payload: { name: string; type: 'WATCH' | 'TAG' | 'OBD' | 'TRACKER'; assignedTo: string }) => Promise<void>;
+  removeDevice: (deviceId: string) => Promise<void>;
+  pingDevice: (deviceId: string) => Promise<void>;
   addGeofence: (zone: GeofenceZone) => Promise<void>;
   updateGeofence: (zone: GeofenceZone) => Promise<void>;
   toggleGeofence: (id: string) => Promise<void>;
@@ -138,19 +160,54 @@ export interface GuardianContextValue {
   isCrashAlarmActive: boolean;
   crashFeatures: CrashFeatureVector | null;
   isSOSActive: boolean;
+  incomingEmergency: any | null;
   isAmbientAudioStreaming: boolean;
   activeTamperAlert: TamperAlertPacket | null;
 
   // Actions
   triggerSOS: () => Promise<void>;
   cancelSOS: () => Promise<void>;
+  sendOfflineSmsSOS: () => Promise<boolean>;
   cancelCrashAlarm: () => void;
   confirmCrashSOS: () => void;
-  triggerParentVoiceOverride: (targetUserId: string) => Promise<void>;
+  triggerParentVoiceOverride: (targetUserId: string, phrase?: string) => Promise<void>;
   startAmbientAudio: (targetParentId: string) => Promise<void>;
   stopAmbientAudio: () => void;
   simulateMotionChange: (state: MotionState) => void;
   simulateTamperEvent: (code: number) => void;
+
+  // Standout Safety, Privacy, Elderly Care, Hazards, AI & Device Health
+  safetyTimers: any[];
+  startSafetyTimer: (payload: { destinationName: string; destLat?: number; destLng?: number; durationMin: number; safePin?: string }) => Promise<void>;
+  completeSafetyTimer: (id: string, pin?: string) => Promise<void>;
+  extendSafetyTimer: (id: string, extraMinutes?: number) => Promise<void>;
+  escalateSafetyTimer: (id: string) => Promise<void>;
+  cancelSafetyTimer: (id: string) => Promise<void>;
+
+  guestPasses: any[];
+  createGuestPass: (payload: { guestName: string; durationMin?: number; scope?: 'LIVE_LOCATION' | 'ACTIVE_TRIP' }) => Promise<any>;
+  revokeGuestPass: (id: string) => Promise<void>;
+
+  elderlyCheckIns: any[];
+  saveElderlyCheckIn: (payload: { id?: string; memberUserId: string; memberName: string; enabled?: boolean; cutoffHour?: number; cutoffMinute?: number; graceMinutes?: number; caregiverName?: string }) => Promise<void>;
+  confirmElderlyCheckIn: (id: string, source?: string) => Promise<void>;
+  nudgeElderlyCheckIn: (id: string, escalateToOverdue?: boolean) => Promise<void>;
+  deleteElderlyCheckIn: (id: string) => Promise<void>;
+
+  hazards: any[];
+  liveWeather: LiveWeatherData | null;
+  showRadarOverlay: boolean;
+  setShowRadarOverlay: (v: boolean) => void;
+  reportHazard: (payload: { title: string; category: 'WEATHER' | 'TRAFFIC' | 'CRIME' | 'FLOOD' | 'FIRE'; severity: 'INFO' | 'WARNING' | 'CRITICAL'; latitude: number; longitude: number; radiusMeters?: number; description?: string; durationHours?: number }) => Promise<void>;
+  deleteHazard: (id: string) => Promise<void>;
+  refreshHazards: () => Promise<void>;
+  refreshWeather: () => Promise<void>;
+  refreshGpsNow: () => Promise<void>;
+
+  familyPulse: { summary: string; highlights: string[]; generatedAt: number } | null;
+  refreshFamilyPulse: () => Promise<void>;
+
+  sendDeviceTelemetry: (deviceId: string, payload: { battery?: number; healthSummary?: string; fallDetected?: boolean; obdFaultCode?: string }) => Promise<void>;
 }
 
 const GuardianContext = createContext<GuardianContextValue | null>(null);
@@ -158,6 +215,7 @@ const GuardianContext = createContext<GuardianContextValue | null>(null);
 const DEFAULT_MEMBERS: CircleMember[] = [
   {
     user_id: 'user-maya',
+    device_id: 'user-maya',
     circle_id: 'circle-family-1',
     name: 'Maya',
     email: 'maya@example.com',
@@ -185,6 +243,7 @@ const DEFAULT_MEMBERS: CircleMember[] = [
   },
   {
     user_id: 'user-sam',
+    device_id: 'user-sam',
     circle_id: 'circle-family-1',
     name: 'Sam',
     email: 'sam@example.com',
@@ -203,7 +262,7 @@ const DEFAULT_MEMBERS: CircleMember[] = [
       longitude: 84.0515,
       altitude_meters: 22,
       horizontal_accuracy_meters: 5,
-      speed_mps: 10.7, // ~24 mph
+      speed_mps: 10.7,
       heading_degrees: 85,
       battery_percentage: 67,
       motion_state: MotionState.DRIVING,
@@ -212,6 +271,7 @@ const DEFAULT_MEMBERS: CircleMember[] = [
   },
   {
     user_id: 'user-biscuit',
+    device_id: 'user-biscuit',
     circle_id: 'circle-family-1',
     name: 'Biscuit',
     email: 'biscuit@example.com',
@@ -236,6 +296,36 @@ const DEFAULT_MEMBERS: CircleMember[] = [
       motion_state: MotionState.WALKING,
       h3_res10_index: '8a283082a68ffff',
     },
+  },
+];
+
+const DEFAULT_DEVICES: ConnectedDeviceItem[] = [
+  {
+    id: 'dev-1',
+    name: "Maya's Apple Watch Series 9",
+    type: 'WATCH',
+    assignedTo: 'Maya',
+    battery: 76,
+    status: 'ONLINE',
+    lastSync: 'Active · 1m ago',
+  },
+  {
+    id: 'dev-2',
+    name: "Sam's Galaxy Watch 6",
+    type: 'WATCH',
+    assignedTo: 'Sam',
+    battery: 84,
+    status: 'ONLINE',
+    lastSync: 'Active · Just now',
+  },
+  {
+    id: 'dev-3',
+    name: 'Family SUV OBD-II Diagnostic',
+    type: 'OBD',
+    assignedTo: 'Family Car',
+    battery: 100,
+    status: 'ONLINE',
+    lastSync: 'CAN-bus Telemetry Active',
   },
 ];
 
@@ -310,10 +400,112 @@ function getHaversineDistance(lat1: number, lon1: number, lat2: number, lon2: nu
   return R * c;
 }
 
+function fuzzCoordinates(userId: string, lat: number, lng: number, diameterMeters: number) {
+  const radius = Math.max(250, diameterMeters / 2);
+  const bucket = Math.floor(Date.now() / (30 * 60 * 1000));
+  const seed = `${userId}:${bucket}`;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  const angle = ((hash % 360) * Math.PI) / 180;
+  const dist = radius * (0.35 + (((hash >>> 8) % 55) / 100));
+  const dLat = (dist * Math.cos(angle)) / 111320;
+  const dLng = (dist * Math.sin(angle)) / (111320 * Math.max(0.01, Math.cos((lat * Math.PI) / 180)));
+  return {
+    latitude: Number((lat + dLat).toFixed(6)),
+    longitude: Number((lng + dLng).toFixed(6)),
+  };
+}
+
+function computeGhostExpiry(duration: GhostModeSettings['duration']): number | undefined {
+  const now = Date.now();
+  if (duration === '2h') return now + 2 * 60 * 60 * 1000;
+  if (duration === '8h') return now + 8 * 60 * 60 * 1000;
+  if (duration === 'tomorrow') {
+    const t = new Date();
+    t.setDate(t.getDate() + 1);
+    t.setHours(8, 0, 0, 0);
+    return t.getTime();
+  }
+  return undefined;
+}
+
+function normalizeServerAlert(a: any): CloudAlert {
+  const ts =
+    typeof a.timestamp === 'number' && Number.isFinite(a.timestamp)
+      ? a.timestamp
+      : a.createdAt
+      ? new Date(a.createdAt).getTime()
+      : Date.now();
+  return {
+    id: a.id || `alert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    circleId: a.circleId,
+    userId: a.userId || undefined,
+    userName: a.userName || a.user?.name || '',
+    type: a.type || 'arrival',
+    title: a.title || 'Alert',
+    subtitle: a.subtitle || '',
+    time: a.time || '',
+    timestamp: ts,
+    iconBg: a.iconBg,
+    iconStroke: a.iconStroke,
+    actionLabel: a.actionLabel || undefined,
+    dismissed: Boolean(a.dismissed),
+  };
+}
+
+function normalizeServerMessage(m: any, circleId: string): CloudChatMessage {
+  const ts =
+    typeof m.timestamp === 'number' && Number.isFinite(m.timestamp)
+      ? m.timestamp
+      : m.createdAt
+      ? new Date(m.createdAt).getTime()
+      : Date.now();
+  return {
+    id: m.id || `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    circleId: m.circleId || circleId,
+    senderId: m.senderId || 'anonymous',
+    senderName: m.senderName || m.sender?.name || 'Member',
+    senderRole: m.senderRole || 'Member',
+    threadId: m.threadId || 'group',
+    recipientId: m.recipientId || undefined,
+    avatarColor: m.avatarColor || m.sender?.avatarColor,
+    avatarInitial: m.avatarInitial || m.sender?.initial,
+    text: m.text || '',
+    imageUrl: m.imageUrl || undefined,
+    timestamp: ts,
+  };
+}
+
+function normalizeServerGeofence(g: any): GeofenceZone {
+  const lat = Number(g.latitude ?? g.center?.latitude ?? 28.1882);
+  const lng = Number(g.longitude ?? g.center?.longitude ?? 84.0621);
+  return {
+    geofence_id: g.id || g.geofence_id,
+    circle_id: g.circleId || g.circle_id || 'circle-family-1',
+    name: g.name,
+    type: (g.type as 'SAFE' | 'DANGER' | 'CUSTOM') || 'SAFE',
+    is_active: g.isActive !== undefined ? Boolean(g.isActive) : g.is_active !== false,
+    radius_meters: Number(g.radiusMeters ?? g.radius_meters ?? 150),
+    color: g.color || (g.type === 'DANGER' ? '#EF4444' : '#2F5FD0'),
+    icon: g.icon || (g.type === 'DANGER' ? '⚠️' : '🏠'),
+    center: { latitude: lat, longitude: lng },
+    coordinates: [
+      { latitude: lat - 0.001, longitude: lng - 0.001 },
+      { latitude: lat + 0.001, longitude: lng - 0.001 },
+      { latitude: lat + 0.001, longitude: lng + 0.001 },
+      { latitude: lat - 0.001, longitude: lng + 0.001 },
+    ],
+    h3_cells: g.h3_cells || [],
+  };
+}
+
 export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [deviceId, setDeviceId] = useState('00000000-0000-4000-8000-000000000001');
   const [circleId, setCircleId] = useState('circle-family-1');
   const [circleName, setCircleName] = useState('Our Family');
+  const [activeInviteCode, setActiveInviteCode] = useState('SAFE-8921');
   const [userRole] = useState<UserRole>(UserRole.PARENT);
   const [currentMotionState, setCurrentMotionState] = useState<MotionState>(MotionState.STATIONARY);
   const [currentLocation, setCurrentLocation] = useState<DeviceLocationPing | null>(null);
@@ -321,127 +513,253 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   const [members, setMembers] = useState<CircleMember[]>(DEFAULT_MEMBERS);
   const [geofences, setGeofences] = useState<GeofenceZone[]>(DEFAULT_GEOFENCES);
+  const [devices, setDevices] = useState<ConnectedDeviceItem[]>(DEFAULT_DEVICES);
+
   const geofencesRef = useRef<GeofenceZone[]>(DEFAULT_GEOFENCES);
   geofencesRef.current = geofences;
 
-  // Multi-Circle, Alerts & Messages State
   const [userCircles, setUserCircles] = useState<UserCircleItem[]>([
-    { id: 'circle-family-1', name: 'Our Family', memberCount: 4, description: 'Primary circle · 4 members, 1 pet', role: 'Mom' }
+    { id: 'circle-family-1', name: 'Our Family', memberCount: 4, description: 'Primary circle · Family network', inviteCode: 'SAFE-8921', role: 'Mom' },
   ]);
   const [alerts, setAlerts] = useState<CloudAlert[]>([]);
   const [messages, setMessages] = useState<CloudChatMessage[]>([]);
+  const dismissedAlertIdsRef = useRef<Set<string>>(new Set());
 
-  // Real-Time Driving Telematics State
   const [latestTrip, setLatestTrip] = useState<any | null>(null);
   const [activeTrip, setActiveTrip] = useState<LiveDrivingTrip | null>(null);
-  const liveTripRef = useRef<LiveDrivingTrip>({
-    isActive: false,
-    startTime: 0,
-    startLat: 0,
-    startLng: 0,
-    lastLat: 0,
-    lastLng: 0,
-    lastSpeedMps: 0,
-    lastTimestamp: 0,
-    distanceMeters: 0,
-    topSpeedMps: 0,
-    speedReadings: [],
-    rapidAccelEvents: 0,
-    hardBrakingEvents: 0,
-    phoneUsageEvents: 0,
-  });
 
-  // User Profile & Settings
   const [userProfile, setUserProfile] = useState<UserProfile>(DEFAULT_USER_PROFILE);
+  const userProfileRef = useRef<UserProfile>(DEFAULT_USER_PROFILE);
+  userProfileRef.current = userProfile;
+
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  settingsRef.current = settings;
+
   const [locationPermission, setLocationPermission] = useState<'granted' | 'denied' | 'undetermined'>('granted');
 
-  // Ghost Mode Location Obfuscation
   const [ghostMode, setGhostModeState] = useState<GhostModeSettings>({
     enabled: false,
+    mode: 'exact',
     duration: '2h',
     diameterMeters: 1000,
   });
+  const ghostModeRef = useRef<GhostModeSettings>(ghostMode);
+  ghostModeRef.current = ghostMode;
+
+  const [isCrashAlarmActive, setIsCrashAlarmActive] = useState(false);
+  const [crashFeatures, setCrashFeatures] = useState<CrashFeatureVector | null>(null);
+  const [isSOSActive, setIsSOSActive] = useState(false);
+  const isSOSActiveRef = useRef(false);
+  isSOSActiveRef.current = isSOSActive;
+  const [incomingEmergency, setIncomingEmergency] = useState<any | null>(null);
+  const [isAmbientAudioStreaming, setIsAmbientAudioStreaming] = useState(false);
+  const [activeTamperAlert, setActiveTamperAlert] = useState<TamperAlertPacket | null>(null);
+
+  // Standout feature states
+  const [safetyTimers, setSafetyTimers] = useState<any[]>([]);
+  const safetyTimersRef = useRef<any[]>([]);
+  safetyTimersRef.current = safetyTimers;
+  const [guestPasses, setGuestPasses] = useState<any[]>([]);
+  const [elderlyCheckIns, setElderlyCheckIns] = useState<any[]>([]);
+  const [hazards, setHazards] = useState<any[]>([]);
+  const [liveWeather, setLiveWeather] = useState<LiveWeatherData | null>(null);
+  const lastWeatherFetchRef = useRef<{ time: number; lat: number; lng: number }>({ time: 0, lat: 0, lng: 0 });
+  const currentLocationRef = useRef<DeviceLocationPing | null>(null);
+  currentLocationRef.current = currentLocation;
+  const [showRadarOverlay, setShowRadarOverlay] = useState<boolean>(false);
+  const [familyPulse, setFamilyPulse] = useState<{ summary: string; highlights: string[]; generatedAt: number } | null>(null);
+
+  // Helper: merge alerts deduplicating by ID and excluding dismissed alerts
+  const mergeAlerts = (incoming: CloudAlert[], replace = false) => {
+    setAlerts((prev) => {
+      const map = new Map<string, CloudAlert>();
+      if (!replace) {
+        prev.forEach((a) => {
+          if (!dismissedAlertIdsRef.current.has(a.id)) map.set(a.id, a);
+        });
+      }
+      incoming.forEach((a) => {
+        if (!a.dismissed && !dismissedAlertIdsRef.current.has(a.id)) {
+          map.set(a.id, a);
+        }
+      });
+      return Array.from(map.values()).sort((x, y) => (y.timestamp || 0) - (x.timestamp || 0));
+    });
+  };
+
+  // Helper: merge messages deduplicating by ID
+  const mergeMessages = (incoming: CloudChatMessage[]) => {
+    setMessages((prev) => {
+      const map = new Map<string, CloudChatMessage>();
+      prev.forEach((m) => map.set(m.id, m));
+      incoming.forEach((m) => map.set(m.id, m));
+      return Array.from(map.values()).sort((x, y) => (x.timestamp || 0) - (y.timestamp || 0));
+    });
+  };
+
+  // Sync Home geofence center into TravelTrackingService for accurate ETA alerts
+  useEffect(() => {
+    const home = geofences.find((g) => g.is_active !== false && g.name.toLowerCase().includes('home'));
+    const lat = home?.center?.latitude ?? home?.coordinates?.[0]?.latitude;
+    const lng = home?.center?.longitude ?? home?.coordinates?.[0]?.longitude;
+    if (lat !== undefined && lng !== undefined) {
+      TravelTrackingService.getInstance().setHomeLocation(lat, lng);
+    }
+  }, [geofences]);
+
+  // Sync driving alert preference into TravelTrackingService
+  useEffect(() => {
+    TravelTrackingService.getInstance().setDrivingAlertsEnabled(settings.notifyDriving);
+  }, [settings.notifyDriving]);
 
   const setGhostMode = async (newSettings: GhostModeSettings) => {
-    setGhostModeState(newSettings);
+    const expiresAt = newSettings.enabled ? computeGhostExpiry(newSettings.duration) : undefined;
+    const normalized: GhostModeSettings = { ...newSettings, expiresAt };
+    setGhostModeState(normalized);
+    ghostModeRef.current = normalized;
     try {
-      await AsyncStorage.setItem('@safefamily_ghost_mode', JSON.stringify(newSettings));
-      await ApiService.updateGhostMode(circleId, deviceId, newSettings.enabled, newSettings.diameterMeters).catch(() => {});
+      await AsyncStorage.setItem('@safefamily_ghost_mode', JSON.stringify(normalized));
+      await Promise.all([
+        ApiService.updateGhostMode(circleId, deviceId, normalized.enabled, normalized.diameterMeters).catch(() => {}),
+        FirebaseService.updateMemberGhostMode(circleId, deviceId, normalized.enabled, normalized.diameterMeters).catch(() => {}),
+      ]);
     } catch {}
   };
 
-  // Load persisted userProfile and settings
+  // Load persisted state on startup
   useEffect(() => {
     (async () => {
       try {
-        const storedProfile = await AsyncStorage.getItem('@safefamily_user_profile');
-        if (storedProfile) {
-          setUserProfile(JSON.parse(storedProfile));
-        }
-        const storedSettings = await AsyncStorage.getItem('@safefamily_app_settings');
-        if (storedSettings) {
-          setSettings(JSON.parse(storedSettings));
-        }
-        const storedGhost = await AsyncStorage.getItem('@safefamily_ghost_mode');
+        const [
+          storedProfile,
+          storedSettings,
+          storedGhost,
+          storedCircleId,
+          storedCircleName,
+          storedInviteCode,
+          storedTrip,
+          storedGeofences,
+          storedDevices,
+          storedDismissed,
+        ] = await Promise.all([
+          AsyncStorage.getItem('@safefamily_user_profile'),
+          AsyncStorage.getItem('@safefamily_app_settings'),
+          AsyncStorage.getItem('@safefamily_ghost_mode'),
+          AsyncStorage.getItem('@safefamily_active_circle_id'),
+          AsyncStorage.getItem('@safefamily_active_circle_name'),
+          AsyncStorage.getItem('@safefamily_active_invite_code'),
+          AsyncStorage.getItem('@safefamily_latest_user_trip'),
+          AsyncStorage.getItem('@safefamily_saved_geofences'),
+          AsyncStorage.getItem('@safefamily_saved_devices'),
+          AsyncStorage.getItem('@safefamily_dismissed_alerts'),
+        ]);
+
+        if (storedProfile) setUserProfile(JSON.parse(storedProfile));
+        if (storedSettings) setSettings(JSON.parse(storedSettings));
         if (storedGhost) {
-          setGhostModeState(JSON.parse(storedGhost));
+          const parsedGhost: GhostModeSettings = JSON.parse(storedGhost);
+          if (parsedGhost.expiresAt && parsedGhost.expiresAt < Date.now()) {
+            parsedGhost.enabled = false;
+            parsedGhost.expiresAt = undefined;
+          }
+          setGhostModeState(parsedGhost);
         }
-        const storedCircleName = await AsyncStorage.getItem('@safefamily_active_circle_name');
-        if (storedCircleName) {
-          setCircleName(storedCircleName);
-        }
-        const storedTrip = await AsyncStorage.getItem('@safefamily_latest_user_trip');
-        if (storedTrip) {
-          setLatestTrip(JSON.parse(storedTrip));
-        }
-        const storedGeofences = await AsyncStorage.getItem('@safefamily_saved_geofences');
+        if (storedCircleId) setCircleId(storedCircleId);
+        if (storedCircleName) setCircleName(storedCircleName);
+        if (storedInviteCode) setActiveInviteCode(storedInviteCode);
+        if (storedTrip) setLatestTrip(JSON.parse(storedTrip));
         if (storedGeofences) {
-          try {
-            const parsed = JSON.parse(storedGeofences);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              setGeofences(parsed);
-            }
-          } catch {}
+          const parsed = JSON.parse(storedGeofences);
+          if (Array.isArray(parsed) && parsed.length > 0) setGeofences(parsed);
         }
-        // Check actual location permission
+        if (storedDevices) {
+          const parsed = JSON.parse(storedDevices);
+          if (Array.isArray(parsed) && parsed.length > 0) setDevices(parsed);
+        }
+        if (storedDismissed) {
+          const arr = JSON.parse(storedDismissed);
+          if (Array.isArray(arr)) dismissedAlertIdsRef.current = new Set(arr);
+        }
+
         const { status } = await Location.getForegroundPermissionsAsync();
         setLocationPermission(status === 'granted' ? 'granted' : 'denied');
+
+        // Restore last known real GPS ping & cached weather for instant cold-start display
+        AsyncStorage.getItem('@safefamily_last_gps_ping').then((raw) => {
+          if (raw) {
+            try {
+              const savedPing = JSON.parse(raw) as DeviceLocationPing;
+              if (Number.isFinite(savedPing?.latitude) && Number.isFinite(savedPing?.longitude)) {
+                setCurrentLocation((prev) => prev || savedPing);
+              }
+            } catch {}
+          }
+        }).catch(() => {});
+        WeatherService.getCachedWeather().then((w) => {
+          if (w) setLiveWeather((prev) => prev || w);
+        }).catch(() => {});
       } catch (e) {
-        console.log('[GuardianContext] Error loading stored profile/settings', e);
+        console.log('[GuardianContext] Error loading stored state', e);
       }
     })();
   }, []);
 
   const updateUserProfile = async (updates: Partial<UserProfile>) => {
-    const updated = { ...userProfile, ...updates };
+    const updated = { ...userProfileRef.current, ...updates };
     if (updates.name && !updates.initial) {
       updated.initial = updates.name.trim().charAt(0).toUpperCase();
     }
     setUserProfile(updated);
+    userProfileRef.current = updated;
     try {
       await AsyncStorage.setItem('@safefamily_user_profile', JSON.stringify(updated));
-      await ApiService.loginOrRegister({
-        name: updated.name,
-        phone: updated.phone,
-        email: updated.email,
-        role: updated.role,
-        birthday: updated.birthday,
-        avatarColor: updated.avatarColor,
-        avatarUrl: updated.avatar_url,
-      }).catch(() => {});
+      await Promise.all([
+        ApiService.updateUserProfile(deviceId, {
+          name: updated.name,
+          phone: updated.phone,
+          email: updated.email,
+          role: updated.role,
+          birthday: updated.birthday,
+          avatarColor: updated.avatarColor,
+          avatarUrl: updated.avatar_url,
+          initial: updated.initial,
+        }).catch(() =>
+          ApiService.loginOrRegister({
+            userId: deviceId,
+            name: updated.name,
+            phone: updated.phone,
+            email: updated.email,
+            role: updated.role,
+            birthday: updated.birthday,
+            avatarColor: updated.avatarColor,
+            avatarUrl: updated.avatar_url,
+          }).catch(() => {})
+        ),
+        FirebaseService.syncUserProfile(deviceId, {
+          name: updated.name,
+          phone: updated.phone,
+          email: updated.email,
+          role: updated.role,
+          birthday: updated.birthday,
+          avatarColor: updated.avatarColor,
+          avatarUrl: updated.avatar_url,
+          initial: updated.initial,
+        }).catch(() => {}),
+      ]);
     } catch {}
   };
 
   const updateSettings = async (key: keyof AppSettings, val: boolean) => {
-    const updated = { ...settings, [key]: val };
+    const updated = { ...settingsRef.current, [key]: val };
     setSettings(updated);
+    settingsRef.current = updated;
     if (key === 'crashDetection') {
-      if (val) {
-        CrashDetector.getInstance().start();
-      } else {
-        CrashDetector.getInstance().stop();
-      }
+      if (val) CrashDetector.getInstance().start();
+      else CrashDetector.getInstance().stop();
+    }
+    if (key === 'notifyDriving') {
+      TravelTrackingService.getInstance().setDrivingAlertsEnabled(val);
     }
     try {
       await AsyncStorage.setItem('@safefamily_app_settings', JSON.stringify(updated));
@@ -450,12 +768,10 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   const requestLocationPermission = async (): Promise<boolean> => {
     try {
-      // 1. Request Foreground Location
       const { status } = await Location.requestForegroundPermissionsAsync();
       const granted = status === 'granted';
       setLocationPermission(granted ? 'granted' : 'denied');
 
-      // 2. Request Background Location & Notifications (Take every permission requested by user)
       if (granted) {
         try {
           await Location.requestBackgroundPermissionsAsync();
@@ -478,39 +794,37 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     Linking.openSettings();
   };
 
-  const [isCrashAlarmActive, setIsCrashAlarmActive] = useState(false);
-  const [crashFeatures, setCrashFeatures] = useState<CrashFeatureVector | null>(null);
-  const [isSOSActive, setIsSOSActive] = useState(false);
-  const [isAmbientAudioStreaming, setIsAmbientAudioStreaming] = useState(false);
-  const [activeTamperAlert, setActiveTamperAlert] = useState<TamperAlertPacket | null>(null);
-
+  // Main real-time subsystem effect
   useEffect(() => {
-    // 1. Initialize Telemetry Pipeline
+    const wsBase = ApiConfig.getWsUrl();
+    const httpBase = ApiConfig.getBaseUrl();
+
+    // 1. Initialize Telemetry WebSocket Pipeline
     const telemetry = TelemetryClient.getInstance();
+    telemetry.disconnect();
     telemetry.init(
-      `ws://localhost:8080/ws/telemetry?user_id=${deviceId}&circle_id=${circleId}`,
-      'http://localhost:8080',
-      (latMs) => {
-        setTelemetryLatencyMs(latMs);
-      }
+      `${wsBase}/ws/telemetry?user_id=${encodeURIComponent(deviceId)}&circle_id=${encodeURIComponent(circleId)}`,
+      httpBase,
+      (latMs) => setTelemetryLatencyMs(latMs)
     );
 
-    // Listen for live peer location updates
     telemetry.setOnMemberLocationUpdate((update) => {
       setMembers((prev) => {
-        const existingIndex = prev.findIndex((m) => m.user_id === update.userId);
+        const existingIndex = prev.findIndex(
+          (m) => m.user_id === update.userId || m.device_id === update.userId
+        );
         const updatedLocation: DeviceLocationPing = {
           device_id: update.userId,
-          circle_id: update.circleId,
-          timestamp_epoch_ms: update.timestamp,
+          circle_id: update.circleId || circleId,
+          timestamp_epoch_ms: update.timestamp || Date.now(),
           latitude: update.latitude,
           longitude: update.longitude,
-          altitude_meters: 10,
-          horizontal_accuracy_meters: 5,
+          altitude_meters: update.altitude || 10,
+          horizontal_accuracy_meters: update.accuracy || 5,
           speed_mps: update.speed || 0,
-          heading_degrees: 0,
-          battery_percentage: update.battery || 100,
-          motion_state: update.speed > 5 ? MotionState.DRIVING : MotionState.STATIONARY,
+          heading_degrees: update.heading || 0,
+          battery_percentage: update.battery ?? 100,
+          motion_state: update.speed > 5 ? MotionState.DRIVING : update.speed > 0.6 ? MotionState.WALKING : MotionState.STATIONARY,
           h3_res10_index: '',
         };
 
@@ -518,78 +832,335 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           const copy = [...prev];
           copy[existingIndex] = {
             ...copy[existingIndex],
-            status_text: update.statusText || copy[existingIndex].status_text,
+            status: 'ONLINE',
+            status_text: update.isGhost ? 'Ghost Mode · Approximate area' : (update.statusText || copy[existingIndex].status_text),
             last_location: updatedLocation,
           };
           return copy;
-        } else {
-          // Dynamic new member discovered on circle
-          const newMember: CircleMember = {
+        }
+        return [
+          {
             user_id: update.userId,
-            circle_id: update.circleId,
-            name: update.userName || `Member (${update.userId.substring(0, 4)})`,
+            device_id: update.userId,
+            circle_id: update.circleId || circleId,
+            name: update.userName || `Member (${String(update.userId).substring(0, 4)})`,
             email: '',
             phone_number: '',
             role: UserRole.SON,
             status: 'ONLINE',
             avatar_initial: (update.userName || 'M').charAt(0).toUpperCase(),
             color: '#2F5FD0',
-            status_text: update.statusText || 'Active now',
-            location_name: 'Near you',
+            status_text: update.isGhost ? 'Ghost Mode · Approximate area' : (update.statusText || 'Active now'),
+            location_name: update.isGhost ? 'Approximate Area' : 'Near you',
             last_location: updatedLocation,
-          };
-          return [newMember, ...prev];
-        }
+          },
+          ...prev,
+        ];
       });
+    });
+
+    telemetry.setOnAlertBroadcast((payload) => {
+      if (payload?.alert) mergeAlerts([normalizeServerAlert(payload.alert)]);
+    });
+
+    telemetry.setOnAlertDismissed((payload) => {
+      if (payload?.alertId) {
+        dismissedAlertIdsRef.current.add(payload.alertId);
+        setAlerts((prev) => prev.filter((a) => a.id !== payload.alertId));
+      }
+    });
+
+    telemetry.setOnChatMessage((payload) => {
+      if (payload?.message) mergeMessages([normalizeServerMessage(payload.message, circleId)]);
+    });
+
+    telemetry.setOnSOSAlert((payload) => {
+      if (payload?.type === 'SOS_ALERT') {
+        setIncomingEmergency(payload);
+        if (payload.userId === deviceId) setIsSOSActive(true);
+      } else if (payload?.type === 'SOS_RESOLVED') {
+        setIncomingEmergency(null);
+        if (!payload.userId || payload.userId === deviceId) setIsSOSActive(false);
+      }
+    });
+
+    telemetry.setOnHubUpdated((payload) => {
+      if (payload?.circleId === circleId && payload?.hub) {
+        FamilyHubService.getInstance().applyRemoteHubData(circleId, payload.hub).catch(() => {});
+      }
+    });
+
+    telemetry.setOnGeofenceUpdated((payload) => {
+      if (!payload) return;
+      if (payload.action === 'deleted' && payload.geofenceId) {
+        setGeofences((prev) => {
+          const next = prev.filter((g) => g.geofence_id !== payload.geofenceId);
+          AsyncStorage.setItem('@safefamily_saved_geofences', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      } else if (payload.geofence) {
+        const normalized = normalizeServerGeofence(payload.geofence);
+        setGeofences((prev) => {
+          const exists = prev.some((g) => g.geofence_id === normalized.geofence_id);
+          const next = exists
+            ? prev.map((g) => (g.geofence_id === normalized.geofence_id ? normalized : g))
+            : [normalized, ...prev];
+          AsyncStorage.setItem('@safefamily_saved_geofences', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      }
+    });
+
+    telemetry.setOnTamperAlert((payload) => {
+      if (payload?.deviceId) {
+        setMembers((prev) =>
+          prev.map((m) =>
+            m.user_id === payload.deviceId || m.device_id === payload.deviceId || m.last_location?.device_id === payload.deviceId
+              ? { ...m, status: 'AIRPLANE_MODE_ON', diagnostic_alert: payload.eventType || 'Tamper Alert' }
+              : m
+          )
+        );
+      }
+    });
+
+    telemetry.setOnSafetyTimer((payload) => {
+      if (!payload) return;
+      if (payload.timer) {
+        setSafetyTimers((prev) => {
+          const exists = prev.some((t) => t.id === payload.timer.id);
+          const next = exists
+            ? prev.map((t) => (t.id === payload.timer.id ? payload.timer : t))
+            : [payload.timer, ...prev];
+          AsyncStorage.setItem('@safefamily_safety_timers', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      } else if (payload.timerId && payload.action === 'deleted') {
+        setSafetyTimers((prev) => {
+          const next = prev.filter((t) => t.id !== payload.timerId);
+          AsyncStorage.setItem('@safefamily_safety_timers', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      }
+    });
+
+    telemetry.setOnElderlyCheckIn((payload) => {
+      if (!payload) return;
+      if (payload.checkIn) {
+        setElderlyCheckIns((prev) => {
+          const exists = prev.some((c) => c.id === payload.checkIn.id);
+          const next = exists
+            ? prev.map((c) => (c.id === payload.checkIn.id ? payload.checkIn : c))
+            : [payload.checkIn, ...prev];
+          AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      } else if (payload.id && payload.action === 'deleted') {
+        setElderlyCheckIns((prev) => {
+          const next = prev.filter((c) => c.id !== payload.id);
+          AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      }
+    });
+
+    telemetry.setOnHazardUpdated((payload) => {
+      if (!payload) return;
+      if (payload.action === 'deleted' && payload.hazardId) {
+        setHazards((prev) => {
+          const next = prev.filter((h) => h.id !== payload.hazardId);
+          AsyncStorage.setItem('@safefamily_hazards', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      } else if (payload.hazard) {
+        setHazards((prev) => {
+          const exists = prev.some((h) => h.id === payload.hazard.id);
+          const next = exists
+            ? prev.map((h) => (h.id === payload.hazard.id ? payload.hazard : h))
+            : [payload.hazard, ...prev];
+          AsyncStorage.setItem('@safefamily_hazards', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      }
+    });
+
+    telemetry.setOnDeviceHealthAlert((payload) => {
+      if (payload?.device) {
+        setDevices((prev) => {
+          const next = prev.map((d) => (d.id === payload.device.id ? { ...d, ...payload.device } : d));
+          AsyncStorage.setItem('@safefamily_saved_devices', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      }
     });
 
     telemetry.connect();
 
-    // Firebase Cloud Real-Time Synchronization for Play Store testers
+    // Hydrate from unified backend REST API
+    ApiService.getAlerts(circleId)
+      .then((res) => {
+        if (res?.alerts && res.alerts.length > 0) {
+          mergeAlerts(res.alerts.map(normalizeServerAlert));
+        }
+      })
+      .catch(() => {});
+
+    ApiService.getMessages(circleId)
+      .then((res) => {
+        if (res?.messages && res.messages.length > 0) {
+          mergeMessages(res.messages.map((m) => normalizeServerMessage(m, circleId)));
+        }
+      })
+      .catch(() => {});
+
+    ApiService.getGeofences(circleId)
+      .then((res) => {
+        if (res?.geofences && res.geofences.length > 0) {
+          const normalized = res.geofences.map(normalizeServerGeofence);
+          setGeofences(normalized);
+          AsyncStorage.setItem('@safefamily_saved_geofences', JSON.stringify(normalized)).catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    ApiService.getDevices(circleId)
+      .then((res) => {
+        if (res?.devices && res.devices.length > 0) {
+          setDevices(res.devices);
+          AsyncStorage.setItem('@safefamily_saved_devices', JSON.stringify(res.devices)).catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    ApiService.getCircleDetails(circleId)
+      .then((res) => {
+        if (res?.circle?.inviteCode) {
+          setActiveInviteCode(res.circle.inviteCode);
+          AsyncStorage.setItem('@safefamily_active_invite_code', res.circle.inviteCode).catch(() => {});
+        }
+        if (res?.circle?.name) {
+          setCircleName(res.circle.name);
+        }
+      })
+      .catch(() => {});
+
+    FamilyHubService.getInstance().syncFromCloud(circleId).catch(() => {});
+
+    // Hydrate standout safety/privacy/elderly/hazards/AI states (server with local fallback)
+    AsyncStorage.getItem('@safefamily_safety_timers').then((raw) => {
+      if (raw) { try { const p = JSON.parse(raw); if (Array.isArray(p)) setSafetyTimers(p); } catch {} }
+    }).catch(() => {});
+    AsyncStorage.getItem('@safefamily_guest_passes').then((raw) => {
+      if (raw) { try { const p = JSON.parse(raw); if (Array.isArray(p)) setGuestPasses(p); } catch {} }
+    }).catch(() => {});
+    AsyncStorage.getItem('@safefamily_elderly_checkins').then((raw) => {
+      if (raw) { try { const p = JSON.parse(raw); if (Array.isArray(p)) setElderlyCheckIns(p); } catch {} }
+    }).catch(() => {});
+    AsyncStorage.getItem('@safefamily_hazards').then((raw) => {
+      if (raw) { try { const p = JSON.parse(raw); if (Array.isArray(p)) setHazards(p); } catch {} }
+    }).catch(() => {});
+
+    ApiService.getSafetyTimers(circleId)
+      .then((res) => {
+        if (res?.timers) {
+          setSafetyTimers(res.timers);
+          AsyncStorage.setItem('@safefamily_safety_timers', JSON.stringify(res.timers)).catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    ApiService.getGuestPasses(circleId)
+      .then((res) => {
+        if (res?.passes) {
+          setGuestPasses(res.passes);
+          AsyncStorage.setItem('@safefamily_guest_passes', JSON.stringify(res.passes)).catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    ApiService.getElderlyCheckIns(circleId)
+      .then((res) => {
+        if (res?.checkIns) {
+          setElderlyCheckIns(res.checkIns);
+          AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(res.checkIns)).catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    // Fetch real live weather directly from Open-Meteo (works standalone on phone without localhost server)
+    const startupLat = currentLocationRef.current?.latitude ?? 28.1882;
+    const startupLng = currentLocationRef.current?.longitude ?? 84.0621;
+    WeatherService.fetchWeather(startupLat, startupLng)
+      .then((w) => {
+        if (w) {
+          setLiveWeather(w);
+          lastWeatherFetchRef.current = { time: Date.now(), lat: startupLat, lng: startupLng };
+        }
+      })
+      .catch(() => {});
+
+    ApiService.getHazards(circleId, startupLat, startupLng)
+      .then((res) => {
+        if (res?.hazards) {
+          setHazards(res.hazards);
+          AsyncStorage.setItem('@safefamily_hazards', JSON.stringify(res.hazards)).catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    ApiService.getAiFamilyPulse(circleId)
+      .then((res) => {
+        if (res?.pulse) setFamilyPulse(res.pulse);
+      })
+      .catch(() => {
+        // Offline local pulse summary fallback
+        setFamilyPulse({
+          summary: 'All family members are connected. Tap to scan a flyer/receipt or build a smart grocery list.',
+          highlights: [
+            `${geofencesRef.current.filter((g) => g.is_active !== false).length} active safe zones monitored`,
+            'Offline SMS SOS fallback ready with last GPS breadcrumb',
+          ],
+          generatedAt: Date.now(),
+        });
+      });
+
+    // Firebase Cloud Real-Time Synchronization
     let unsubLocations: (() => void) | null = null;
     let unsubGeofences: (() => void) | null = null;
     let unsubAlerts: (() => void) | null = null;
     let unsubMessages: (() => void) | null = null;
     let unsubUserCircles: (() => void) | null = null;
+    let unsubHub: (() => void) | null = null;
+    let unsubDevices: (() => void) | null = null;
 
     (async () => {
       try {
         const authUser = await FirebaseService.ensureAuthenticated();
-        if (authUser && authUser.uid) {
+        if (authUser?.uid && authUser.uid !== deviceId) {
           setDeviceId(authUser.uid);
+          return; // Effect will re-run with authenticated UID
         }
 
-        const storedCircleId = await AsyncStorage.getItem('@safefamily_active_circle_id');
-        const activeCircle = storedCircleId || circleId;
-        if (storedCircleId) {
-          setCircleId(storedCircleId);
-        }
-
-        // Sync user profile to Firestore
-        await FirebaseService.syncUserProfile(authUser.uid, {
-          name: userProfile.name,
-          phone: userProfile.phone,
-          email: userProfile.email,
-          role: userProfile.role,
-          birthday: userProfile.birthday,
-          avatarColor: userProfile.avatarColor,
-          avatarUrl: userProfile.avatar_url,
+        const prof = userProfileRef.current;
+        FirebaseService.syncUserProfile(authUser.uid, {
+          name: prof.name,
+          phone: prof.phone,
+          email: prof.email,
+          role: prof.role,
+          birthday: prof.birthday,
+          avatarColor: prof.avatarColor,
+          avatarUrl: prof.avatar_url,
+          initial: prof.initial,
         }).catch(() => {});
 
-        // Listen for live locations from all circle members in Firestore
-        unsubLocations = FirebaseService.listenCircleLocations(activeCircle, (cloudMembers) => {
-          if (cloudMembers && cloudMembers.length > 0) {
+        unsubLocations = FirebaseService.listenCircleLocations(circleId, (cloudMembers) => {
+          if (cloudMembers.length > 0) {
             setMembers((prev) => {
               const updated = [...prev];
               cloudMembers.forEach((cm) => {
-                if (cm.user_id === authUser.uid) return; // Keep local GPS as source of truth for self
+                if (cm.user_id === authUser.uid) return;
                 const idx = updated.findIndex((m) => m.user_id === cm.user_id);
                 if (idx >= 0) {
-                  updated[idx] = {
-                    ...updated[idx],
-                    ...cm,
-                    last_location: cm.last_location || updated[idx].last_location,
-                  };
+                  updated[idx] = { ...updated[idx], ...cm, last_location: cm.last_location || updated[idx].last_location };
                 } else {
                   updated.push(cm);
                 }
@@ -599,52 +1170,51 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           }
         });
 
-        // Listen for live geofences from Firestore
-        unsubGeofences = FirebaseService.listenGeofences(activeCircle, (cloudZones) => {
-          if (cloudZones && cloudZones.length > 0) {
+        unsubGeofences = FirebaseService.listenGeofences(circleId, (cloudZones) => {
+          if (cloudZones.length > 0) {
             setGeofences(cloudZones);
           }
         });
 
-        // Listen for live circle alerts from Firestore
-        unsubAlerts = FirebaseService.listenCircleAlerts(activeCircle, (cloudAlerts) => {
-          if (cloudAlerts && cloudAlerts.length > 0) {
-            setAlerts(cloudAlerts);
+        unsubAlerts = FirebaseService.listenCircleAlerts(circleId, (cloudAlerts) => {
+          if (cloudAlerts.length > 0) {
+            mergeAlerts(cloudAlerts);
           }
         });
 
-        // Listen for live chat messages from Firestore
-        unsubMessages = FirebaseService.listenCircleMessages(activeCircle, (cloudMsgs) => {
-          if (cloudMsgs && cloudMsgs.length > 0) {
-            setMessages(cloudMsgs);
+        unsubMessages = FirebaseService.listenCircleMessages(circleId, (cloudMsgs) => {
+          if (cloudMsgs.length > 0) {
+            mergeMessages(cloudMsgs);
           }
         });
 
-        // Listen for user's circles from Firestore
         unsubUserCircles = FirebaseService.listenUserCircles(authUser.uid, (cloudCircles) => {
-          if (cloudCircles && cloudCircles.length > 0) {
+          if (cloudCircles.length > 0) {
             setUserCircles(cloudCircles);
+            const active = cloudCircles.find((c) => c.id === circleId);
+            if (active?.inviteCode) {
+              setActiveInviteCode(active.inviteCode);
+            }
           }
         });
 
-        // Initial fetch from backend SQLite fallback if cloud empty
-        ApiService.getAlerts(activeCircle).then((res) => {
-          if (res?.alerts && res.alerts.length > 0 && alerts.length === 0) {
-            setAlerts(res.alerts as any);
+        unsubHub = FirebaseService.listenHubData(circleId, (remoteHub) => {
+          if (remoteHub) {
+            FamilyHubService.getInstance().applyRemoteHubData(circleId, remoteHub).catch(() => {});
           }
-        }).catch(() => {});
+        });
 
-        ApiService.getMessages(activeCircle).then((res) => {
-          if (res?.messages && res.messages.length > 0 && messages.length === 0) {
-            setMessages(res.messages as any);
+        unsubDevices = FirebaseService.listenDevices(circleId, (cloudDevs) => {
+          if (cloudDevs.length > 0) {
+            setDevices(cloudDevs as ConnectedDeviceItem[]);
           }
-        }).catch(() => {});
+        });
       } catch (e) {
         console.log('[GuardianContext] Firebase sync setup error:', e);
       }
     })();
 
-    // 2. Initialize Travel Tracking Service & Driving Telematics
+    // 2. TravelTrackingService — SINGLE source of truth for driving trips & route breadcrumbs
     const travelService = TravelTrackingService.getInstance();
     const unsubTripChange = travelService.addTripChangeListener((active) => {
       if (active && active.isActive) {
@@ -683,49 +1253,6 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     let hasAdaptedToUserLocation = false;
     let previousInsideZoneIds = new Set<string>();
     let hasAlertedLowBattery = false;
-
-    const finalizeDrivingTrip = async (trip: LiveDrivingTrip) => {
-      if (trip.distanceMeters < 300) return; // Disregard micro-movements
-      const durationMin = Math.max(1, Math.round((Date.now() - trip.startTime) / 60000));
-      const distanceKm = Number((trip.distanceMeters / 1000).toFixed(2));
-      const topSpeedKmh = Math.round(trip.topSpeedMps * 3.6);
-      const avgMps = trip.speedReadings.length > 0
-        ? trip.speedReadings.reduce((a, b) => a + b, 0) / trip.speedReadings.length
-        : trip.topSpeedMps * 0.55;
-      const avgSpeedKmh = Math.round(avgMps * 3.6);
-      const score = Math.max(50, 100 - (trip.rapidAccelEvents * 5) - (trip.hardBrakingEvents * 8));
-
-      const tripRecord = {
-        userId: deviceId,
-        circleId,
-        title: `Drive with ${userProfile.name}`,
-        startTime: new Date(trip.startTime).toISOString(),
-        endTime: new Date().toISOString(),
-        durationMin,
-        distanceKm,
-        topSpeedKmh,
-        avgSpeedKmh,
-        hardBraking: trip.hardBrakingEvents,
-        rapidAccel: trip.rapidAccelEvents,
-        phoneUsageMin: trip.phoneUsageEvents,
-        safetyScore: score,
-        createdAt: new Date().toISOString(),
-      };
-
-      setLatestTrip(tripRecord);
-      await AsyncStorage.setItem('@safefamily_latest_user_trip', JSON.stringify(tripRecord));
-      ApiService.recordTrip(circleId, tripRecord).catch(() => {});
-      FirebaseService.recordCloudTrip(circleId, tripRecord).catch(() => {});
-
-      const distMiles = (distanceKm * 0.621371).toFixed(1);
-      const topMph = Math.round(topSpeedKmh * 0.621371);
-      logTimelineEvent(
-        'drove',
-        `Drive Completed (${distMiles} mi)`,
-        `Top speed: ${topMph} mph · Score: ${score}/100`
-      ).catch(() => {});
-    };
-
     let lastUiPingLat = 0;
     let lastUiPingLng = 0;
     let lastUiPingTime = 0;
@@ -735,7 +1262,18 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       const now = ping.timestamp_epoch_ms || Date.now();
       MotionManager.getInstance().updateGpsSample(ping.speed_mps || 0, ping.altitude_meters || 0);
 
-      // Throttle React context state updates to prevent UI re-render storms while stationary
+      // Check Ghost Mode expiration
+      const currentGhost = ghostModeRef.current;
+      let isGhostActive = currentGhost.enabled;
+      if (isGhostActive && currentGhost.expiresAt && currentGhost.expiresAt < now) {
+        isGhostActive = false;
+        const expiredState: GhostModeSettings = { ...currentGhost, enabled: false, expiresAt: undefined };
+        setGhostModeState(expiredState);
+        ghostModeRef.current = expiredState;
+        AsyncStorage.setItem('@safefamily_ghost_mode', JSON.stringify(expiredState)).catch(() => {});
+      }
+
+      // Throttle local React state updates to avoid UI re-render storms while stationary
       const movedFromUi =
         lastUiPingLat !== 0
           ? getHaversineDistance(lastUiPingLat, lastUiPingLng, ping.latitude, ping.longitude)
@@ -746,157 +1284,90 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         lastUiPingTime = now;
         setCurrentLocation(ping);
       }
-      telemetry.sendLocationPing(ping);
 
-      // TravelTrackingService handles breadcrumbs, driving telematics with route points, offline queueing
-      TravelTrackingService.getInstance()
-        .handleLocationPing(ping, deviceId, circleId, userProfile.name)
-        .catch(() => {});
+      // Always persist last known breadcrumb + battery for Offline SMS SOS Fallback & instant cold start
+      OfflineSmsFallback.saveLastBreadcrumb(ping).catch(() => {});
+      AsyncStorage.setItem('@safefamily_last_gps_ping', JSON.stringify(ping)).catch(() => {});
 
-      // Real-Time Driving Telematics Engine
-      const speedMps = ping.speed_mps || 0;
-      const isVehicleSpeed = speedMps > 4.5; // > ~10 mph (16 km/h)
+      // Keep live weather synced with user's actual GPS (every 10m or >5km move)
+      const prevW = lastWeatherFetchRef.current;
+      const movedW = prevW.time > 0 ? getHaversineDistance(prevW.lat, prevW.lng, ping.latitude, ping.longitude) : 999999;
+      if (now - prevW.time > 10 * 60 * 1000 || movedW > 5000) {
+        lastWeatherFetchRef.current = { time: now, lat: ping.latitude, lng: ping.longitude };
+        WeatherService.fetchWeather(ping.latitude, ping.longitude)
+          .then((w) => { if (w) setLiveWeather(w); })
+          .catch(() => {});
+      }
 
-      if (isVehicleSpeed) {
-        if (!liveTripRef.current.isActive) {
-          liveTripRef.current = {
-            isActive: true,
-            startTime: now,
-            startLat: ping.latitude,
-            startLng: ping.longitude,
-            lastLat: ping.latitude,
-            lastLng: ping.longitude,
-            lastSpeedMps: speedMps,
-            lastTimestamp: now,
-            distanceMeters: 0,
-            topSpeedMps: speedMps,
-            speedReadings: [speedMps],
-            rapidAccelEvents: 0,
-            hardBrakingEvents: 0,
-            phoneUsageEvents: 0,
-          };
-          setActiveTrip({ ...liveTripRef.current });
+      // Emergency bypass: active SOS or escalated Walk-Home timer overrides Ghost Mode privacy fuzzing
+      const hasEscalatedTimer = safetyTimersRef.current.some(
+        (t) => t.status === 'ESCALATED' && (t.userId === deviceId || t.userName === userProfileRef.current.name)
+      );
+      const effectivePrivacyMode: 'exact' | 'zone_only' | 'fuzzy' =
+        isSOSActiveRef.current || hasEscalatedTimer || !isGhostActive
+          ? 'exact'
+          : currentGhost.mode || 'fuzzy';
+
+      // Apply Privacy Mode (exact / zone_only / fuzzy) on outbound network telemetry
+      let outboundPing: DeviceLocationPing = ping;
+      let outboundStatusText: string | undefined = undefined;
+      if (effectivePrivacyMode === 'fuzzy') {
+        outboundPing = { ...ping, ...fuzzCoordinates(deviceId, ping.latitude, ping.longitude, currentGhost.diameterMeters) };
+      } else if (effectivePrivacyMode === 'zone_only') {
+        const matchedZone = geofencesRef.current.find((g) => {
+          if (g.is_active === false || g.type === 'DANGER') return false;
+          const zLat = g.center?.latitude ?? g.coordinates?.[0]?.latitude;
+          const zLng = g.center?.longitude ?? g.coordinates?.[0]?.longitude;
+          if (zLat === undefined || zLng === undefined) return false;
+          return getHaversineDistance(ping.latitude, ping.longitude, zLat, zLng) <= (g.radius_meters || 180);
+        });
+        if (matchedZone) {
+          const zLat = matchedZone.center?.latitude ?? matchedZone.coordinates?.[0]?.latitude ?? ping.latitude;
+          const zLng = matchedZone.center?.longitude ?? matchedZone.coordinates?.[0]?.longitude ?? ping.longitude;
+          outboundPing = { ...ping, latitude: zLat, longitude: zLng };
+          outboundStatusText = `At ${matchedZone.name} (Zone Only)`;
         } else {
-          const trip = liveTripRef.current;
-          const distIncrement = getHaversineDistance(trip.lastLat, trip.lastLng, ping.latitude, ping.longitude);
-          const updatedDistance = trip.distanceMeters + distIncrement;
-          const updatedTopSpeed = Math.max(trip.topSpeedMps, speedMps);
-
-          // Acceleration Check (dv / dt in m/s²)
-          const dt = (now - trip.lastTimestamp) / 1000;
-          let newRapidAccel = trip.rapidAccelEvents;
-          let newHardBraking = trip.hardBrakingEvents;
-
-          if (dt >= 0.5 && dt <= 10) {
-            const accel = (speedMps - trip.lastSpeedMps) / dt;
-            if (accel > 3.8) {
-              // Rapid Acceleration (> 3.8 m/s² ~8.5 mph/s)
-              newRapidAccel += 1;
-            } else if (accel < -3.8) {
-              // Hard Braking (decel > 3.8 m/s²)
-              newHardBraking += 1;
-            }
-          }
-
-          liveTripRef.current = {
-            ...trip,
-            distanceMeters: updatedDistance,
-            topSpeedMps: updatedTopSpeed,
-            lastLat: ping.latitude,
-            lastLng: ping.longitude,
-            lastSpeedMps: speedMps,
-            lastTimestamp: now,
-            speedReadings: [...trip.speedReadings, speedMps].slice(-200),
-            rapidAccelEvents: newRapidAccel,
-            hardBrakingEvents: newHardBraking,
-          };
-          setActiveTrip({ ...liveTripRef.current });
-        }
-      } else if (liveTripRef.current.isActive) {
-        // Idle detection (> 75 seconds stationary)
-        const idleSeconds = (now - liveTripRef.current.lastTimestamp) / 1000;
-        if (idleSeconds > 75) {
-          finalizeDrivingTrip(liveTripRef.current);
-          liveTripRef.current.isActive = false;
-          setActiveTrip(null);
+          outboundPing = { ...ping, ...fuzzCoordinates(deviceId, ping.latitude, ping.longitude, Math.max(1000, currentGhost.diameterMeters)) };
+          outboundStatusText = 'In Transit · Zone Only';
         }
       }
+
+      telemetry.sendLocationPing({
+        ...outboundPing,
+        ...(outboundStatusText ? { statusText: outboundStatusText } : {}),
+        isGhost: effectivePrivacyMode !== 'exact',
+      } as any);
+
+      // TravelTrackingService handles breadcrumbs, driving telematics with route points, offline queueing
+      travelService
+        .handleLocationPing(ping, deviceId, circleId, userProfileRef.current.name)
+        .catch(() => {});
 
       // Stream live GPS coordinates to Firebase Cloud Firestore
       FirebaseService.publishLocation(
         circleId,
         deviceId,
-        ping,
-        userProfile.name,
-        userProfile.role,
-        userProfile.avatar_url,
-        userProfile.avatarColor
+        outboundPing,
+        userProfileRef.current.name,
+        userProfileRef.current.role,
+        userProfileRef.current.avatar_url,
+        userProfileRef.current.avatarColor,
+        { isGhost: effectivePrivacyMode !== 'exact', ghostRadiusMeters: currentGhost.diameterMeters }
       ).catch(() => {});
 
-      // Only seed initial home once on brand new installs if no zones exist
+      // Seed initial home once on brand new installs
       if (!hasAdaptedToUserLocation && ping.latitude && ping.longitude) {
         hasAdaptedToUserLocation = true;
-        const lat = ping.latitude;
-        const lng = ping.longitude;
-
-        FirebaseService.seedDummyCloudData(circleId, lat, lng).catch(() => {});
-
-        AsyncStorage.getItem('@safefamily_has_seeded_home').then((seeded) => {
-          if (!seeded) {
-            AsyncStorage.setItem('@safefamily_has_seeded_home', 'true').catch(() => {});
-            setGeofences((prev) => {
-              if (prev.length > 0 && prev.some((z) => z.center && z.center.latitude && z.geofence_id === 'geo-home')) {
-                return prev;
-              }
-              const initialZones: GeofenceZone[] = [
-                {
-                  geofence_id: 'geo-home',
-                  circle_id: circleId,
-                  name: 'Home Sanctuary',
-                  type: 'SAFE',
-                  is_active: true,
-                  radius_meters: 180,
-                  color: '#10B981',
-                  icon: '🏠',
-                  center: { latitude: lat, longitude: lng },
-                  coordinates: [
-                    { latitude: lat - 0.0015, longitude: lng - 0.0018 },
-                    { latitude: lat + 0.0018, longitude: lng - 0.0018 },
-                    { latitude: lat + 0.0018, longitude: lng + 0.0018 },
-                    { latitude: lat - 0.0015, longitude: lng + 0.0018 },
-                  ],
-                  h3_cells: [ping.h3_res10_index],
-                },
-                {
-                  geofence_id: 'geo-school',
-                  circle_id: circleId,
-                  name: 'High School',
-                  type: 'SAFE',
-                  is_active: true,
-                  radius_meters: 180,
-                  color: '#0F7F72',
-                  icon: '🎓',
-                  center: { latitude: lat + 0.0090, longitude: lng + 0.0095 },
-                  coordinates: [
-                    { latitude: lat + 0.0080, longitude: lng + 0.0085 },
-                    { latitude: lat + 0.0100, longitude: lng + 0.0085 },
-                    { latitude: lat + 0.0100, longitude: lng + 0.0105 },
-                    { latitude: lat + 0.0080, longitude: lng + 0.0105 },
-                  ],
-                  h3_cells: [ping.h3_res10_index],
-                },
-              ];
-              AsyncStorage.setItem('@safefamily_saved_geofences', JSON.stringify(initialZones)).catch(() => {});
-              return initialZones;
-            });
-          }
-        }).catch(() => {});
+        FirebaseService.seedDummyCloudData(circleId, ping.latitude, ping.longitude).catch(() => {});
       }
 
-      // Live Geofence Evaluation (Safe Arrival vs Danger Zone Warning) with Hysteresis
-      const activeGeofences = geofencesRef.current.length > 0 ? geofencesRef.current : geofences;
+      // Live Geofence Evaluation (respecting settings.notifyPlaces) with 25m hysteresis
+      const activeGeofences = geofencesRef.current;
       if (ping.latitude && ping.longitude && activeGeofences.length > 0) {
         const currentInsideIds = new Set<string>();
+        const userName = userProfileRef.current.name;
+        const notifyPlaces = settingsRef.current.notifyPlaces;
+
         for (const zone of activeGeofences) {
           if (zone.is_active === false) continue;
           const zLat = zone.center?.latitude ?? zone.coordinates?.[0]?.latitude;
@@ -905,68 +1376,47 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
             const dist = getHaversineDistance(ping.latitude, ping.longitude, zLat, zLng);
             const radius = zone.radius_meters || 150;
             const wasInside = previousInsideZoneIds.has(zone.geofence_id);
-            // 25m deadband hysteresis prevents boundary oscillation
-            const isInside = wasInside ? (dist <= radius + 25) : (dist <= radius);
+            const isInside = wasInside ? dist <= radius + 25 : dist <= radius;
 
             if (isInside) {
               currentInsideIds.add(zone.geofence_id);
-              if (!wasInside) {
-                // User just entered zone
+              if (!wasInside && notifyPlaces) {
                 const isDanger = zone.type === 'DANGER';
-                if (isDanger) {
-                  FirebaseService.publishAlert(circleId, {
-                    circleId,
-                    userId: deviceId,
-                    userName: userProfile.name,
-                    type: 'danger' as any,
-                    title: `⚠️ WARNING: ${userProfile.name} entered Danger Zone!`,
-                    subtitle: `Entered "${zone.name}" (Place to avoid)`,
-                    timestamp: Date.now(),
-                    iconBg: '#FEE2E2',
-                    iconStroke: '#EF4444',
-                    actionLabel: 'Call Member',
-                  }).catch(() => {});
-                } else {
-                  FirebaseService.publishAlert(circleId, {
-                    circleId,
-                    userId: deviceId,
-                    userName: userProfile.name,
-                    type: 'arrival',
-                    title: `${userProfile.name} arrived at ${zone.name}`,
-                    subtitle: 'Right on time · Safe arrival verified',
-                    timestamp: Date.now(),
-                    iconBg: '#DDF1EE',
-                    iconStroke: '#0F7F72',
-                  }).catch(() => {});
-                  FirebaseService.logTimelineEvent(circleId, {
-                    userId: deviceId,
-                    userName: userProfile.name,
-                    type: 'arrived',
-                    title: `Arrived at ${zone.name}`,
-                    description: `Arrived at ${zone.name}`,
-                    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                    timestamp: Date.now(),
-                    latitude: ping.latitude,
-                    longitude: ping.longitude,
-                    placeName: zone.name,
-                  }).catch(() => {});
+                publishAlert({
+                  circleId,
+                  userId: deviceId,
+                  userName,
+                  type: isDanger ? 'danger' : 'arrival',
+                  title: isDanger
+                    ? `⚠️ WARNING: ${userName} entered Danger Zone!`
+                    : `${userName} arrived at ${zone.name}`,
+                  subtitle: isDanger
+                    ? `Entered "${zone.name}" (Place to avoid)`
+                    : 'Right on time · Safe arrival verified',
+                  timestamp: Date.now(),
+                  iconBg: isDanger ? '#FEE2E2' : '#DDF1EE',
+                  iconStroke: isDanger ? '#EF4444' : '#0F7F72',
+                  actionLabel: isDanger ? 'Call Member' : undefined,
+                }).catch(() => {});
+
+                if (!isDanger) {
+                  logTimelineEvent('arrived', `Arrived at ${zone.name}`, `Arrived at ${zone.name}`).catch(() => {});
                 }
               }
             }
           }
         }
 
-        // Check zone departures
         previousInsideZoneIds.forEach((prevId) => {
-          if (!currentInsideIds.has(prevId)) {
+          if (!currentInsideIds.has(prevId) && notifyPlaces) {
             const exitedZone = activeGeofences.find((g) => g.geofence_id === prevId);
             if (exitedZone) {
-              FirebaseService.publishAlert(circleId, {
+              publishAlert({
                 circleId,
                 userId: deviceId,
-                userName: userProfile.name,
+                userName,
                 type: 'departure',
-                title: `${userProfile.name} left ${exitedZone.name}`,
+                title: `${userName} left ${exitedZone.name}`,
                 subtitle: 'On the move',
                 timestamp: Date.now(),
                 iconBg: '#E3EBFC',
@@ -978,55 +1428,75 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         previousInsideZoneIds = currentInsideIds;
       }
 
-      // Low Battery Detection (< 15%)
+      // Low Battery Detection (<= 15%, respecting settings.notifyBattery)
       if (ping.battery_percentage && ping.battery_percentage <= 15 && !hasAlertedLowBattery) {
-        hasAlertedLowBattery = true;
-        FirebaseService.publishAlert(circleId, {
-          circleId,
-          userId: deviceId,
-          userName: userProfile.name,
-          type: 'battery',
-          title: `${userProfile.name}'s battery is critically low (${ping.battery_percentage}%)`,
-          subtitle: 'Connect charger soon to keep live sharing active',
-          timestamp: Date.now(),
-          iconBg: '#FFF0C2',
-          iconStroke: '#17203A',
-        }).catch(() => {});
+        if (settingsRef.current.notifyBattery) {
+          hasAlertedLowBattery = true;
+          publishAlert({
+            circleId,
+            userId: deviceId,
+            userName: userProfileRef.current.name,
+            type: 'battery',
+            title: `${userProfileRef.current.name}'s battery is critically low (${ping.battery_percentage}%)`,
+            subtitle: 'Connect charger soon to keep live sharing active',
+            timestamp: Date.now(),
+            iconBg: '#FFF0C2',
+            iconStroke: '#17203A',
+          }).catch(() => {});
+        }
+      } else if (ping.battery_percentage && ping.battery_percentage > 25) {
+        hasAlertedLowBattery = false;
       }
     });
     locEngine.startTracking().catch(() => {});
 
-    // 3. Initialize Motion Manager (Stationary vs Walking vs Driving)
+    // Re-ensure GPS tracking is alive whenever app returns to foreground
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        Location.getForegroundPermissionsAsync().then(({ status }) => {
+          setLocationPermission(status === 'granted' ? 'granted' : 'denied');
+          if (status === 'granted' && !LocationEngine.getInstance().isTracking()) {
+            LocationEngine.getInstance().startTracking().catch(() => {});
+          }
+        }).catch(() => {});
+      }
+    });
+
+    // 3. Motion Manager
     const motion = MotionManager.getInstance();
     motion.init((state) => {
       setCurrentMotionState(state);
       LocationEngine.getInstance().setMotionState(state).catch(() => {});
-      CrashDetector.getInstance().setDrivingMode(state === MotionState.DRIVING || state === MotionState.METRO);
+      if (settingsRef.current.crashDetection) {
+        CrashDetector.getInstance().setDrivingMode(state === MotionState.DRIVING || state === MotionState.METRO);
+      }
     });
     motion.startMotionMonitoring().catch(() => {});
 
-    // 4. Initialize Crash Detection Engine
+    // 4. Crash Detection Engine (respects settings.crashDetection)
     const crash = CrashDetector.getInstance();
     crash.init((features) => {
+      if (!settingsRef.current.crashDetection) return;
       setCrashFeatures(features);
       setIsCrashAlarmActive(true);
     });
-    crash.start();
+    if (settingsRef.current.crashDetection) crash.start();
 
-    // 5. Initialize Anti-Tamper Shield
+    // 5. Anti-Tamper Shield
     const tamper = AntiTamperManager.getInstance();
-    tamper.init(deviceId, circleId, 'http://localhost:8080', (packet) => {
+    tamper.init(deviceId, circleId, httpBase, (packet) => {
       setActiveTamperAlert(packet);
-      // Update local member badge
       setMembers((prev) =>
         prev.map((m) =>
-          m.device_id === packet.device_id
+          m.user_id === packet.device_id ||
+          m.device_id === packet.device_id ||
+          m.last_location?.device_id === packet.device_id
             ? { ...m, status: 'AIRPLANE_MODE_ON', diagnostic_alert: 'Airplane Mode / Connection Severed' }
             : m
         )
       );
 
-      // Publish immediate parent alert for Airplane Mode / Network Severed / Battery Depleted
+      const userName = userProfileRef.current.name;
       const isAirplane = packet.event_type === EvasionEventType.AIRPLANE_MODE_TOGGLED;
       const isCellDisabled = packet.event_type === EvasionEventType.CELLULAR_DATA_DISABLED;
       const isBattLow = packet.event_type === EvasionEventType.BATTERY_DEPLETED;
@@ -1037,22 +1507,22 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       let alertTitle = '';
       let alertSubtitle = '';
       if (isAirplane) {
-        alertTitle = `✈️ Airplane Mode Alert: ${userProfile.name} went on airplane mode!`;
+        alertTitle = `✈️ Airplane Mode Alert: ${userName} went on airplane mode!`;
         alertSubtitle = `At ${timeStr} near ${latStr}, ${lngStr} · Offline`;
       } else if (isCellDisabled) {
-        alertTitle = `📡 Connection Severed: ${userProfile.name} disabled data!`;
+        alertTitle = `📡 Connection Severed: ${userName} disabled data!`;
         alertSubtitle = `At ${timeStr} near ${latStr}, ${lngStr} · Disconnected`;
       } else if (isBattLow) {
-        alertTitle = `🪫 Shutdown Warning: ${userProfile.name}'s phone shutting down!`;
+        alertTitle = `🪫 Shutdown Warning: ${userName}'s phone shutting down!`;
         alertSubtitle = `At ${timeStr} near ${latStr}, ${lngStr} · Battery at ${packet.last_battery_pct}%`;
       }
 
-      if (alertTitle) {
-        FirebaseService.publishAlert(circleId, {
+      if (alertTitle && settingsRef.current.emergencyAlerts) {
+        publishAlert({
           circleId,
           userId: deviceId,
-          userName: userProfile.name,
-          type: 'danger' as any,
+          userName,
+          type: isAirplane ? 'airplane' : isBattLow ? 'battery' : 'danger',
           title: alertTitle,
           subtitle: alertSubtitle,
           timestamp: packet.timestamp_epoch_ms,
@@ -1064,7 +1534,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     });
     tamper.startTamperShield().catch(() => {});
 
-    // Monitor for Location Services turned off
+    // Location Services Disabled monitor
     let hasAlertedLocationDisabled = false;
     const locationStatusInterval = setInterval(async () => {
       try {
@@ -1075,12 +1545,12 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
           const latStr = (lastLoc?.latitude || 28.1882).toFixed(4);
           const lngStr = (lastLoc?.longitude || 84.0621).toFixed(4);
-          FirebaseService.publishAlert(circleId, {
+          publishAlert({
             circleId,
             userId: deviceId,
-            userName: userProfile.name,
-            type: 'danger' as any,
-            title: `🚨 Location Turned Off: ${userProfile.name} disabled location!`,
+            userName: userProfileRef.current.name,
+            type: 'danger',
+            title: `🚨 Location Turned Off: ${userProfileRef.current.name} disabled location!`,
             subtitle: `Turned off at ${timeStr} near ${latStr}, ${lngStr}`,
             timestamp: Date.now(),
             iconBg: '#FEE2E2',
@@ -1093,9 +1563,10 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       } catch {}
     }, 15000);
 
-    // 6. Initialize WebRTC Ambient Audio
+    // 6. WebRTC Ambient Audio Signaling
     const rtc = WebRTCManager.getInstance();
-    rtc.init(deviceId, circleId, 'ws://localhost:8080/ws/signaling', (active) => {
+    rtc.disconnectSignaling();
+    rtc.init(deviceId, circleId, `${wsBase}/ws/signaling`, (active) => {
       setIsAmbientAudioStreaming(active);
     });
     rtc.connectSignaling();
@@ -1108,82 +1579,283 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       if (unsubAlerts) unsubAlerts();
       if (unsubMessages) unsubMessages();
       if (unsubUserCircles) unsubUserCircles();
+      if (unsubHub) unsubHub();
+      if (unsubDevices) unsubDevices();
+      telemetry.disconnect();
+      rtc.disconnectSignaling();
       locEngine.stopTracking();
       motion.stopMonitoring();
       crash.stop();
       tamper.stopTamperShield();
+      appStateSub.remove();
       clearInterval(locationStatusInterval);
     };
   }, [deviceId, circleId]);
 
-  // Actions
-  const switchCircle = async (newCircleId: string, newCircleName: string) => {
+  // Circle CRUD Actions
+  const switchCircle = async (newCircleId: string, newCircleName: string, inviteCode?: string) => {
     setCircleId(newCircleId);
     setCircleName(newCircleName);
+    if (inviteCode) {
+      setActiveInviteCode(inviteCode);
+      await AsyncStorage.setItem('@safefamily_active_invite_code', inviteCode);
+    }
     await AsyncStorage.setItem('@safefamily_active_circle_id', newCircleId);
     await AsyncStorage.setItem('@safefamily_active_circle_name', newCircleName);
   };
 
   const createCircle = async (name: string) => {
-    const res = await FirebaseService.createCircle(name, deviceId, userProfile.role);
-    setCircleId(res.circleId);
-    setCircleName(res.name);
-    await AsyncStorage.setItem('@safefamily_active_circle_id', res.circleId);
-    await AsyncStorage.setItem('@safefamily_active_circle_name', res.name);
-    return res;
+    const trimmed = name.trim() || 'Our Family';
+    let serverRes: any = null;
+    try {
+      serverRes = await ApiService.createCircle(trimmed, deviceId, userProfileRef.current.role, userProfileRef.current.name);
+    } catch {}
+
+    let fbRes: any = null;
+    try {
+      fbRes = await FirebaseService.createCircle(
+        trimmed,
+        deviceId,
+        userProfileRef.current.role,
+        serverRes?.circle?.inviteCode
+      );
+    } catch {}
+
+    const finalId = fbRes?.circleId || serverRes?.circle?.id || `circle-${Date.now()}`;
+    const finalCode = fbRes?.inviteCode || serverRes?.circle?.inviteCode || 'SAFE-8921';
+    const finalName = fbRes?.name || serverRes?.circle?.name || trimmed;
+
+    setCircleId(finalId);
+    setCircleName(finalName);
+    setActiveInviteCode(finalCode);
+    setUserCircles((prev) => {
+      if (prev.some((c) => c.id === finalId)) return prev;
+      return [
+        { id: finalId, name: finalName, memberCount: 1, description: `Family Network · ${userProfileRef.current.role}`, inviteCode: finalCode, role: userProfileRef.current.role },
+        ...prev,
+      ];
+    });
+    await AsyncStorage.setItem('@safefamily_active_circle_id', finalId);
+    await AsyncStorage.setItem('@safefamily_active_circle_name', finalName);
+    await AsyncStorage.setItem('@safefamily_active_invite_code', finalCode);
+    return { circleId: finalId, inviteCode: finalCode, name: finalName };
   };
 
   const joinCircle = async (inviteCode: string) => {
-    const res = await FirebaseService.joinCircleByCode(inviteCode, deviceId, userProfile.role, userProfile.name);
-    setCircleId(res.circleId);
-    setCircleName(res.name);
-    await AsyncStorage.setItem('@safefamily_active_circle_id', res.circleId);
-    await AsyncStorage.setItem('@safefamily_active_circle_name', res.name);
-    return res;
+    const code = inviteCode.trim().toUpperCase();
+    let result: { circleId: string; name: string; inviteCode: string } | null = null;
+    let lastError: any = null;
+
+    try {
+      const serverRes = await ApiService.joinCircle(code, deviceId, userProfileRef.current.role, userProfileRef.current.name);
+      if (serverRes?.circle?.id) {
+        result = {
+          circleId: serverRes.circle.id,
+          name: serverRes.circle.name,
+          inviteCode: serverRes.circle.inviteCode || code,
+        };
+      }
+    } catch (e) {
+      lastError = e;
+    }
+
+    try {
+      const fbRes = await FirebaseService.joinCircleByCode(code, deviceId, userProfileRef.current.role, userProfileRef.current.name);
+      if (fbRes?.circleId && !result) {
+        result = fbRes;
+      }
+    } catch (e) {
+      if (!lastError) lastError = e;
+    }
+
+    if (!result) {
+      throw lastError || new Error('Invalid family invite code.');
+    }
+
+    setCircleId(result.circleId);
+    setCircleName(result.name);
+    setActiveInviteCode(result.inviteCode);
+    setUserCircles((prev) => {
+      if (prev.some((c) => c.id === result!.circleId)) return prev;
+      return [
+        { id: result!.circleId, name: result!.name, memberCount: 2, description: `Family Network · ${userProfileRef.current.role}`, inviteCode: result!.inviteCode, role: userProfileRef.current.role },
+        ...prev,
+      ];
+    });
+    await AsyncStorage.setItem('@safefamily_active_circle_id', result.circleId);
+    await AsyncStorage.setItem('@safefamily_active_circle_name', result.name);
+    await AsyncStorage.setItem('@safefamily_active_invite_code', result.inviteCode);
+    return result;
   };
 
   const updateCircleName = async (newName: string) => {
     if (!newName.trim()) return;
     const trimmed = newName.trim();
     setCircleName(trimmed);
+    setUserCircles((prev) => prev.map((c) => (c.id === circleId ? { ...c, name: trimmed } : c)));
     await AsyncStorage.setItem('@safefamily_active_circle_name', trimmed);
-    await FirebaseService.updateCircleName(circleId, deviceId, trimmed).catch(() => {});
+    await Promise.all([
+      ApiService.updateCircleName(circleId, trimmed).catch(() => {}),
+      FirebaseService.updateCircleName(circleId, deviceId, trimmed).catch(() => {}),
+    ]);
   };
 
   const deleteCurrentCircle = async () => {
-    await FirebaseService.deleteCircle(circleId, deviceId).catch(() => {});
+    const oldCircleId = circleId;
+    await Promise.all([
+      ApiService.deleteCircle(oldCircleId, deviceId).catch(() => {}),
+      FirebaseService.deleteCircle(oldCircleId, deviceId).catch(() => {}),
+    ]);
+    setUserCircles((prev) => prev.filter((c) => c.id !== oldCircleId));
     const fallbackId = 'circle-family-1';
     const fallbackName = 'Our Family';
     setCircleId(fallbackId);
     setCircleName(fallbackName);
+    setActiveInviteCode('SAFE-8921');
     await AsyncStorage.setItem('@safefamily_active_circle_id', fallbackId);
     await AsyncStorage.setItem('@safefamily_active_circle_name', fallbackName);
+    await AsyncStorage.setItem('@safefamily_active_invite_code', 'SAFE-8921');
   };
 
+  // Alert Actions
   const publishAlert = async (alert: Omit<CloudAlert, 'id'>) => {
-    await FirebaseService.publishAlert(circleId, alert);
-    ApiService.publishAlert(circleId, alert).catch(() => {});
+    const optimistic: CloudAlert = {
+      ...alert,
+      id: `alert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      circleId,
+      timestamp: alert.timestamp || Date.now(),
+    };
+    mergeAlerts([optimistic]);
+
+    const [fbId, serverRes] = await Promise.all([
+      FirebaseService.publishAlert(circleId, alert).catch(() => undefined),
+      ApiService.publishAlert(circleId, alert).catch(() => undefined),
+    ]);
+    const finalId = fbId || serverRes?.alert?.id;
+    if (finalId && finalId !== optimistic.id) {
+      setAlerts((prev) =>
+        prev.map((a) => (a.id === optimistic.id ? { ...a, id: finalId } : a))
+      );
+    }
   };
 
   const dismissAlert = (alertId: string) => {
+    dismissedAlertIdsRef.current.add(alertId);
+    AsyncStorage.setItem(
+      '@safefamily_dismissed_alerts',
+      JSON.stringify(Array.from(dismissedAlertIdsRef.current).slice(-200))
+    ).catch(() => {});
     setAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    ApiService.dismissAlert(circleId, alertId).catch(() => {});
+    FirebaseService.deleteAlert(circleId, alertId).catch(() => {});
   };
 
-  const sendMessage = async (text: string, imageUrl?: string) => {
+  // Messaging Actions
+  const sendMessage = async (
+    text: string,
+    imageUrl?: string,
+    threadId: string = 'group',
+    recipientId?: string
+  ) => {
     if (!text?.trim() && !imageUrl) return;
-    await FirebaseService.sendChatMessage(circleId, {
+    const cleanText = (text || (imageUrl ? '📷 Photo' : '')).trim();
+    const prof = userProfileRef.current;
+
+    const optimistic: CloudChatMessage = {
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      circleId,
       senderId: deviceId,
-      senderName: userProfile.name,
-      senderRole: userProfile.role,
-      text: (text || (imageUrl ? '📷 Photo' : '')).trim(),
+      senderName: prof.name,
+      senderRole: prof.role,
+      threadId,
+      recipientId,
+      avatarColor: prof.avatarColor,
+      avatarInitial: prof.initial,
+      text: cleanText,
       imageUrl,
+      timestamp: Date.now(),
+    };
+    mergeMessages([optimistic]);
+
+    await Promise.all([
+      FirebaseService.sendChatMessage(circleId, {
+        senderId: deviceId,
+        senderName: prof.name,
+        senderRole: prof.role,
+        threadId,
+        recipientId,
+        avatarColor: prof.avatarColor,
+        avatarInitial: prof.initial,
+        text: cleanText,
+        imageUrl,
+      }).catch(() => {}),
+      ApiService.sendMessage(circleId, {
+        senderId: deviceId,
+        senderName: prof.name,
+        senderRole: prof.role,
+        threadId,
+        recipientId,
+        avatarColor: prof.avatarColor,
+        avatarInitial: prof.initial,
+        text: cleanText,
+        imageUrl,
+      }).catch(() => {}),
+    ]);
+  };
+
+  const clearMessages = async (threadId?: string) => {
+    setMessages((prev) =>
+      threadId ? prev.filter((m) => (m.threadId || 'group') !== threadId) : []
+    );
+    await ApiService.clearMessages(circleId, threadId).catch(() => {});
+  };
+
+  // Paired Devices CRUD
+  const addDevice = async (payload: { name: string; type: 'WATCH' | 'TAG' | 'OBD' | 'TRACKER'; assignedTo: string }) => {
+    const tempId = `dev-${Date.now()}`;
+    const newDev: ConnectedDeviceItem = {
+      id: tempId,
+      name: payload.name.trim(),
+      type: payload.type,
+      assignedTo: payload.assignedTo,
+      battery: 100,
+      status: 'ONLINE',
+      lastSync: 'Paired just now',
+    };
+    setDevices((prev) => {
+      const next = [...prev, newDev];
+      AsyncStorage.setItem('@safefamily_saved_devices', JSON.stringify(next)).catch(() => {});
+      return next;
     });
-    ApiService.sendMessage(circleId, {
-      senderId: deviceId,
-      senderName: userProfile.name,
-      senderRole: userProfile.role,
-      text: (text || (imageUrl ? '📷 Photo' : '')).trim(),
-    }).catch(() => {});
+    const res = await ApiService.addDevice(circleId, newDev).catch(() => null);
+    const finalDev: ConnectedDeviceItem = res?.device ? { ...newDev, ...res.device } : newDev;
+    if (finalDev.id !== tempId) {
+      setDevices((prev) => {
+        const next = prev.map((d) => (d.id === tempId ? finalDev : d));
+        AsyncStorage.setItem('@safefamily_saved_devices', JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+    }
+    FirebaseService.saveDevice(circleId, finalDev).catch(() => {});
+  };
+
+  const removeDevice = async (targetDeviceId: string) => {
+    setDevices((prev) => {
+      const next = prev.filter((d) => d.id !== targetDeviceId);
+      AsyncStorage.setItem('@safefamily_saved_devices', JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+    await Promise.all([
+      ApiService.deleteDevice(circleId, targetDeviceId).catch(() => {}),
+      FirebaseService.deleteDevice(circleId, targetDeviceId).catch(() => {}),
+    ]);
+  };
+
+  const pingDevice = async (targetDeviceId: string) => {
+    setDevices((prev) =>
+      prev.map((d) => (d.id === targetDeviceId ? { ...d, lastSync: 'Pinged just now', status: 'ONLINE' } : d))
+    );
+    await ApiService.pingDevice(circleId, targetDeviceId).catch(() => {});
   };
 
   const simulateDrivingTest = async () => {
@@ -1201,7 +1873,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       id: `trip-sim-${Date.now()}`,
       userId: deviceId,
       circleId,
-      title: `Drive with ${userProfile.name}`,
+      title: `Drive with ${userProfileRef.current.name}`,
       startTime: new Date(Date.now() - 1500000).toISOString(),
       endTime: new Date().toISOString(),
       durationMin: 25,
@@ -1232,49 +1904,83 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     description: string
   ) => {
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    await FirebaseService.logTimelineEvent(circleId, {
-      userId: deviceId,
-      userName: userProfile.name,
-      type,
-      title,
-      description,
-      time: timeStr,
-      timestamp: Date.now(),
-      latitude: currentLocation?.latitude,
-      longitude: currentLocation?.longitude,
-      speed: currentLocation?.speed_mps,
-    });
-    ApiService.logTimelineEvent(circleId, {
-      userId: deviceId,
-      eventType: type.toUpperCase(),
-      title,
-      locationName: description,
-      startTime: new Date().toISOString(),
-      distanceKm: 0,
-      topSpeedKmh: Math.round((currentLocation?.speed_mps || 0) * 3.6),
-    }).catch(() => {});
+    await Promise.all([
+      FirebaseService.logTimelineEvent(circleId, {
+        userId: deviceId,
+        userName: userProfileRef.current.name,
+        type,
+        title,
+        description,
+        time: timeStr,
+        timestamp: Date.now(),
+        latitude: currentLocation?.latitude,
+        longitude: currentLocation?.longitude,
+        speed: currentLocation?.speed_mps,
+      }).catch(() => {}),
+      ApiService.logTimelineEvent(circleId, {
+        userId: deviceId,
+        eventType: type.toUpperCase(),
+        title,
+        locationName: description,
+        startTime: new Date().toISOString(),
+        distanceKm: 0,
+        topSpeedKmh: Math.round((currentLocation?.speed_mps || 0) * 3.6),
+      }).catch(() => {}),
+    ]);
+  };
+
+  const sendOfflineSmsSOS = async (): Promise<boolean> => {
+    const crumb = await OfflineSmsFallback.getLastBreadcrumb();
+    const lat = currentLocation?.latitude ?? crumb?.latitude ?? 28.1882;
+    const lng = currentLocation?.longitude ?? crumb?.longitude ?? 84.0621;
+    const battery = currentLocation?.battery_percentage ?? crumb?.batteryPct ?? 100;
+    const hub = await FamilyHubService.getInstance().getHubData(circleId).catch(() => null);
+    const phones = await OfflineSmsFallback.getEmergencySmsContacts(members, hub?.iceCards || []);
+    const body = OfflineSmsFallback.buildSosSmsBody(
+      userProfileRef.current.name,
+      lat,
+      lng,
+      battery,
+      crumb?.timestamp || Date.now()
+    );
+    return OfflineSmsFallback.dispatchOfflineSosSms(phones, body);
   };
 
   const triggerSOS = async () => {
     setIsSOSActive(true);
-    if (currentLocation) {
-      FirebaseService.triggerSOS(circleId, deviceId, currentLocation.latitude, currentLocation.longitude).catch(() => {});
-    }
-    // Publish SOS alert
+    const lat = currentLocation?.latitude ?? 28.1882;
+    const lng = currentLocation?.longitude ?? 84.0621;
+
+    // Automatic offline SMS fallback if device lacks network connectivity
+    try {
+      const net = await Network.getNetworkStateAsync();
+      if (!net.isConnected || net.isInternetReachable === false) {
+        sendOfflineSmsSOS().catch(() => {});
+      }
+    } catch {}
+
+    TelemetryClient.getInstance().triggerSOS(lat, lng, circleId, deviceId);
+    ApiService.triggerEmergency(circleId, {
+      userId: deviceId,
+      emergencyType: 'SOS',
+      latitude: lat,
+      longitude: lng,
+    }).catch(() => {});
+    FirebaseService.triggerSOS(circleId, deviceId, lat, lng).catch(() => {});
+
     publishAlert({
       circleId,
       userId: deviceId,
-      userName: userProfile.name,
+      userName: userProfileRef.current.name,
       type: 'sos',
-      title: `🚨 EMERGENCY: ${userProfile.name} triggered SOS!`,
+      title: `🚨 EMERGENCY: ${userProfileRef.current.name} triggered SOS!`,
       subtitle: 'Live location & emergency audio broadcasting',
       timestamp: Date.now(),
       iconBg: '#FEE2E2',
       iconStroke: '#EF4444',
-      actionLabel: 'Call Member',
+      actionLabel: 'Call 911',
     }).catch(() => {});
 
-    // Log to Timeline
     logTimelineEvent('sos', 'SOS Emergency Alert', 'Triggered high-priority distress signal').catch(() => {});
 
     await EmergencyVoiceOverride.getInstance().activateEmergencyOverride({
@@ -1282,12 +1988,15 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       maxVolume: true,
       callerName: 'GuardianNet SOS',
     });
-    // Start ambient WebRTC stream
     await WebRTCManager.getInstance().startAmbientAudioStream('user-parent-1');
   };
 
   const cancelSOS = async () => {
     setIsSOSActive(false);
+    setIncomingEmergency(null);
+    TelemetryClient.getInstance().cancelSOS(circleId, deviceId);
+    ApiService.cancelEmergency(circleId, { userId: deviceId }).catch(() => {});
+    FirebaseService.resolveSOS(circleId).catch(() => {});
     await EmergencyVoiceOverride.getInstance().deactivateEmergencyOverride();
     WebRTCManager.getInstance().stopAmbientAudioStream();
   };
@@ -1302,19 +2011,19 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     triggerSOS();
   };
 
-  const triggerParentVoiceOverride = async (targetUserId: string) => {
+  const triggerParentVoiceOverride = async (targetUserId: string, phrase?: string) => {
     console.log(`[ParentOverride] Dispatching forced call to ${targetUserId}`);
-    await fetch('http://localhost:8083/api/v1/emergency/force-override', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        requester_user_id: deviceId,
-        target_device_id: targetUserId,
-        circle_id: circleId,
-        enable_speakerphone: true,
-        max_volume: true,
-      }),
+    await ApiService.triggerVoiceOverride({
+      requester_user_id: deviceId,
+      target_device_id: targetUserId,
+      circle_id: circleId,
+      enable_speakerphone: true,
+      max_volume: true,
+      phrase,
     }).catch(() => {});
+    if (phrase) {
+      WebRTCManager.getInstance().sendBroadcastPhrase(targetUserId, phrase);
+    }
   };
 
   const startAmbientAudio = async (targetParentId: string) => {
@@ -1325,33 +2034,45 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     WebRTCManager.getInstance().stopAmbientAudioStream();
   };
 
+  // Geofence CRUD (immutable updates!)
   const addGeofence = async (zone: GeofenceZone) => {
+    const tempId = zone.geofence_id;
     setGeofences((prev) => {
       const next = [zone, ...prev];
       AsyncStorage.setItem('@safefamily_saved_geofences', JSON.stringify(next)).catch(() => {});
       return next;
     });
     try {
-      const lat = zone.center?.latitude ?? (zone.coordinates && zone.coordinates[0] ? zone.coordinates[0].latitude : 0);
-      const lng = zone.center?.longitude ?? (zone.coordinates && zone.coordinates[0] ? zone.coordinates[0].longitude : 0);
-      await FirebaseService.addGeofence(circleId, {
-        name: zone.name,
-        latitude: lat,
-        longitude: lng,
-        radiusMeters: zone.radius_meters,
-        color: zone.color,
-        type: zone.type as any,
-      });
-      const res = await ApiService.createGeofence(circleId, {
-        name: zone.name,
-        latitude: lat,
-        longitude: lng,
-        radiusMeters: zone.radius_meters,
-        color: zone.color,
-        type: zone.type as any,
-      });
-      if (res && res.geofence && res.geofence.id) {
-        zone.geofence_id = res.geofence.id;
+      const lat = zone.center?.latitude ?? zone.coordinates?.[0]?.latitude ?? 0;
+      const lng = zone.center?.longitude ?? zone.coordinates?.[0]?.longitude ?? 0;
+      const [fbId, res] = await Promise.all([
+        FirebaseService.addGeofence(circleId, {
+          name: zone.name,
+          latitude: lat,
+          longitude: lng,
+          radiusMeters: zone.radius_meters,
+          color: zone.color,
+          icon: zone.icon,
+          type: zone.type,
+        }).catch(() => undefined),
+        ApiService.createGeofence(circleId, {
+          name: zone.name,
+          latitude: lat,
+          longitude: lng,
+          radiusMeters: zone.radius_meters,
+          color: zone.color,
+          icon: zone.icon,
+          type: zone.type,
+        }).catch(() => undefined),
+      ]);
+
+      const persistedId = res?.geofence?.id || fbId;
+      if (persistedId && persistedId !== tempId) {
+        setGeofences((prev) => {
+          const next = prev.map((g) => (g.geofence_id === tempId ? { ...g, geofence_id: persistedId } : g));
+          AsyncStorage.setItem('@safefamily_saved_geofences', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
       }
     } catch (e) {
       console.log('[GuardianContext] Failed saving geofence to backend', e);
@@ -1365,43 +2086,39 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       return next;
     });
     try {
-      const lat = zone.center?.latitude ?? (zone.coordinates && zone.coordinates[0] ? zone.coordinates[0].latitude : 0);
-      const lng = zone.center?.longitude ?? (zone.coordinates && zone.coordinates[0] ? zone.coordinates[0].longitude : 0);
-      await FirebaseService.updateGeofence(circleId, zone.geofence_id, {
+      const lat = zone.center?.latitude ?? zone.coordinates?.[0]?.latitude ?? 0;
+      const lng = zone.center?.longitude ?? zone.coordinates?.[0]?.longitude ?? 0;
+      const updates = {
         name: zone.name,
         latitude: lat,
         longitude: lng,
         radiusMeters: zone.radius_meters,
         color: zone.color,
+        icon: zone.icon,
         type: zone.type,
         isActive: zone.is_active,
-      }).catch(() => {});
-      await ApiService.updateGeofence(zone.geofence_id, {
-        name: zone.name,
-        latitude: lat,
-        longitude: lng,
-        radiusMeters: zone.radius_meters,
-        color: zone.color,
-        type: zone.type,
-        isActive: zone.is_active,
-      });
+      };
+      await Promise.all([
+        FirebaseService.updateGeofence(circleId, zone.geofence_id, updates).catch(() => {}),
+        ApiService.updateGeofence(zone.geofence_id, updates).catch(() => {}),
+      ]);
     } catch (e) {
       console.log('[GuardianContext] Failed updating geofence on backend', e);
     }
   };
 
   const toggleGeofence = async (id: string) => {
-    const target = geofences.find((g) => g.geofence_id === id);
+    const target = geofencesRef.current.find((g) => g.geofence_id === id);
     const newActive = target ? !target.is_active : true;
     setGeofences((prev) => {
-      const next = prev.map((g) => (g.geofence_id === id ? { ...g, is_active: !g.is_active } : g));
+      const next = prev.map((g) => (g.geofence_id === id ? { ...g, is_active: newActive } : g));
       AsyncStorage.setItem('@safefamily_saved_geofences', JSON.stringify(next)).catch(() => {});
       return next;
     });
-    try {
-      await FirebaseService.updateGeofence(circleId, id, { isActive: newActive }).catch(() => {});
-      await ApiService.updateGeofence(id, { isActive: newActive });
-    } catch {}
+    await Promise.all([
+      FirebaseService.updateGeofence(circleId, id, { isActive: newActive }).catch(() => {}),
+      ApiService.updateGeofence(id, { isActive: newActive }).catch(() => {}),
+    ]);
   };
 
   const deleteGeofence = async (id: string) => {
@@ -1410,10 +2127,10 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       AsyncStorage.setItem('@safefamily_saved_geofences', JSON.stringify(next)).catch(() => {});
       return next;
     });
-    try {
-      await FirebaseService.deleteGeofence(circleId, id).catch(() => {});
-      await ApiService.deleteGeofence(id);
-    } catch {}
+    await Promise.all([
+      FirebaseService.deleteGeofence(circleId, id).catch(() => {}),
+      ApiService.deleteGeofence(id).catch(() => {}),
+    ]);
   };
 
   const simulateMotionChange = (state: MotionState) => {
@@ -1425,11 +2142,365 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     AntiTamperManager.getInstance().triggerLastGaspDispatch(code);
   };
 
+  // --- Standout Feature Actions ---
+  const persistTimers = (next: any[]) => {
+    setSafetyTimers(next);
+    AsyncStorage.setItem('@safefamily_safety_timers', JSON.stringify(next)).catch(() => {});
+  };
+
+  const startSafetyTimer = async (payload: { destinationName: string; destLat?: number; destLng?: number; durationMin: number; safePin?: string }) => {
+    const optimistic = {
+      id: `timer-local-${Date.now()}`,
+      circleId,
+      userId: deviceId,
+      userName: userProfileRef.current.name,
+      destinationName: payload.destinationName,
+      destLat: payload.destLat,
+      destLng: payload.destLng,
+      durationMin: payload.durationMin,
+      safePin: payload.safePin || null,
+      status: 'ACTIVE',
+      expiresAt: new Date(Date.now() + payload.durationMin * 60000).toISOString(),
+      createdAt: new Date().toISOString(),
+    };
+    persistTimers([optimistic, ...safetyTimersRef.current]);
+    try {
+      const res = await ApiService.createSafetyTimer(circleId, {
+        userId: deviceId,
+        userName: userProfileRef.current.name,
+        ...payload,
+      });
+      if (res?.timer) {
+        persistTimers(safetyTimersRef.current.map((t) => (t.id === optimistic.id ? res.timer : t)));
+      }
+    } catch {}
+  };
+
+  const completeSafetyTimer = async (id: string, pin?: string) => {
+    const existing = safetyTimersRef.current.find((t) => t.id === id);
+    if (existing?.safePin && String(existing.safePin) !== String(pin || '').trim()) {
+      throw new Error('Incorrect Safety PIN. Enter the PIN you set when starting this timer.');
+    }
+    try {
+      const res = await ApiService.checkInSafetyTimer(circleId, id, pin);
+      if (res?.timer) {
+        persistTimers(safetyTimersRef.current.map((t) => (t.id === id ? res.timer : t)));
+        return;
+      }
+    } catch (e: any) {
+      if (e?.message && /pin/i.test(e.message)) throw e;
+    }
+    persistTimers(safetyTimersRef.current.map((t) => (t.id === id ? { ...t, status: 'COMPLETED' } : t)));
+  };
+
+  const extendSafetyTimer = async (id: string, extraMinutes: number = 10) => {
+    persistTimers(
+      safetyTimersRef.current.map((t) =>
+        t.id === id
+          ? { ...t, status: 'ACTIVE', expiresAt: new Date(Math.max(Date.now(), new Date(t.expiresAt).getTime()) + extraMinutes * 60000).toISOString() }
+          : t
+      )
+    );
+    try {
+      const res = await ApiService.extendSafetyTimer(circleId, id, extraMinutes);
+      if (res?.timer) persistTimers(safetyTimersRef.current.map((t) => (t.id === id ? res.timer : t)));
+    } catch {}
+  };
+
+  const escalateSafetyTimer = async (id: string) => {
+    const t = safetyTimersRef.current.find((x) => x.id === id);
+    persistTimers(safetyTimersRef.current.map((x) => (x.id === id ? { ...x, status: 'ESCALATED' } : x)));
+    publishAlert({
+      circleId,
+      userId: deviceId,
+      userName: t?.userName || userProfileRef.current.name,
+      type: 'sos',
+      title: `🚨 Walk-Home Timer Escalated: ${t?.userName || userProfileRef.current.name}`,
+      subtitle: `Overdue arriving at ${t?.destinationName || 'destination'} · Live location bypass active`,
+      timestamp: Date.now(),
+      iconBg: '#FEE2E2',
+      iconStroke: '#EF4444',
+      actionLabel: 'Check Map',
+    }).catch(() => {});
+    ApiService.escalateSafetyTimer(circleId, id).catch(() => {});
+  };
+
+  const cancelSafetyTimer = async (id: string) => {
+    persistTimers(safetyTimersRef.current.filter((t) => t.id !== id));
+    ApiService.cancelSafetyTimer(circleId, id).catch(() => {});
+  };
+
+  const createGuestPass = async (payload: { guestName: string; durationMin?: number; scope?: 'LIVE_LOCATION' | 'ACTIVE_TRIP' }) => {
+    const durationMin = payload.durationMin || 120;
+    const localToken = `GP-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    const optimistic = {
+      id: `gp-local-${Date.now()}`,
+      circleId,
+      token: localToken,
+      guestName: payload.guestName,
+      scope: payload.scope || 'LIVE_LOCATION',
+      expiresAt: new Date(Date.now() + durationMin * 60000).toISOString(),
+      isRevoked: false,
+      createdByName: userProfileRef.current.name,
+    };
+    const nextOptimistic = [optimistic, ...guestPasses];
+    setGuestPasses(nextOptimistic);
+    AsyncStorage.setItem('@safefamily_guest_passes', JSON.stringify(nextOptimistic)).catch(() => {});
+    try {
+      const res = await ApiService.createGuestPass(circleId, {
+        createdById: deviceId,
+        createdByName: userProfileRef.current.name,
+        guestName: payload.guestName,
+        scope: payload.scope || 'LIVE_LOCATION',
+        durationMin,
+      });
+      if (res?.pass) {
+        setGuestPasses((prev) => {
+          const updated = prev.map((p) => (p.id === optimistic.id ? res.pass : p));
+          AsyncStorage.setItem('@safefamily_guest_passes', JSON.stringify(updated)).catch(() => {});
+          return updated;
+        });
+        return res;
+      }
+    } catch {}
+    return { pass: optimistic, sharePath: `/api/v1/guest/${localToken}` };
+  };
+
+  const revokeGuestPass = async (id: string) => {
+    setGuestPasses((prev) => {
+      const updated = prev.filter((p) => p.id !== id);
+      AsyncStorage.setItem('@safefamily_guest_passes', JSON.stringify(updated)).catch(() => {});
+      return updated;
+    });
+    ApiService.revokeGuestPass(circleId, id).catch(() => {});
+  };
+
+  const persistElderly = (next: any[]) => {
+    setElderlyCheckIns(next);
+    AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(next)).catch(() => {});
+  };
+
+  const saveElderlyCheckIn = async (payload: { id?: string; memberUserId: string; memberName: string; enabled?: boolean; cutoffHour?: number; cutoffMinute?: number; graceMinutes?: number; caregiverName?: string }) => {
+    const optimistic = {
+      id: payload.id || `ci-local-${Date.now()}`,
+      circleId,
+      memberUserId: payload.memberUserId,
+      memberName: payload.memberName,
+      enabled: payload.enabled !== false,
+      cutoffHour: payload.cutoffHour ?? 10,
+      cutoffMinute: payload.cutoffMinute ?? 0,
+      graceMinutes: payload.graceMinutes ?? 30,
+      caregiverName: payload.caregiverName || userProfileRef.current.name,
+      status: 'OK',
+      lastCheckInAt: new Date().toISOString(),
+      lastActivitySource: 'ROUTINE_CREATED',
+    };
+    const next = payload.id
+      ? elderlyCheckIns.map((c) => (c.id === payload.id ? { ...c, ...optimistic } : c))
+      : [optimistic, ...elderlyCheckIns];
+    persistElderly(next);
+    try {
+      const res = await ApiService.saveElderlyCheckIn(circleId, payload);
+      if (res?.checkIn) {
+        setElderlyCheckIns((prev) => {
+          const updated = prev.map((c) => (c.id === optimistic.id ? res.checkIn : c));
+          AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(updated)).catch(() => {});
+          return updated;
+        });
+      }
+    } catch {}
+  };
+
+  const confirmElderlyCheckIn = async (id: string, source: string = 'MANUAL_TAP') => {
+    setElderlyCheckIns((prev) => {
+      const updated = prev.map((c) =>
+        c.id === id ? { ...c, status: 'OK', lastCheckInAt: new Date().toISOString(), lastActivitySource: source } : c
+      );
+      AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(updated)).catch(() => {});
+      return updated;
+    });
+    ApiService.recordElderlyCheckIn(circleId, id, source).catch(() => {});
+  };
+
+  const nudgeElderlyCheckIn = async (id: string, escalateToOverdue: boolean = false) => {
+    const target = elderlyCheckIns.find((c) => c.id === id);
+    const nextStatus = escalateToOverdue ? 'OVERDUE' : 'NUDGE_SENT';
+    setElderlyCheckIns((prev) => {
+      const updated = prev.map((c) => (c.id === id ? { ...c, status: nextStatus } : c));
+      AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(updated)).catch(() => {});
+      return updated;
+    });
+    publishAlert({
+      circleId,
+      userId: deviceId,
+      userName: target?.memberName || 'Senior Member',
+      type: escalateToOverdue ? 'danger' : 'arrival',
+      title: escalateToOverdue
+        ? `⚠️ Senior Check-In Overdue: ${target?.memberName || 'Member'}`
+        : `💛 Gentle check-in reminder sent to ${target?.memberName || 'Member'}`,
+      subtitle: escalateToOverdue ? 'No response after grace period' : 'Tap to confirm everything is OK',
+      timestamp: Date.now(),
+      iconBg: escalateToOverdue ? '#FEE2E2' : '#FEF3C7',
+      iconStroke: escalateToOverdue ? '#EF4444' : '#D97706',
+    }).catch(() => {});
+    ApiService.nudgeElderlyCheckIn(circleId, id, escalateToOverdue).catch(() => {});
+  };
+
+  const deleteElderlyCheckIn = async (id: string) => {
+    setElderlyCheckIns((prev) => {
+      const updated = prev.filter((c) => c.id !== id);
+      AsyncStorage.setItem('@safefamily_elderly_checkins', JSON.stringify(updated)).catch(() => {});
+      return updated;
+    });
+    ApiService.deleteElderlyCheckIn(circleId, id).catch(() => {});
+  };
+
+  const refreshWeather = async () => {
+    const lat = currentLocationRef.current?.latitude ?? 28.1882;
+    const lng = currentLocationRef.current?.longitude ?? 84.0621;
+    const w = await WeatherService.fetchWeather(lat, lng).catch(() => null);
+    if (w) {
+      setLiveWeather(w);
+      lastWeatherFetchRef.current = { time: Date.now(), lat, lng };
+    }
+  };
+
+  const refreshGpsNow = async () => {
+    const { status } = await Location.getForegroundPermissionsAsync();
+    if (status !== 'granted') {
+      const granted = await requestLocationPermission();
+      if (!granted) return;
+    }
+    const ping = await LocationEngine.getInstance().refreshNow();
+    if (ping) {
+      setCurrentLocation(ping);
+      AsyncStorage.setItem('@safefamily_last_gps_ping', JSON.stringify(ping)).catch(() => {});
+    }
+  };
+
+  const refreshHazards = async () => {
+    const lat = currentLocationRef.current?.latitude ?? 28.1882;
+    const lng = currentLocationRef.current?.longitude ?? 84.0621;
+    refreshWeather().catch(() => {});
+    try {
+      const res = await ApiService.getHazards(circleId, lat, lng);
+      if (res?.hazards) {
+        setHazards(res.hazards);
+        AsyncStorage.setItem('@safefamily_hazards', JSON.stringify(res.hazards)).catch(() => {});
+      }
+    } catch {}
+  };
+
+  const reportHazard = async (payload: { title: string; category: 'WEATHER' | 'TRAFFIC' | 'CRIME' | 'FLOOD' | 'FIRE'; severity: 'INFO' | 'WARNING' | 'CRITICAL'; latitude: number; longitude: number; radiusMeters?: number; description?: string; durationHours?: number }) => {
+    const optimistic = {
+      id: `hz-local-${Date.now()}`,
+      circleId,
+      ...payload,
+      radiusMeters: payload.radiusMeters || 600,
+      reportedBy: userProfileRef.current.name,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + (payload.durationHours || 6) * 3600000).toISOString(),
+    };
+    setHazards((prev) => {
+      const next = [optimistic, ...prev];
+      AsyncStorage.setItem('@safefamily_hazards', JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+    try {
+      const res = await ApiService.reportHazard(circleId, { ...payload, reportedBy: userProfileRef.current.name });
+      if (res?.hazard) {
+        setHazards((prev) => {
+          const next = prev.map((h) => (h.id === optimistic.id ? res.hazard : h));
+          AsyncStorage.setItem('@safefamily_hazards', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      }
+    } catch {}
+  };
+
+  const deleteHazard = async (id: string) => {
+    setHazards((prev) => {
+      const next = prev.filter((h) => h.id !== id);
+      AsyncStorage.setItem('@safefamily_hazards', JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+    ApiService.deleteHazard(circleId, id).catch(() => {});
+  };
+
+  const refreshFamilyPulse = async () => {
+    try {
+      const res = await ApiService.getAiFamilyPulse(circleId);
+      if (res?.pulse) {
+        setFamilyPulse(res.pulse);
+        return;
+      }
+    } catch {}
+    const hub = await FamilyHubService.getInstance().getHubData(circleId).catch(() => null);
+    const pendingTasks = hub ? hub.tasks.filter((t) => !t.done).length : 0;
+    const activeTimerCount = safetyTimersRef.current.filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED').length;
+    setFamilyPulse({
+      summary: `${members.length} family members tracked · ${pendingTasks} open task${pendingTasks === 1 ? '' : 's'} · ${activeTimerCount} active transit guard${activeTimerCount === 1 ? '' : 's'}.`,
+      highlights: [
+        `${geofencesRef.current.filter((g) => g.is_active !== false).length} safe zones actively monitored`,
+        `${hazards.length} active neighborhood/weather advisories`,
+        `${elderlyCheckIns.filter((c) => c.status === 'OVERDUE').length} overdue senior check-ins`,
+      ],
+      generatedAt: Date.now(),
+    });
+  };
+
+  const sendDeviceTelemetry = async (targetDeviceId: string, payload: { battery?: number; healthSummary?: string; fallDetected?: boolean; obdFaultCode?: string }) => {
+    const summaryText = payload.fallDetected
+      ? '⚠️ Fall detected — alert dispatched'
+      : payload.obdFaultCode
+      ? `⚠️ OBD-II Fault: ${payload.obdFaultCode}`
+      : payload.healthSummary || 'Diagnostics OK · All sensors nominal';
+    setDevices((prev) => {
+      const next = prev.map((d) =>
+        d.id === targetDeviceId
+          ? {
+              ...d,
+              ...(payload.battery !== undefined ? { battery: payload.battery } : {}),
+              healthSummary: summaryText,
+              fallDetected: Boolean(payload.fallDetected),
+              lastSync: 'Checked just now',
+            }
+          : d
+      );
+      AsyncStorage.setItem('@safefamily_saved_devices', JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+    if (payload.fallDetected || payload.obdFaultCode) {
+      publishAlert({
+        circleId,
+        userId: deviceId,
+        userName: userProfileRef.current.name,
+        type: 'danger',
+        title: payload.fallDetected ? '🚨 Wearable Fall Detected!' : `⚠️ Vehicle Fault: ${payload.obdFaultCode}`,
+        subtitle: summaryText,
+        timestamp: Date.now(),
+        iconBg: '#FEE2E2',
+        iconStroke: '#EF4444',
+      }).catch(() => {});
+    }
+    try {
+      const res = await ApiService.sendDeviceTelemetry(circleId, targetDeviceId, { ...payload, healthSummary: summaryText });
+      if (res?.device) {
+        setDevices((prev) => {
+          const next = prev.map((d) => (d.id === targetDeviceId ? { ...d, ...res.device } : d));
+          AsyncStorage.setItem('@safefamily_saved_devices', JSON.stringify(next)).catch(() => {});
+          return next;
+        });
+      }
+    } catch {}
+  };
+
   const contextValue = useMemo(
     () => ({
       deviceId,
       circleId,
       circleName,
+      activeInviteCode,
       userCircles,
       switchCircle,
       createCircle,
@@ -1441,6 +2512,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       publishAlert,
       messages,
       sendMessage,
+      clearMessages,
       logTimelineEvent,
       userRole,
       currentMotionState,
@@ -1460,6 +2532,10 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       setGhostMode,
       members,
       geofences,
+      devices,
+      addDevice,
+      removeDevice,
+      pingDevice,
       addGeofence,
       updateGeofence,
       toggleGeofence,
@@ -1467,10 +2543,12 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       isCrashAlarmActive,
       crashFeatures,
       isSOSActive,
+      incomingEmergency,
       isAmbientAudioStreaming,
       activeTamperAlert,
       triggerSOS,
       cancelSOS,
+      sendOfflineSmsSOS,
       cancelCrashAlarm,
       confirmCrashSOS,
       triggerParentVoiceOverride,
@@ -1478,11 +2556,38 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       stopAmbientAudio,
       simulateMotionChange,
       simulateTamperEvent,
+      safetyTimers,
+      startSafetyTimer,
+      completeSafetyTimer,
+      extendSafetyTimer,
+      escalateSafetyTimer,
+      cancelSafetyTimer,
+      guestPasses,
+      createGuestPass,
+      revokeGuestPass,
+      elderlyCheckIns,
+      saveElderlyCheckIn,
+      confirmElderlyCheckIn,
+      nudgeElderlyCheckIn,
+      deleteElderlyCheckIn,
+      hazards,
+      liveWeather,
+      showRadarOverlay,
+      setShowRadarOverlay,
+      reportHazard,
+      deleteHazard,
+      refreshHazards,
+      refreshWeather,
+      refreshGpsNow,
+      familyPulse,
+      refreshFamilyPulse,
+      sendDeviceTelemetry,
     }),
     [
       deviceId,
       circleId,
       circleName,
+      activeInviteCode,
       userCircles,
       alerts,
       messages,
@@ -1498,11 +2603,20 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       ghostMode,
       members,
       geofences,
+      devices,
       isCrashAlarmActive,
       crashFeatures,
       isSOSActive,
+      incomingEmergency,
       isAmbientAudioStreaming,
       activeTamperAlert,
+      safetyTimers,
+      guestPasses,
+      elderlyCheckIns,
+      hazards,
+      liveWeather,
+      showRadarOverlay,
+      familyPulse,
     ]
   );
 

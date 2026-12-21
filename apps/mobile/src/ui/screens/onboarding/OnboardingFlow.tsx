@@ -50,7 +50,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   visible,
   onComplete,
 }) => {
-  const { userProfile, updateUserProfile } = useGuardian();
+  const { userProfile, updateUserProfile, createCircle, joinCircle } = useGuardian();
   const { showDialog } = useAppDialog();
 
   const [currentStep, setCurrentStep] = useState<OnboardingStep>('splash');
@@ -163,7 +163,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       if (res.status === 'granted') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setWhileUsingGranted(true);
-        setPreciseGranted(res.android?.accuracy === 'fine' || true);
+        setPreciseGranted(res.android?.accuracy === 'fine' || Platform.OS === 'ios');
         setTimeout(() => transitionTo('perm_location_always'), 450);
       } else {
         showDialog({
@@ -297,56 +297,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
     await updateUserProfile(userObj);
 
     try {
-      // 1. Local Server & Storage Sync
-      const registered = await ApiService.loginOrRegister(userObj).catch(() => null);
-      if (registered && registered.user) {
-        await AsyncStorage.setItem('@safefamily_user_id', registered.user.id);
-        if (circleMode === 'create') {
-          const circleRes = await ApiService.createCircle(circleName || 'Our Family', registered.user.id, selectedRole).catch(() => null);
-          if (circleRes && circleRes.circle) {
-            await AsyncStorage.setItem('@safefamily_active_circle_id', circleRes.circle.id);
-            await AsyncStorage.setItem('@safefamily_active_circle_name', circleRes.circle.name);
-            await AsyncStorage.setItem('@safefamily_active_invite_code', circleRes.circle.inviteCode);
-          }
-        } else if (inviteCode) {
-          const joinRes = await ApiService.joinCircle(inviteCode, registered.user.id, selectedRole).catch(() => null);
-          if (joinRes && joinRes.circle) {
-            await AsyncStorage.setItem('@safefamily_active_circle_id', joinRes.circle.id);
-            await AsyncStorage.setItem('@safefamily_active_circle_name', joinRes.circle.name);
-            await AsyncStorage.setItem('@safefamily_active_invite_code', joinRes.circle.inviteCode);
-          }
-        }
-      }
-
-      // 2. Firebase Cloud Real-Time Sync (for Play Store multi-user closed testing)
-      try {
-        const authUser = await FirebaseService.ensureAuthenticated();
-        await FirebaseService.syncUserProfile(authUser.uid, {
-          name: userObj.name,
-          role: userObj.role,
-          phone: userObj.phone,
-          email: userObj.email,
-          birthday: userObj.birthday,
-          avatarColor: userObj.avatarColor,
-        });
-
-        if (circleMode === 'create') {
-          const cloudCircle = await FirebaseService.createCircle(circleName || 'Our Family', authUser.uid, selectedRole);
-          if (cloudCircle && cloudCircle.circleId) {
-            await AsyncStorage.setItem('@safefamily_active_circle_id', cloudCircle.circleId);
-            await AsyncStorage.setItem('@safefamily_active_circle_name', cloudCircle.name);
-            await AsyncStorage.setItem('@safefamily_active_invite_code', cloudCircle.inviteCode);
-          }
-        } else if (inviteCode) {
-          const cloudJoin = await FirebaseService.joinCircleByCode(inviteCode, authUser.uid, selectedRole, userObj.name);
-          if (cloudJoin && cloudJoin.circleId) {
-            await AsyncStorage.setItem('@safefamily_active_circle_id', cloudJoin.circleId);
-            await AsyncStorage.setItem('@safefamily_active_circle_name', cloudJoin.name);
-            await AsyncStorage.setItem('@safefamily_active_invite_code', cloudJoin.inviteCode);
-          }
-        }
-      } catch (fbErr) {
-        console.log('[Onboarding] Cloud Firebase sync fallback:', fbErr);
+      // Use unified GuardianContext actions so Server, Firestore & React state stay in sync
+      if (circleMode === 'create') {
+        await createCircle(circleName || 'Our Family');
+      } else if (inviteCode.trim()) {
+        await joinCircle(inviteCode.trim());
       }
     } catch (e) {
       console.log('[Onboarding] Error syncing circle with backend:', e);

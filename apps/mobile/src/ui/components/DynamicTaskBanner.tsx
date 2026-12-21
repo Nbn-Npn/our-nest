@@ -9,14 +9,26 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { CircleHubData } from '../../core/FamilyHubService';
+import { LiveWeatherData } from '../../core/WeatherService';
+
+export type BannerTargetTool = 'tasks' | 'calendar' | 'walkHome' | 'elderlyCare' | 'weatherRadar';
 
 interface DynamicTaskBannerProps {
   hubData: CircleHubData | null;
-  onOpenTool: (tool: 'tasks' | 'lists' | 'calendar') => void;
+  currentUserName: string;
+  safetyTimers?: any[];
+  elderlyCheckIns?: any[];
+  liveWeather?: LiveWeatherData | null;
+  onOpenTool: (tool: BannerTargetTool) => void;
+}
+
+function samePerson(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
 export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
-  ({ hubData, onOpenTool }) => {
+  ({ hubData, currentUserName, safetyTimers = [], elderlyCheckIns = [], liveWeather = null, onOpenTool }) => {
     const bannerScrollRef = useRef<ScrollView | null>(null);
     const [bannerIndex, setBannerIndex] = useState(0);
     const bannerWidth = Dimensions.get('window').width - 32;
@@ -29,59 +41,102 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
         subtitle: string;
         bg: string;
         accent: string;
-        target: 'tasks' | 'lists' | 'calendar';
+        target: BannerTargetTool;
       }[] = [];
 
-      // 1. Directly assigned tasks
+      // 1. Critical live safety alerts first
+      safetyTimers
+        .filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED' || t.status === 'CHECK_IN_PENDING')
+        .forEach((t) => {
+          const esc = t.status === 'ESCALATED';
+          slides.push({
+            id: `imp-timer-${t.id}`,
+            badge: esc ? '🚨 TIMER ESCALATED' : '🛡️ ACTIVE WALK-HOME',
+            title: `${t.userName} → ${t.destinationName}`,
+            subtitle: esc ? 'Missed ETA — tap to view live status' : 'Dynamic transit guard monitoring',
+            bg: esc ? '#FEF2F2' : '#FFFBEB',
+            accent: esc ? '#DC2626' : '#D97706',
+            target: 'walkHome',
+          });
+        });
+
+      elderlyCheckIns
+        .filter((c) => c.status === 'OVERDUE')
+        .forEach((c) => {
+          slides.push({
+            id: `imp-elder-${c.id}`,
+            badge: '👵 CHECK-IN OVERDUE',
+            title: `${c.memberName} hasn't checked in yet`,
+            subtitle: 'Tap to send a gentle nudge or call',
+            bg: '#FEF2F2',
+            accent: '#DC2626',
+            target: 'elderlyCare',
+          });
+        });
+
+      if (liveWeather?.isSevere && liveWeather.severeAlert) {
+        slides.push({
+          id: 'imp-weather',
+          badge: `${liveWeather.emoji} WEATHER ALERT`,
+          title: `${liveWeather.condition} · ${liveWeather.temperatureC}°C`,
+          subtitle: liveWeather.severeAlert,
+          bg: '#EFF6FF',
+          accent: '#1D4ED8',
+          target: 'weatherRadar',
+        });
+      }
+
+      // 2. STRICTLY tasks assigned TO you OR assigned BY you (no others' clutter)
       (hubData?.tasks || [])
         .filter((t) => !t.done)
+        .filter((t) => {
+          const isForMe = samePerson(t.assignedTo, currentUserName) || samePerson(t.assignedTo, 'YOU') || samePerson(t.assignedTo, 'All Family');
+          const isByMe = samePerson(t.assignedBy, currentUserName) || samePerson(t.assignedBy, 'YOU');
+          return isForMe || isByMe;
+        })
         .forEach((t) => {
+          const isForMe = samePerson(t.assignedTo, currentUserName) || samePerson(t.assignedTo, 'YOU') || samePerson(t.assignedTo, 'All Family');
+          const isUrgent = t.priority === 'urgent';
           slides.push({
-            id: `rem-task-${t.id}`,
-            badge: t.priority === 'urgent' ? '🔥 URGENT TASK' : 'ASSIGNED TASK',
+            id: `imp-task-${t.id}`,
+            badge: isForMe
+              ? isUrgent ? '🔥 URGENT FOR YOU' : 'FOR YOU'
+              : 'ASSIGNED BY YOU',
             title: t.title,
-            subtitle: `Assigned to ${t.assignedTo} · ${t.dueTime}`,
-            bg: t.priority === 'urgent' ? '#FEF2F2' : '#EFF6FF',
-            accent: t.priority === 'urgent' ? '#EF4444' : '#2F5FD0',
+            subtitle: isForMe
+              ? `Due ${t.dueTime}${t.assignedBy ? ` · From ${t.assignedBy}` : ''}`
+              : `For ${t.assignedTo} · Due ${t.dueTime}`,
+            bg: isUrgent ? '#FEF2F2' : isForMe ? '#EFF6FF' : '#F5F3FF',
+            accent: isUrgent ? '#EF4444' : isForMe ? '#2F5FD0' : '#7C3AED',
             target: 'tasks',
           });
         });
 
-      // 2. Pending items from Lists
-      (hubData?.lists || []).forEach((lst) => {
-        const pending = lst.items.filter((i) => !i.done);
-        if (pending.length > 0) {
+      // 3. Today's personal/family calendar events
+      const todayStr = new Date().toISOString().split('T')[0];
+      (hubData?.calendar || [])
+        .filter((e) => e.date === todayStr)
+        .filter((e) => samePerson(e.memberName, currentUserName) || samePerson(e.memberName, 'All Family'))
+        .forEach((evt) => {
           slides.push({
-            id: `rem-list-${lst.id}`,
-            badge: 'LIST REMINDER',
-            title: `${lst.title}: ${pending[0].text}`,
-            subtitle: `${pending.length} pending item${pending.length > 1 ? 's' : ''} remaining`,
-            bg: '#E0F2FE',
-            accent: '#0284C7',
-            target: 'lists',
+            id: `imp-cal-${evt.id}`,
+            badge: '📅 TODAY',
+            title: evt.title,
+            subtitle: `${evt.time} · ${evt.memberName}`,
+            bg: '#ECFDF5',
+            accent: '#059669',
+            target: 'calendar',
           });
-        }
-      });
-
-      // 3. Upcoming events from Calendar
-      (hubData?.calendar || []).slice(0, 4).forEach((evt) => {
-        slides.push({
-          id: `rem-cal-${evt.id}`,
-          badge: 'CALENDAR EVENT',
-          title: evt.title,
-          subtitle: `${evt.date} · ${evt.time} · ${evt.memberName}`,
-          bg: '#ECFDF5',
-          accent: '#059669',
-          target: 'calendar',
         });
-      });
 
       if (slides.length === 0) {
         slides.push({
-          id: 'rem-empty',
-          badge: 'ALL CAUGHT UP',
-          title: 'No pending tasks or reminders',
-          subtitle: 'Tap + Task to assign a reminder to any family member',
+          id: 'imp-empty',
+          badge: '✨ ALL CLEAR FOR YOU',
+          title: 'No urgent alerts or personal tasks right now',
+          subtitle: liveWeather
+            ? `${liveWeather.emoji} ${liveWeather.temperatureC}°C ${liveWeather.condition} · Tap to manage your tasks`
+            : 'Tap + Assign Task to add a reminder for yourself or family',
           bg: '#EFF6FF',
           accent: '#2F5FD0',
           target: 'tasks',
@@ -89,9 +144,8 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
       }
 
       return slides;
-    }, [hubData]);
+    }, [hubData, currentUserName, safetyTimers, elderlyCheckIns, liveWeather]);
 
-    // Isolated 4.5s sideways timer inside memoized banner so parent CircleScreen never re-renders
     useEffect(() => {
       if (dynamicReminders.length <= 1) return;
       const timer = setInterval(() => {

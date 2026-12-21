@@ -87,6 +87,8 @@ export async function seedDatabase() {
     },
   ];
 
+  const existingPingCount = await prisma.locationPing.count({ where: { circleId: circle.id } });
+
   for (const du of dummyUsers) {
     const user = await prisma.user.upsert({
       where: { id: du.id },
@@ -116,18 +118,20 @@ export async function seedDatabase() {
       },
     });
 
-    // Record last location
-    await prisma.locationPing.create({
-      data: {
-        userId: user.id,
-        circleId: circle.id,
-        latitude: du.lat,
-        longitude: du.lng,
-        speedMps: du.speedMps,
-        motionState: du.motionState,
-        batteryPct: du.batteryPct,
-      },
-    });
+    // Record initial last location only if circle has no pings yet (avoid duplicates on restart)
+    if (existingPingCount === 0) {
+      await prisma.locationPing.create({
+        data: {
+          userId: user.id,
+          circleId: circle.id,
+          latitude: du.lat,
+          longitude: du.lng,
+          speedMps: du.speedMps,
+          motionState: du.motionState,
+          batteryPct: du.batteryPct,
+        },
+      });
+    }
   }
 
   // Seed Geofences (Places): Safe Places to go to vs Danger Places to avoid
@@ -313,6 +317,89 @@ export async function seedDatabase() {
           safetyScore: 99,
         },
       ],
+    });
+  }
+
+  // Seed Paired Devices if empty
+  const deviceCount = await prisma.circleDevice.count({ where: { circleId: circle.id } });
+  if (deviceCount === 0) {
+    await prisma.circleDevice.createMany({
+      data: [
+        {
+          id: 'dev-1',
+          circleId: circle.id,
+          name: "Maya's Apple Watch Series 9",
+          type: 'WATCH',
+          assignedTo: 'Maya',
+          battery: 76,
+          status: 'ONLINE',
+          lastSync: 'Active · 1m ago',
+          healthSummary: '72 bpm · Fall Guard Armed',
+        },
+        {
+          id: 'dev-2',
+          circleId: circle.id,
+          name: "Sam's Galaxy Watch 6",
+          type: 'WATCH',
+          assignedTo: 'Sam',
+          battery: 84,
+          status: 'ONLINE',
+          lastSync: 'Active · Just now',
+          healthSummary: '68 bpm · Fall Guard Armed',
+        },
+        {
+          id: 'dev-3',
+          circleId: circle.id,
+          name: 'Family SUV OBD-II Diagnostic',
+          type: 'OBD',
+          assignedTo: 'Family Car',
+          battery: 100,
+          status: 'ONLINE',
+          lastSync: 'CAN-bus Telemetry Active',
+          healthSummary: 'Fuel 74% · Battery 12.6V · 0 DTCs',
+        },
+      ],
+    });
+  }
+
+  // Seed default SafetyHazard (weather advisory) if empty
+  const hazardCount = await prisma.safetyHazard.count({ where: { circleId: circle.id } });
+  if (hazardCount === 0) {
+    await prisma.safetyHazard.create({
+      data: {
+        id: 'hazard-storm-1',
+        circleId: circle.id,
+        title: 'Heavy Rain & Low Visibility Advisory',
+        category: 'WEATHER',
+        severity: 'WARNING',
+        latitude: 28.1925,
+        longitude: 84.0695,
+        radiusMeters: 900,
+        description: 'Passing rain cell along the main school corridor. Drive carefully.',
+        reportedBy: 'Weather Radar',
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      },
+    });
+  }
+
+  // Seed default ElderlyCheckIn sample entry if empty
+  const elderlyCount = await prisma.elderlyCheckIn.count({ where: { circleId: circle.id } });
+  if (elderlyCount === 0) {
+    await prisma.elderlyCheckIn.create({
+      data: {
+        id: 'elder-1',
+        circleId: circle.id,
+        memberUserId: 'user-grandma',
+        memberName: 'Grandma',
+        enabled: true,
+        cutoffHour: 10,
+        cutoffMinute: 0,
+        graceMinutes: 30,
+        lastCheckInAt: new Date(),
+        lastActivitySource: 'MORNING_UNLOCK',
+        status: 'OK',
+        caregiverName: 'Sarah',
+      },
     });
   }
 

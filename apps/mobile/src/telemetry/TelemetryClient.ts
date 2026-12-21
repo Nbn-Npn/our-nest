@@ -7,13 +7,27 @@ export class TelemetryClient {
   private gatewayHttpUrl: string = 'http://localhost:8080';
   private offlineQueue: DeviceLocationPing[] = [];
   private isConnected: boolean = false;
+  private isManuallyClosed: boolean = false;
   private reconnectAttempts: number = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private roundTripLatencyMs: number = 0;
+
   private onLatencyUpdateCallback: ((latencyMs: number) => void) | null = null;
   private onMemberLocationCallback: ((update: any) => void) | null = null;
   private onZonePresenceCallback: ((presence: any) => void) | null = null;
   private onSOSAlertCallback: ((sos: any) => void) | null = null;
+  private onAlertBroadcastCallback: ((alert: any) => void) | null = null;
+  private onAlertDismissedCallback: ((payload: any) => void) | null = null;
+  private onChatMessageCallback: ((message: any) => void) | null = null;
+  private onHubUpdatedCallback: ((payload: any) => void) | null = null;
+  private onGeofenceUpdatedCallback: ((payload: any) => void) | null = null;
+  private onVoiceOverrideCallback: ((payload: any) => void) | null = null;
+  private onTamperAlertCallback: ((payload: any) => void) | null = null;
+  private onDevicePingCallback: ((payload: any) => void) | null = null;
+  private onSafetyTimerCallback: ((payload: any) => void) | null = null;
+  private onElderlyCheckInCallback: ((payload: any) => void) | null = null;
+  private onHazardUpdatedCallback: ((payload: any) => void) | null = null;
+  private onDeviceHealthCallback: ((payload: any) => void) | null = null;
 
   private constructor() {}
 
@@ -42,6 +56,54 @@ export class TelemetryClient {
     this.onSOSAlertCallback = cb;
   }
 
+  public setOnAlertBroadcast(cb: (alert: any) => void) {
+    this.onAlertBroadcastCallback = cb;
+  }
+
+  public setOnAlertDismissed(cb: (payload: any) => void) {
+    this.onAlertDismissedCallback = cb;
+  }
+
+  public setOnChatMessage(cb: (message: any) => void) {
+    this.onChatMessageCallback = cb;
+  }
+
+  public setOnHubUpdated(cb: (payload: any) => void) {
+    this.onHubUpdatedCallback = cb;
+  }
+
+  public setOnGeofenceUpdated(cb: (payload: any) => void) {
+    this.onGeofenceUpdatedCallback = cb;
+  }
+
+  public setOnVoiceOverride(cb: (payload: any) => void) {
+    this.onVoiceOverrideCallback = cb;
+  }
+
+  public setOnTamperAlert(cb: (payload: any) => void) {
+    this.onTamperAlertCallback = cb;
+  }
+
+  public setOnDevicePing(cb: (payload: any) => void) {
+    this.onDevicePingCallback = cb;
+  }
+
+  public setOnSafetyTimer(cb: (payload: any) => void) {
+    this.onSafetyTimerCallback = cb;
+  }
+
+  public setOnElderlyCheckIn(cb: (payload: any) => void) {
+    this.onElderlyCheckInCallback = cb;
+  }
+
+  public setOnHazardUpdated(cb: (payload: any) => void) {
+    this.onHazardUpdatedCallback = cb;
+  }
+
+  public setOnDeviceHealthAlert(cb: (payload: any) => void) {
+    this.onDeviceHealthCallback = cb;
+  }
+
   public triggerSOS(latitude: number, longitude: number, circleId: string, userId: string) {
     if (this.isConnected && this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({
@@ -66,12 +128,25 @@ export class TelemetryClient {
     }
   }
 
+  public disconnect() {
+    this.isManuallyClosed = true;
+    this.isConnected = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.onclose = null;
+        this.ws.close();
+      } catch {}
+      this.ws = null;
+    }
+  }
+
   public connect() {
     if (this.ws) return;
-    // Skip local development URLs on physical devices to avoid endless socket retries
-    if (this.gatewayWsUrl.includes('localhost') || this.gatewayWsUrl.includes('127.0.0.1')) {
-      return;
-    }
+    this.isManuallyClosed = false;
 
     try {
       this.ws = new WebSocket(this.gatewayWsUrl);
@@ -86,25 +161,61 @@ export class TelemetryClient {
       this.ws.onmessage = (event) => {
         try {
           const payload = JSON.parse(event.data);
-          if (payload.type === 'ack' && payload.server_time) {
-            // Measure edge-to-client round-trip latency (< 800ms P99 target)
-            const now = Date.now();
-            this.roundTripLatencyMs = Math.max(12, now - payload.server_time);
-            if (this.onLatencyUpdateCallback) {
-              this.onLatencyUpdateCallback(this.roundTripLatencyMs);
-            }
-          } else if (payload.type === 'MEMBER_LOCATION_UPDATE') {
-            if (this.onMemberLocationCallback) {
-              this.onMemberLocationCallback(payload);
-            }
-          } else if (payload.type === 'ZONE_PRESENCE') {
-            if (this.onZonePresenceCallback) {
-              this.onZonePresenceCallback(payload);
-            }
-          } else if (payload.type === 'SOS_ALERT' || payload.type === 'SOS_RESOLVED') {
-            if (this.onSOSAlertCallback) {
-              this.onSOSAlertCallback(payload);
-            }
+          switch (payload.type) {
+            case 'ack':
+              if (payload.server_time) {
+                const now = Date.now();
+                this.roundTripLatencyMs = Math.max(8, Math.abs(now - payload.server_time));
+                this.onLatencyUpdateCallback?.(this.roundTripLatencyMs);
+              }
+              break;
+            case 'MEMBER_LOCATION_UPDATE':
+              this.onMemberLocationCallback?.(payload);
+              break;
+            case 'ZONE_PRESENCE':
+              this.onZonePresenceCallback?.(payload);
+              break;
+            case 'SOS_ALERT':
+            case 'SOS_RESOLVED':
+              this.onSOSAlertCallback?.(payload);
+              break;
+            case 'ALERT_BROADCAST':
+              this.onAlertBroadcastCallback?.(payload);
+              break;
+            case 'ALERT_DISMISSED':
+              this.onAlertDismissedCallback?.(payload);
+              break;
+            case 'CHAT_MESSAGE':
+              this.onChatMessageCallback?.(payload);
+              break;
+            case 'HUB_UPDATED':
+              this.onHubUpdatedCallback?.(payload);
+              break;
+            case 'GEOFENCE_UPDATED':
+              this.onGeofenceUpdatedCallback?.(payload);
+              break;
+            case 'VOICE_OVERRIDE':
+              this.onVoiceOverrideCallback?.(payload);
+              break;
+            case 'TAMPER_ALERT':
+              this.onTamperAlertCallback?.(payload);
+              break;
+            case 'DEVICE_PING':
+              this.onDevicePingCallback?.(payload);
+              break;
+            case 'SAFETY_TIMER_UPDATED':
+            case 'SAFETY_TIMER_ESCALATED':
+              this.onSafetyTimerCallback?.(payload);
+              break;
+            case 'ELDERLY_CHECKIN_UPDATED':
+              this.onElderlyCheckInCallback?.(payload);
+              break;
+            case 'HAZARD_UPDATED':
+              this.onHazardUpdatedCallback?.(payload);
+              break;
+            case 'DEVICE_HEALTH_ALERT':
+              this.onDeviceHealthCallback?.(payload);
+              break;
           }
         } catch {}
       };
@@ -112,7 +223,7 @@ export class TelemetryClient {
       this.ws.onclose = () => {
         this.isConnected = false;
         this.ws = null;
-        if (this.reconnectAttempts >= 5) return;
+        if (this.isManuallyClosed || this.reconnectAttempts >= 5) return;
         const delayMs = Math.min(60000, 5000 * Math.pow(2, this.reconnectAttempts));
         this.reconnectAttempts += 1;
         if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
@@ -144,15 +255,16 @@ export class TelemetryClient {
   }
 
   private async dispatchHttpFallback(ping: DeviceLocationPing) {
-    if (this.gatewayHttpUrl.includes('localhost') || this.gatewayHttpUrl.includes('127.0.0.1')) {
-      return;
-    }
     try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
       await fetch(`${this.gatewayHttpUrl}/api/v1/telemetry/ping`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(ping),
+        signal: controller.signal,
       });
+      clearTimeout(timer);
     } catch {}
   }
 

@@ -91,10 +91,52 @@ export async function getCircleDetails(circleId: string) {
         },
       },
       geofences: true,
+      devices: true,
     },
   });
 
-  return circle;
+  if (!circle) return null;
+
+  // Attach latest LocationPing per member
+  const membersWithLocation = await Promise.all(
+    circle.members.map(async (m) => {
+      const lastLocation = await prisma.locationPing.findFirst({
+        where: { circleId, userId: m.userId },
+        orderBy: { recordedAt: 'desc' },
+      });
+      return {
+        ...m,
+        lastLocation: lastLocation || null,
+      };
+    })
+  );
+
+  return {
+    ...circle,
+    members: membersWithLocation,
+  };
+}
+
+export async function updateCircleName(circleId: string, name: string) {
+  return await prisma.circle.update({
+    where: { id: circleId },
+    data: { name: name.trim() },
+  });
+}
+
+export async function deleteOrLeaveCircle(circleId: string, userId?: string) {
+  const circle = await prisma.circle.findUnique({ where: { id: circleId } });
+  if (!circle) {
+    throw new Error('Circle not found');
+  }
+  if (!userId || circle.createdById === userId) {
+    await prisma.circle.delete({ where: { id: circleId } });
+    return { action: 'deleted', circleId };
+  }
+  await prisma.circleMember.deleteMany({
+    where: { circleId, userId },
+  });
+  return { action: 'left', circleId };
 }
 
 export async function getUserCircles(userId: string) {

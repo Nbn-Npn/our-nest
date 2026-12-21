@@ -117,9 +117,9 @@ func (s *GatewayServer) handleHTTPPing(c *gin.Context) {
 func (s *GatewayServer) handleLastGaspPacket(c *gin.Context) {
 	rawBytes, err := io.ReadAll(c.Request.Body)
 	if err != nil || len(rawBytes) != 32 {
-		// Fallback to JSON if client sent JSON
+		// Fallback to JSON if client sent JSON (rawBytes already consumed body stream)
 		var alert domain.TamperAlert
-		if jsonErr := c.ShouldBindJSON(&alert); jsonErr == nil {
+		if jsonErr := json.Unmarshal(rawBytes, &alert); jsonErr == nil && alert.DeviceID != "" {
 			log.Printf("[Tamper] Received JSON Tamper Alert: Device=%s, Event=%s", alert.DeviceID, alert.EventType.StatusCode())
 			c.JSON(http.StatusOK, gin.H{
 				"acknowledged":           true,
@@ -168,13 +168,26 @@ func (s *GatewayServer) handleSOSAlert(c *gin.Context) {
 
 func (s *GatewayServer) handleGetLatestLocation(c *gin.Context) {
 	deviceID := c.Param("device_id")
+	cached, err := s.redisClient.GetDeviceLocation(c.Request.Context(), deviceID)
+	if err == nil && len(cached) > 0 {
+		c.JSON(http.StatusOK, gin.H{
+			"device_id":    deviceID,
+			"cached":       true,
+			"latitude":     cached["lat"],
+			"longitude":    cached["lng"],
+			"h3_res10":     cached["h3_res10"],
+			"speed":        cached["speed"],
+			"heading":      cached["heading"],
+			"battery":      cached["battery"],
+			"motion_state": cached["motion_state"],
+			"updated_at":   cached["updated_at"],
+		})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"device_id":  deviceID,
-		"latitude":   37.7749,
-		"longitude":  -122.4194,
-		"status":     "ONLINE",
-		"battery":    92,
-		"motion":     "STATIONARY",
+		"cached":     false,
+		"status":     "NO_CACHED_LOCATION",
 		"updated_at": time.Now().UnixMilli(),
 	})
 }

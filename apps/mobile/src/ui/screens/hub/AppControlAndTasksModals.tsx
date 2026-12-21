@@ -177,7 +177,10 @@ export const AppControlModal: React.FC<
                   <Text style={styles.bigUsageText}>{formatMins(totalUsedToday)}</Text>
                 </View>
                 <View style={styles.limitBadge}>
-                  <Text style={styles.limitBadgeText}>Daily Cap: {formatMins(dailyLimit)}</Text>
+                  <Text style={styles.limitBadgeText}>
+                    Daily Cap: {formatMins(dailyLimit)}
+                    {activeProfile.bonusMinutesEarned ? ` (+${activeProfile.bonusMinutesEarned}m)` : ''}
+                  </Text>
                 </View>
               </View>
 
@@ -192,6 +195,63 @@ export const AppControlModal: React.FC<
                   ]}
                 />
               </View>
+
+              {/* Quick Parent Controls: Pause All / Daily Cap Stepper / Bonus +15m */}
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TouchableOpacity
+                  style={[styles.chip, { flex: 1, alignItems: 'center', backgroundColor: activeProfile.apps.some((a) => a.isAllowed) ? '#FEE2E2' : '#DCFCE7' }]}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    const anyAllowed = activeProfile.apps.some((a) => a.isAllowed);
+                    updateProfile((p) => ({ ...p, apps: p.apps.map((a) => ({ ...a, isAllowed: !anyAllowed })) }));
+                  }}
+                >
+                  <Text style={[styles.chipText, { color: activeProfile.apps.some((a) => a.isAllowed) ? '#DC2626' : '#059669', fontSize: 11.5 }]}>
+                    {activeProfile.apps.some((a) => a.isAllowed) ? '⏸ Pause All' : '▶ Resume All'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.chip}
+                  onPress={() => updateProfile((p) => ({ ...p, dailyScreenLimitMinutes: Math.max(30, p.dailyScreenLimitMinutes - 15) }))}
+                >
+                  <Text style={styles.chipText}>-15m</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.chip, { backgroundColor: '#EDE9FE' }]}
+                  onPress={() => updateProfile((p) => ({ ...p, dailyScreenLimitMinutes: p.dailyScreenLimitMinutes + 15, bonusMinutesEarned: (p.bonusMinutesEarned || 0) + 15 }))}
+                >
+                  <Text style={[styles.chipText, { color: '#6D28D9' }]}>+15m Bonus</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Usage Breakdown by Category */}
+              {activeProfile.apps.length > 0 && (() => {
+                const catMap: Record<string, number> = {};
+                activeProfile.apps.forEach((a) => {
+                  catMap[a.category] = (catMap[a.category] || 0) + a.usedMinutesToday;
+                });
+                const entries = Object.entries(catMap).filter(([, m]) => m > 0).sort((a, b) => b[1] - a[1]);
+                if (entries.length === 0) return null;
+                return (
+                  <View style={{ gap: 5, paddingTop: 4 }}>
+                    <Text style={styles.subLabel}>Usage by Category</Text>
+                    {entries.map(([cat, mins]) => {
+                      const share = Math.min(100, Math.round((mins / Math.max(1, totalUsedToday)) * 100));
+                      return (
+                        <View key={cat} style={{ gap: 2 }}>
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                            <Text style={styles.usageSubText}>{cat}</Text>
+                            <Text style={styles.usageSubText}>{formatMins(mins)} ({share}%)</Text>
+                          </View>
+                          <View style={styles.miniBarTrack}>
+                            <View style={[styles.miniBarFill, { width: `${share}%`, backgroundColor: '#7C3AED' }]} />
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                );
+              })()}
 
               {/* Bedtime Lock Toggle */}
               <View style={styles.bedtimeRow}>
@@ -316,14 +376,27 @@ export const TasksModal: React.FC<
   HubModalBaseProps & {
     tasks: FamilyTaskItem[];
     memberNames: string[];
+    currentUserName?: string;
   }
-> = ({ visible, circleId, tasks, memberNames, onClose }) => {
+> = ({ visible, circleId, tasks, memberNames, currentUserName = 'YOU', onClose }) => {
   const [title, setTitle] = useState('');
   const [dueTime, setDueTime] = useState('Today · 6:00 PM');
   const [assignedTo, setAssignedTo] = useState(memberNames[0] || 'Maya');
   const [priority, setPriority] = useState<'normal' | 'urgent'>('normal');
+  const [rewardType, setRewardType] = useState<'none' | 'allowance' | 'screen_time'>('none');
+  const [rewardAmount, setRewardAmount] = useState<number>(10);
+  const [filterMode, setFilterMode] = useState<'all' | 'mine' | 'others'>('all');
 
   if (!visible) return null;
+
+  const isMineOrByMe = (t: FamilyTaskItem) => {
+    const me = currentUserName.trim().toLowerCase();
+    const to = (t.assignedTo || '').trim().toLowerCase();
+    const by = (t.assignedBy || '').trim().toLowerCase();
+    return to === me || to === 'you' || to === 'all family' || by === me || by === 'you';
+  };
+  const myTasks = tasks.filter(isMineOrByMe);
+  const otherTasks = tasks.filter((t) => !isMineOrByMe(t));
 
   const handleAddTask = async () => {
     if (!title.trim()) return;
@@ -335,9 +408,13 @@ export const TasksModal: React.FC<
           id: `task-${Date.now()}`,
           title: title.trim(),
           assignedTo,
+          assignedBy: currentUserName,
           dueTime: dueTime.trim() || 'Today',
           done: false,
           priority,
+          rewardType,
+          rewardAmount: rewardType === 'none' ? 0 : rewardAmount,
+          rewardClaimed: false,
           createdAt: Date.now(),
         },
         ...prev.tasks,
@@ -346,11 +423,15 @@ export const TasksModal: React.FC<
     setTitle('');
   };
 
-  const handleToggleDone = async (id: string) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  const handleToggleDone = async (task: FamilyTaskItem) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (!task.done && (task.rewardType === 'allowance' || task.rewardType === 'screen_time') && !task.rewardClaimed) {
+      await FamilyHubService.getInstance().approveTaskAndGrantReward(circleId, task.id, 'Parent');
+      return;
+    }
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
       ...prev,
-      tasks: prev.tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
+      tasks: prev.tasks.map((t) => (t.id === task.id ? { ...t, done: !t.done } : t)),
     }));
   };
 
@@ -419,36 +500,142 @@ export const TasksModal: React.FC<
                 </TouchableOpacity>
               ))}
             </View>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {([
+                { key: 'none' as const, label: 'No Reward' },
+                { key: 'allowance' as const, label: '💵 Allowance' },
+                { key: 'screen_time' as const, label: '⏱️ Screen Time' },
+              ]).map((r) => (
+                <TouchableOpacity
+                  key={r.key}
+                  style={[styles.chip, rewardType === r.key && styles.chipActive, { flex: 1, alignItems: 'center' }]}
+                  onPress={() => {
+                    setRewardType(r.key);
+                    setRewardAmount(r.key === 'allowance' ? 10 : 15);
+                  }}
+                >
+                  <Text style={[styles.chipText, rewardType === r.key && styles.chipTextActive, { fontSize: 11 }]}>{r.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            {rewardType !== 'none' && (
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {(rewardType === 'allowance' ? [5, 10, 20] : [15, 30, 45]).map((amt) => (
+                  <TouchableOpacity
+                    key={amt}
+                    style={[styles.chip, rewardAmount === amt && { backgroundColor: '#DCFCE7', borderColor: '#10B981' }, { flex: 1, alignItems: 'center' }]}
+                    onPress={() => setRewardAmount(amt)}
+                  >
+                    <Text style={[styles.chipText, rewardAmount === amt && { color: '#047857' }]}>
+                      {rewardType === 'allowance' ? `+$${amt}` : `+${amt}m`}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
             <TouchableOpacity style={styles.primaryBtn} onPress={handleAddTask}>
               <Text style={styles.primaryBtnText}>Assign Task</Text>
             </TouchableOpacity>
           </View>
 
-          {tasks.map((t) => (
-            <View key={t.id} style={styles.taskCard}>
+          {/* Segmented Filter */}
+          <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 14, padding: 3, gap: 3 }}>
+            {([
+              { id: 'all' as const, label: `All (${tasks.length})` },
+              { id: 'mine' as const, label: `For You / By You (${myTasks.length})` },
+              { id: 'others' as const, label: `Others (${otherTasks.length})` },
+            ]).map((f) => (
               <TouchableOpacity
-                style={[styles.checkbox, t.done && styles.checkboxChecked]}
-                onPress={() => handleToggleDone(t.id)}
+                key={f.id}
+                style={{ flex: 1, paddingVertical: 7, borderRadius: 11, alignItems: 'center', backgroundColor: filterMode === f.id ? '#FFFFFF' : 'transparent' }}
+                onPress={() => setFilterMode(f.id)}
               >
-                {t.done && (
-                  <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={3}>
-                    <Path d="M5 12l5 5L20 7" />
-                  </Svg>
-                )}
+                <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11, color: filterMode === f.id ? '#17203A' : '#64748B' }}>{f.label}</Text>
               </TouchableOpacity>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.rowTitle, t.done && styles.taskDoneText]}>{t.title}</Text>
-                <Text style={styles.rowSub}>
-                  For {t.assignedTo} · {t.dueTime} {t.priority === 'urgent' ? '· 🔥 Urgent' : ''}
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => handleDeleteTask(t.id)}>
-                <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.2}>
-                  <Path d="M18 6L6 18M6 6l12 12" />
-                </Svg>
-              </TouchableOpacity>
-            </View>
-          ))}
+            ))}
+          </View>
+
+          {(filterMode === 'all' || filterMode === 'mine') && (
+            <>
+              <Text style={styles.sectionLabel}>Your Tasks &amp; Assigned By You ({myTasks.length})</Text>
+              {myTasks.length === 0 ? (
+                <Text style={[styles.rowSub, { paddingVertical: 6 }]}>No tasks assigned to you or by you yet.</Text>
+              ) : (
+                myTasks.map((t) => (
+                  <View key={t.id} style={styles.taskCard}>
+                    <TouchableOpacity
+                      style={[styles.checkbox, t.done && styles.checkboxChecked]}
+                      onPress={() => handleToggleDone(t)}
+                    >
+                      {t.done && (
+                        <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={3}>
+                          <Path d="M5 12l5 5L20 7" />
+                        </Svg>
+                      )}
+                    </TouchableOpacity>
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <Text style={[styles.rowTitle, t.done && styles.taskDoneText]}>{t.title}</Text>
+                      <Text style={styles.rowSub}>
+                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime} {t.priority === 'urgent' ? '· 🔥 Urgent' : ''}
+                      </Text>
+                      {(t.rewardType === 'allowance' || t.rewardType === 'screen_time') && (t.rewardAmount || 0) > 0 && (
+                        <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: t.rewardClaimed ? '#059669' : '#7C3AED' }}>
+                          {t.rewardType === 'allowance' ? `💵 +$${t.rewardAmount} Allowance` : `⏱️ +${t.rewardAmount}m Screen Time`}
+                          {t.rewardClaimed ? ' · GRANTED ✓' : ' · Tap check to approve & grant'}
+                        </Text>
+                      )}
+                    </View>
+                    <TouchableOpacity onPress={() => handleDeleteTask(t.id)}>
+                      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.2}>
+                        <Path d="M18 6L6 18M6 6l12 12" />
+                      </Svg>
+                    </TouchableOpacity>
+                  </View>
+                ))
+              )}
+            </>
+          )}
+
+          {(filterMode === 'all' || filterMode === 'others') && (
+            <>
+              <Text style={styles.sectionLabel}>Assigned to Other Family Members ({otherTasks.length})</Text>
+              {otherTasks.length === 0 ? (
+                <Text style={[styles.rowSub, { paddingVertical: 6 }]}>No tasks assigned exclusively among other members.</Text>
+              ) : (
+                otherTasks.map((t) => (
+                  <View key={t.id} style={styles.taskCard}>
+                    <TouchableOpacity
+                      style={[styles.checkbox, t.done && styles.checkboxChecked]}
+                      onPress={() => handleToggleDone(t)}
+                    >
+                      {t.done && (
+                        <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={3}>
+                          <Path d="M5 12l5 5L20 7" />
+                        </Svg>
+                      )}
+                    </TouchableOpacity>
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <Text style={[styles.rowTitle, t.done && styles.taskDoneText]}>{t.title}</Text>
+                      <Text style={styles.rowSub}>
+                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime} {t.priority === 'urgent' ? '· 🔥 Urgent' : ''}
+                      </Text>
+                      {(t.rewardType === 'allowance' || t.rewardType === 'screen_time') && (t.rewardAmount || 0) > 0 && (
+                        <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: t.rewardClaimed ? '#059669' : '#7C3AED' }}>
+                          {t.rewardType === 'allowance' ? `💵 +$${t.rewardAmount} Allowance` : `⏱️ +${t.rewardAmount}m Screen Time`}
+                          {t.rewardClaimed ? ' · GRANTED ✓' : ' · Tap check to approve & grant'}
+                        </Text>
+                      )}
+                    </View>
+                    <TouchableOpacity onPress={() => handleDeleteTask(t.id)}>
+                      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.2}>
+                        <Path d="M18 6L6 18M6 6l12 12" />
+                      </Svg>
+                    </TouchableOpacity>
+                  </View>
+                ))
+              )}
+            </>
+          )}
         </ScrollView>
       </View>
     </Modal>
