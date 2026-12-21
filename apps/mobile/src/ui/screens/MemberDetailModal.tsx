@@ -62,6 +62,7 @@ interface MemberDetailModalProps {
   initialExpanded?: boolean;
   onClose: () => void;
   onDirections?: (member: CircleMember) => void;
+  onOpenChat?: (member: CircleMember) => void;
   onToggleTravelRoute?: (member: CircleMember, timeRange: string, active: boolean) => void;
   isTravelRouteActive?: boolean;
 }
@@ -83,10 +84,12 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   initialExpanded = false,
   onClose,
   onDirections,
+  onOpenChat,
   onToggleTravelRoute,
   isTravelRouteActive = false,
 }) => {
   const {
+    deviceId,
     circleId,
     ghostMode,
     setGhostMode,
@@ -98,16 +101,17 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   } = useGuardian();
   const { showDialog } = useAppDialog();
 
-  const isMe = member.user_id === 'user-me' || member.user_id === userProfile.phone || member.name === 'YOU' || member.name === userProfile.name;
+  const isMe =
+    member.user_id === deviceId ||
+    member.user_id === 'user-me' ||
+    member.name === 'YOU' ||
+    (!!userProfile.name && member.name === userProfile.name);
   const displayName = isMe ? (userProfile.name || 'YOU') : member.name;
-  const initial = isMe ? (userProfile.initial || userProfile.name?.charAt(0).toUpperCase() || 'S') : (member.avatar_initial || member.name?.charAt(0).toUpperCase() || 'M');
+  const initial = isMe ? (userProfile.initial || userProfile.name?.charAt(0).toUpperCase() || 'M') : (member.avatar_initial || member.name?.charAt(0).toUpperCase() || 'M');
   const avatarBg = isMe ? (userProfile.avatarColor || member.color || '#7A4CC2') : (member.color || Theme.colors.primary);
   const avatarUrl = isMe ? (userProfile.avatar_url || member.avatar_url) : member.avatar_url;
-  const isDaughterOrTeen = String(member.role).toUpperCase() === 'TEEN' || String(member.role).toUpperCase() === 'DAUGHTER' || member.name.toLowerCase() === 'maya';
-  const statusText = isMe
-    ? 'Here · Live GPS'
-    : member.status_text || (isDaughterOrTeen ? 'At School · since 8:10' : 'At Home · since 7:30');
-  const locationName = member.location_name || (isDaughterOrTeen ? 'Lincoln High School' : 'Home Sanctuary');
+  const statusText = isMe ? '' : (member.status_text || '');
+  const locationName = member.location_name || 'Location pending';
   
   const [deviceBattery, setDeviceBattery] = useState<number | null>(null);
   useEffect(() => {
@@ -177,8 +181,9 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   const isKid = !isMe && (
     roleStr === 'CHILD' ||
     roleStr === 'TEEN' ||
-    roleStr.includes('KID') ||
-    member.name.toLowerCase() === 'maya'
+    roleStr === 'SON' ||
+    roleStr === 'DAUGHTER' ||
+    roleStr.includes('KID')
   );
 
   const [isGhostModalOpen, setIsGhostModalOpen] = useState<boolean>(false);
@@ -188,7 +193,8 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
 
   useEffect(() => {
     if (!visible || !isKid) return;
-    const cid = member?.circle_id || 'circle-family-1';
+    const cid = member?.circle_id || circleId;
+    if (!cid) return;
     let mounted = true;
     FamilyHubService.getInstance().getHubData(cid).then((d) => {
       if (mounted) setKidAppProfiles(d.kidAppControls || []);
@@ -202,7 +208,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
       mounted = false;
       unsub();
     };
-  }, [visible, isKid, member?.circle_id]);
+  }, [visible, isKid, member?.circle_id, circleId]);
   const [isRoutePlaybackOpen, setIsRoutePlaybackOpen] = useState<boolean>(false);
   const [playbackEventPoints, setPlaybackEventPoints] = useState<TravelPoint[] | undefined>(undefined);
   const [playbackEventMode, setPlaybackEventMode] = useState<'driving' | 'walking'>('driving');
@@ -267,7 +273,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   }, [displayName, selectedDayIndex, member.name, activityTick]);
 
   const eventSegments: MemberEventSegment[] = useMemo(() => {
-    return dayActivityLogs.map((log) => ({
+    const localSegments: MemberEventSegment[] = dayActivityLogs.map((log) => ({
       id: log.id,
       mode: log.mode,
       isOngoing: log.isOngoing,
@@ -283,33 +289,71 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
       drivingFlags: log.drivingFlags,
       points: log.points,
     }));
-  }, [dayActivityLogs, avatarBg]);
+
+    // Merge real Firestore driving trips for the selected day (works for other Nest members too!)
+    const dayDate = new Date();
+    dayDate.setDate(dayDate.getDate() - selectedDayIndex);
+    const dayStart = new Date(dayDate.getFullYear(), dayDate.getMonth(), dayDate.getDate(), 0, 0, 0).getTime();
+    const dayEnd = dayStart + 24 * 3600000;
+
+    const tripSegments: MemberEventSegment[] = dbTrips
+      .filter((t) => {
+        const ts = t.createdAt?.toMillis ? t.createdAt.toMillis() : new Date(t.createdAt || t.startTime || 0).getTime();
+        return ts >= dayStart && ts < dayEnd && !localSegments.some((s) => s.id === t.id);
+      })
+      .map((t) => ({
+        id: t.id || `trip-${Math.random().toString(36).slice(2, 7)}`,
+        mode: 'driving' as ActivityMode,
+        fromLocation: t.startAddress || 'Origin',
+        toLocation: t.endAddress || t.title || 'Destination',
+        time: t.startTime && t.endTime ? `${t.startTime} – ${t.endTime}` : (t.startTime || 'Recorded trip'),
+        color: avatarBg,
+        durationMin: Number(t.durationMin || 0),
+        distanceKm: Number(t.distanceKm || 0),
+        topSpeedMph: t.topSpeedKmh ? Math.round(t.topSpeedKmh * 0.621371) : (t.topSpeedMph || 0),
+        avgSpeedMph: t.avgSpeedKmh ? Math.round(t.avgSpeedKmh * 0.621371) : (t.avgSpeedMph || 0),
+        drivingFlags: {
+          hardBraking: Number(t.hardBraking || 0),
+          rapidAccel: Number(t.rapidAccel || 0),
+          highSpeed: 0,
+          phoneUsage: Number(t.phoneUsageMin || 0),
+        },
+        points: Array.isArray(t.routePoints) ? t.routePoints : [],
+      }));
+
+    return [...localSegments, ...tripSegments];
+  }, [dayActivityLogs, dbTrips, selectedDayIndex, avatarBg]);
 
   useEffect(() => {
     if (!visible || !member) return;
+    const targetCircleId = member.circle_id || circleId;
+    if (!targetCircleId) return;
 
-    // 1. Fetch persistent database trips
+    // 1. Real-time Firestore driving trips listener
+    const unsubTrips = FirebaseService.listenUserTrips(targetCircleId, member.user_id, (trips) => {
+      if (Array.isArray(trips)) setDbTrips(trips);
+    });
+
+    // 2. Fallback REST trips fetch
     ApiService.getUserTrips(member.user_id)
       .then((res) => {
         const list = Array.isArray(res) ? res : res?.trips;
         if (Array.isArray(list) && list.length > 0) {
-          setDbTrips(list);
+          setDbTrips((prev) => (prev.length > 0 ? prev : list));
         }
       })
-      .catch((e) => console.log('Trips fetch error:', e));
+      .catch(() => {});
 
-    // 2. Real-time Firebase timeline listener
-    const targetCircleId = member.circle_id || circleId || 'circle-family-1';
-    const unsub = FirebaseService.listenUserTimeline(targetCircleId, member.user_id, (events: CloudTimelineEvent[]) => {
-      if (events && events.length > 0) {
-        setCloudTimeline(events);
-      }
+    // 3. Real-time Firebase timeline listener
+    const unsubTimeline = FirebaseService.listenUserTimeline(targetCircleId, member.user_id, (events: CloudTimelineEvent[]) => {
+      setCloudTimeline(events || []);
     });
 
     return () => {
-      unsub();
+      unsubTrips();
+      unsubTimeline();
     };
-  }, [visible, member?.user_id]);
+  }, [visible, member?.user_id, member?.circle_id, circleId]);
 
   // Driving Summary Telemetry Data (synced with consolidated driving activity logs + active trip)
   const dayDrivingLogs = useMemo(
@@ -548,15 +592,17 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   };
 
   const handleMessage = () => {
-    if (member.phone_number) {
-      Linking.openURL(`sms:${member.phone_number}?body=Hi ${displayName}, checking in with you!`);
-    } else {
-      showDialog({
-        title: 'Message Sent',
-        message: `Sent check-in notification to ${displayName}.`,
-        type: 'success',
-      });
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (onOpenChat) {
+      onClose();
+      onOpenChat(member);
+      return;
     }
+    showDialog({
+      title: 'In-App Chat',
+      message: `Open Inbox from the top bar to message ${displayName} directly inside OUR NEST.`,
+      type: 'info',
+    });
   };
 
   const handleDirections = () => {
@@ -679,22 +725,24 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
               <View style={styles.memberInfoCol}>
                 <Text style={styles.memberName} numberOfLines={1}>{displayName}</Text>
 
-                {/* Status Pill */}
-                <View style={styles.statusPill}>
-                  <Svg
-                    width={15}
-                    height={15}
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="#0F7F72"
-                    strokeWidth={3}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <Path d="m5 12.5 4.5 4.5L19 7.5" />
-                  </Svg>
-                  <Text style={styles.statusPillText}>{statusText}</Text>
-                </View>
+                {/* Status Pill (hidden for self — no "Here · Live GPS" clutter) */}
+                {!isMe && !!statusText && (
+                  <View style={styles.statusPill}>
+                    <Svg
+                      width={15}
+                      height={15}
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="#0F7F72"
+                      strokeWidth={3}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <Path d="m5 12.5 4.5 4.5L19 7.5" />
+                    </Svg>
+                    <Text style={styles.statusPillText}>{statusText}</Text>
+                  </View>
+                )}
               </View>
 
               {/* Cancel Button right next to member detail informations */}

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -13,8 +13,20 @@ import { Theme } from '../theme';
 import { useGuardian } from '../../context/GuardianContext';
 import { CloudAlert } from '../../core/firebase';
 
+type AlertFilter = 'all' | 'emergency' | 'places' | 'driving' | 'battery';
+
+const FILTER_OPTIONS: Array<{ key: AlertFilter; label: string }> = [
+  { key: 'all', label: 'All' },
+  { key: 'emergency', label: 'SOS & Danger' },
+  { key: 'places', label: 'Places' },
+  { key: 'driving', label: 'Driving' },
+  { key: 'battery', label: 'Battery' },
+];
+
 export const AlertsScreen: React.FC = React.memo(() => {
-  const { alerts, dismissAlert, members } = useGuardian();
+  const { alerts, members } = useGuardian();
+  const [activeFilter, setActiveFilter] = useState<AlertFilter>('all');
+  const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
 
   const renderIcon = (type: CloudAlert['type'], strokeColor: string) => {
     switch (type) {
@@ -222,18 +234,6 @@ export const AlertsScreen: React.FC = React.memo(() => {
             <Text style={styles.cardTime}>
               {formatAlertTime(getAlertTimestamp(item), item.time)}
             </Text>
-            <TouchableOpacity
-              style={styles.dismissBtn}
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                dismissAlert(item.id);
-              }}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            >
-              <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
-                <Path d="M18 6L6 18M6 6l12 12" />
-              </Svg>
-            </TouchableOpacity>
           </View>
         </View>
 
@@ -266,8 +266,24 @@ export const AlertsScreen: React.FC = React.memo(() => {
     return Date.now();
   };
 
-  const todayAlerts = alerts.filter((a) => getAlertTimestamp(a) >= startOfToday);
-  const earlierAlerts = alerts.filter((a) => getAlertTimestamp(a) < startOfToday);
+  const filteredAlerts = useMemo(() => {
+    const list = alerts.filter((a) => {
+      if (activeFilter === 'all') return true;
+      if (activeFilter === 'emergency') return a.type === 'sos' || a.type === 'danger' || a.type === 'airplane';
+      if (activeFilter === 'places') return a.type === 'arrival' || a.type === 'departure' || a.type === 'route';
+      if (activeFilter === 'driving') return a.type === 'driving';
+      if (activeFilter === 'battery') return a.type === 'battery';
+      return true;
+    });
+    return [...list].sort((a, b) =>
+      sortOrder === 'newest'
+        ? getAlertTimestamp(b) - getAlertTimestamp(a)
+        : getAlertTimestamp(a) - getAlertTimestamp(b)
+    );
+  }, [alerts, activeFilter, sortOrder]);
+
+  const todayAlerts = filteredAlerts.filter((a) => getAlertTimestamp(a) >= startOfToday);
+  const earlierAlerts = filteredAlerts.filter((a) => getAlertTimestamp(a) < startOfToday);
 
   return (
     <View style={styles.container}>
@@ -275,14 +291,52 @@ export const AlertsScreen: React.FC = React.memo(() => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Header */}
+        {/* Header + Sort Toggle */}
         <View style={styles.header}>
-          <Text style={styles.title}>Alerts</Text>
-          <Text style={styles.subtitle}>What's new with your family.</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
+            <View>
+              <Text style={styles.title}>Alerts</Text>
+              <Text style={styles.subtitle}>Permanent safety log for your nest.</Text>
+            </View>
+            <TouchableOpacity
+              style={styles.sortBtn}
+              onPress={() => {
+                Haptics.selectionAsync().catch(() => {});
+                setSortOrder((prev) => (prev === 'newest' ? 'oldest' : 'newest'));
+              }}
+              activeOpacity={0.75}
+            >
+              <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="M3 6h18M7 12h10M10 18h4" />
+              </Svg>
+              <Text style={styles.sortBtnText}>{sortOrder === 'newest' ? 'Newest' : 'Oldest'}</Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+            {FILTER_OPTIONS.map((f) => {
+              const active = activeFilter === f.key;
+              return (
+                <TouchableOpacity
+                  key={f.key}
+                  style={[styles.filterChip, active && styles.filterChipActive]}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setActiveFilter(f.key);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                    {f.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
         </View>
 
         {/* Empty State */}
-        {alerts.length === 0 ? (
+        {filteredAlerts.length === 0 ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIconCircle}>
               <Svg width={36} height={36} viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth={2.4}>
@@ -290,9 +344,11 @@ export const AlertsScreen: React.FC = React.memo(() => {
                 <Path d="m9 12 2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
               </Svg>
             </View>
-            <Text style={styles.emptyTitle}>All is Peaceful</Text>
+            <Text style={styles.emptyTitle}>{alerts.length === 0 ? 'All is Peaceful' : 'No Matching Alerts'}</Text>
             <Text style={styles.emptySubtitle}>
-              Everyone in your Circle is safe and accounted for. New safety alerts, danger zone warnings, and arrivals will appear here.
+              {alerts.length === 0
+                ? 'Everyone in your Nest is safe and accounted for. New safety alerts, danger zone warnings, and arrivals will appear here and are kept permanently.'
+                : 'Try switching the filter chip above to view other alert types.'}
             </Text>
           </View>
         ) : (
@@ -351,6 +407,48 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     color: '#4A5372',
     marginTop: 6,
+  },
+  sortBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#DCE6FA',
+  },
+  sortBtnText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12,
+    color: '#2F5FD0',
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 12,
+    paddingBottom: 2,
+  },
+  filterChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  filterChipActive: {
+    backgroundColor: '#2F5FD0',
+    borderColor: '#2F5FD0',
+  },
+  filterChipText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12,
+    color: '#475569',
+  },
+  filterChipTextActive: {
+    color: '#FFFFFF',
   },
   sectionHeader: {
     fontFamily: 'Fredoka-Medium',

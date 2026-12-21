@@ -432,8 +432,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 showDialog({
-                  title: 'Circle Members',
-                  message: `Your family circle currently has ${totalMembersCount} members:\n\n• ${userProfile.name} (Organizer)\n• ${members.map((m) => `${m.name} (${m.role})`).join('\n• ')}`,
+                  title: 'Nest Members',
+                  message: `Your family nest currently has ${totalMembersCount} members:\n\n• ${userProfile.name} (Organizer)\n• ${members.map((m) => `${m.name} (${m.role})`).join('\n• ')}`,
                   type: 'info',
                 });
               }}
@@ -493,7 +493,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       onPress: async () => {
                         try {
                           await Share.share({
-                            title: 'Join Our Family Circle',
+                            title: 'Join Our Family Nest',
                             message: `Join our OUR NEST family circle! Invite code: ${code} · https://ournest.app/join`,
                           });
                         } catch {}
@@ -1015,7 +1015,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 showDialog({
                   title: 'Delete Account Permanently',
                   message:
-                    'This will permanently delete your OUR NEST profile, remove you from all family circles, and delete your sign-in account. This cannot be undone.',
+                    'This will permanently delete your OUR NEST profile, remove you from all family nests, and delete your sign-in account. This cannot be undone.',
                   type: 'danger',
                   buttons: [
                     { text: 'Cancel', style: 'cancel' },
@@ -1217,7 +1217,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
                 {/* Role / Relationship Selection */}
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>Role in Family Circle</Text>
+                  <Text style={styles.inputLabel}>Role in Family Nest</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.roleChipsRow}>
                     {PRESET_ROLES.map((role) => (
                       <TouchableOpacity

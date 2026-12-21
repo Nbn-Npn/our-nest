@@ -42,9 +42,12 @@ export const AppControlModal: React.FC<
   HubModalBaseProps & {
     profiles: KidAppControlProfile[];
     initialKidName?: string;
+    memberNames?: string[];
   }
-> = ({ visible, circleId, profiles, initialKidName, onClose }) => {
-  const [selectedKid, setSelectedKid] = useState<string>(initialKidName || profiles[0]?.kidName || 'Maya');
+> = ({ visible, circleId, profiles, initialKidName, memberNames = [], onClose }) => {
+  const [selectedKid, setSelectedKid] = useState<string>(initialKidName || profiles[0]?.kidName || '');
+  const [isAddingKid, setIsAddingKid] = useState(false);
+  const [newKidName, setNewKidName] = useState('');
   const [isAddingApp, setIsAddingApp] = useState(false);
   const [newAppName, setNewAppName] = useState('');
   const [newAppLimit, setNewAppLimit] = useState('30');
@@ -54,6 +57,55 @@ export const AppControlModal: React.FC<
 
   const activeProfile =
     profiles.find((p) => p.kidName.toLowerCase() === selectedKid.toLowerCase()) || profiles[0];
+
+  const handleCreateKidProfile = async (explicitName?: string) => {
+    const cleanName = (explicitName ?? newKidName).trim();
+    if (!cleanName) return;
+    if (profiles.some((p) => p.kidName.toLowerCase() === cleanName.toLowerCase())) {
+      setSelectedKid(cleanName);
+      setIsAddingKid(false);
+      setNewKidName('');
+      return;
+    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const starterProfile: KidAppControlProfile = {
+      kidName: cleanName,
+      dailyScreenLimitMinutes: 120,
+      bedtimeLockEnabled: true,
+      bedtimeWindow: '9:30 PM – 6:30 AM',
+      apps: [
+        { id: `app-yt-${Date.now()}`, name: 'YouTube', category: 'Video', emoji: 'YT', usedMinutesToday: 0, dailyLimitMinutes: 45, isAllowed: true },
+        { id: `app-ig-${Date.now()}`, name: 'Instagram', category: 'Social', emoji: 'IG', usedMinutesToday: 0, dailyLimitMinutes: 30, isAllowed: true },
+        { id: `app-gm-${Date.now()}`, name: 'Games', category: 'Games', emoji: 'GM', usedMinutesToday: 0, dailyLimitMinutes: 30, isAllowed: true },
+        { id: `app-br-${Date.now()}`, name: 'Chrome Browser', category: 'Browser', emoji: 'BR', usedMinutesToday: 0, dailyLimitMinutes: 60, isAllowed: true },
+        { id: `app-ed-${Date.now()}`, name: 'Education Apps', category: 'Education', emoji: 'ED', usedMinutesToday: 0, dailyLimitMinutes: 0, isAllowed: true },
+      ],
+    };
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      kidAppControls: [...(prev.kidAppControls || []), starterProfile],
+    }));
+    setSelectedKid(cleanName);
+    setNewKidName('');
+    setIsAddingKid(false);
+  };
+
+  const handleDeleteApp = async (appId: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    await updateProfile((p) => ({
+      ...p,
+      apps: p.apps.filter((a) => a.id !== appId),
+    }));
+  };
+
+  const handleDeleteKidProfile = async (kidName: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      kidAppControls: (prev.kidAppControls || []).filter((k) => k.kidName !== kidName),
+    }));
+    setSelectedKid('');
+  };
 
   const totalUsedToday = activeProfile
     ? activeProfile.apps.reduce((sum, a) => sum + a.usedMinutesToday, 0)
@@ -150,22 +202,61 @@ export const AppControlModal: React.FC<
         </View>
 
         <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
-          {/* Kid Switcher Pills */}
-          {profiles.length > 1 && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-              {profiles.map((k) => {
-                const active = k.kidName === activeProfile?.kidName;
-                return (
-                  <TouchableOpacity
-                    key={k.kidName}
-                    style={[styles.chip, active && styles.chipActive]}
-                    onPress={() => setSelectedKid(k.kidName)}
-                  >
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>{k.kidName}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+          {/* Kid Switcher Pills + Add Kid */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
+            {profiles.map((k) => {
+              const active = k.kidName === activeProfile?.kidName;
+              return (
+                <TouchableOpacity
+                  key={k.kidName}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => setSelectedKid(k.kidName)}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>{k.kidName}</Text>
+                </TouchableOpacity>
+              );
+            })}
+            <TouchableOpacity
+              style={[styles.chip, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}
+              onPress={() => setIsAddingKid(!isAddingKid)}
+            >
+              <Text style={[styles.chipText, { color: '#0F7F72' }]}>
+                {isAddingKid ? 'Close' : '+ Add Child'}
+              </Text>
+            </TouchableOpacity>
+          </ScrollView>
+
+          {/* Add Child Profile Card (or Empty State) */}
+          {(isAddingKid || !activeProfile) && (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Add Child Device Profile</Text>
+              <Text style={styles.usageSubText}>
+                Pick a Nest member or enter your child's name to configure screen time limits, bedtime locks, and app blocking (synced live across your Nest via Firestore).
+              </Text>
+              {memberNames.length > 0 && (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                  {memberNames.map((n) => (
+                    <TouchableOpacity
+                      key={n}
+                      style={[styles.chip, { backgroundColor: '#F3F7FF' }]}
+                      onPress={() => handleCreateKidProfile(n)}
+                    >
+                      <Text style={[styles.chipText, { color: '#2F5FD0' }]}>{n}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+              <TextInput
+                style={styles.fullInput}
+                placeholder="Child's name"
+                placeholderTextColor="#94A3B8"
+                value={newKidName}
+                onChangeText={setNewKidName}
+              />
+              <TouchableOpacity style={styles.primaryBtn} onPress={() => handleCreateKidProfile()}>
+                <Text style={styles.primaryBtnText}>Create Child Profile</Text>
+              </TouchableOpacity>
+            </View>
           )}
 
           {/* Screen Time Overview Card */}
@@ -306,7 +397,14 @@ export const AppControlModal: React.FC<
           )}
 
           {/* Per-App Usage & Permission Rows */}
-          <Text style={styles.sectionLabel}>App Usage & Permissions (Tap limit to adjust)</Text>
+          {activeProfile && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={styles.sectionLabel}>App Usage & Permissions (Tap limit to adjust)</Text>
+              <TouchableOpacity onPress={() => handleDeleteKidProfile(activeProfile.kidName)}>
+                <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12, color: '#DC2626' }}>Remove</Text>
+              </TouchableOpacity>
+            </View>
+          )}
           {activeProfile?.apps.map((app) => {
             const appPct =
               app.dailyLimitMinutes > 0
@@ -343,12 +441,12 @@ export const AppControlModal: React.FC<
                   </View>
 
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={styles.usageSubText}>
-                      Used today: <Text style={{ color: '#17203A' }}>{formatMins(app.usedMinutesToday)}</Text>
-                    </Text>
+                    <TouchableOpacity onPress={() => handleDeleteApp(app.id)}>
+                      <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11.5, color: '#94A3B8' }}>Delete</Text>
+                    </TouchableOpacity>
                     <TouchableOpacity onPress={() => handleCycleLimit(app)}>
                       <Text style={styles.limitTapText}>
-                        Limit: {app.dailyLimitMinutes === 0 ? 'Unlimited' : formatMins(app.dailyLimitMinutes)} ✎
+                        Limit: {app.dailyLimitMinutes === 0 ? 'Unlimited' : formatMins(app.dailyLimitMinutes)}
                       </Text>
                     </TouchableOpacity>
                   </View>

@@ -19,7 +19,7 @@ interface PrivacyPolicyModalProps {
 const SECTIONS = [
   {
     title: 'Account & Profile Data',
-    body: 'When you create an OUR NEST account, we store your name, email address, chosen family role, optional phone number, and profile avatar securely in Google Firebase Authentication and Cloud Firestore so your circle members can identify and call you.',
+    body: 'When you create an OUR NEST account, we store your name, email address, chosen family role, optional phone number, and profile avatar securely in Google Firebase Authentication and Cloud Firestore so your nest members can identify and call you.',
   },
   {
     title: 'Foreground & Background Location Tracking',
@@ -30,16 +30,16 @@ const SECTIONS = [
     body: 'Your microphone is accessed only when you tap to record a voice note inside Family Chat or during an active emergency SOS / crash alert. We never record audio passively in the background.',
   },
   {
-    title: 'Family Circle Data Sharing',
-    body: 'Your location, chat messages, voice notes, tasks, lists, calendar events, and notes are shared exclusively with members who join your private Family Circle via invite code. We never sell, rent, or share personal location or family data with advertisers or data brokers.',
+    title: 'Family Nest Data Sharing',
+    body: 'Your location, chat messages, voice notes, tasks, lists, calendar events, and notes are shared exclusively with members who join your private Family Nest via invite code. We never sell, rent, or share personal location or family data with advertisers or data brokers.',
   },
   {
     title: 'In-App Account & Data Deletion',
-    body: 'You may delete your OUR NEST account at any time from Profile -> Account & Privacy -> Delete Account. Deleting your account permanently removes your profile document, removes your memberships from all circles, and deletes your Firebase Authentication credentials.',
+    body: 'You may delete your OUR NEST account at any time from Profile -> Account & Privacy -> Delete Account. Deleting your account permanently removes your profile document, removes your memberships from all nests, and deletes your Firebase Authentication credentials.',
   },
   {
     title: 'Security & Encryption',
-    body: 'All data is transmitted over TLS/HTTPS and protected by Cloud Firestore Security Rules that enforce authenticated circle membership so unauthorized accounts cannot read or write your family data.',
+    body: 'All data is transmitted over TLS/HTTPS and protected by Cloud Firestore Security Rules that enforce authenticated nest membership so unauthorized accounts cannot read or write your family data.',
   },
 ];
 

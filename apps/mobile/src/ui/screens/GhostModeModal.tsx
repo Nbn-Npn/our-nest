@@ -126,7 +126,7 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
                 <Text style={styles.toggleCardSub}>
                   {enabled
                     ? `Sharing a vague ~${(diameter / 1000).toFixed(1)}km area with family`
-                    : 'Exact live pinpoint GPS is visible to circle members'}
+                    : 'Exact live pinpoint GPS is visible to nest members'}
                 </Text>
               </View>
 

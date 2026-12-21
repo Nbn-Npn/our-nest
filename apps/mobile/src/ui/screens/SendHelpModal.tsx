@@ -53,7 +53,7 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
   const [isIceOpen, setIsIceOpen] = useState(false);
   const memberNamesLabel = (() => {
     const names = (members || []).map((m) => m.name).filter(Boolean);
-    if (names.length === 0) return 'your family circle';
+    if (names.length === 0) return 'your family nest';
     if (names.length === 1) return names[0];
     return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   })();

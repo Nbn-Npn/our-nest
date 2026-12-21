@@ -29,7 +29,7 @@ export const CircleSetupScreen: React.FC = () => {
     const trimmed = newCircleName.trim();
     if (!trimmed) {
       showDialog({
-        title: 'Circle Name Required',
+        title: 'Nest Name Required',
         message: 'Give your family circle a name (for example, "The Sharma Family").',
         type: 'warning',
       });
@@ -40,13 +40,13 @@ export const CircleSetupScreen: React.FC = () => {
       const res = await createCircle(trimmed);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       showDialog({
-        title: 'Circle Created',
-        message: `Your invite code is ${res.inviteCode}. Share this code with family members so they can join your circle.`,
+        title: 'Nest Created',
+        message: `Your invite code is ${res.inviteCode}. Share this code with family members so they can join your nest.`,
         type: 'success',
       });
     } catch (err: any) {
       showDialog({
-        title: 'Could Not Create Circle',
+        title: 'Could Not Create Nest',
         message: err?.message || 'Please check your connection and try again.',
         type: 'danger',
       });
@@ -60,7 +60,7 @@ export const CircleSetupScreen: React.FC = () => {
     if (!code) {
       showDialog({
         title: 'Invite Code Required',
-        message: 'Enter the invite code shared by your family circle organizer.',
+        message: 'Enter the invite code shared by your family nest organizer.',
         type: 'warning',
       });
       return;
@@ -71,7 +71,7 @@ export const CircleSetupScreen: React.FC = () => {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err: any) {
       showDialog({
-        title: 'Could Not Join Circle',
+        title: 'Could Not Join Nest',
         message: err?.message || 'Invalid invite code. Please double-check with your family organizer.',
         type: 'danger',
       });
@@ -87,7 +87,7 @@ export const CircleSetupScreen: React.FC = () => {
         <View style={styles.topRow}>
           <View>
             <Text style={styles.greeting}>Welcome, {userProfile.name}</Text>
-            <Text style={styles.subGreeting}>Set up your private Family Circle</Text>
+            <Text style={styles.subGreeting}>Set up your private Family Nest</Text>
           </View>
           <TouchableOpacity
             style={styles.signOutBtn}
@@ -118,7 +118,7 @@ export const CircleSetupScreen: React.FC = () => {
               </Svg>
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.cardTitle}>Create a Family Circle</Text>
+              <Text style={styles.cardTitle}>Create a Family Nest</Text>
               <Text style={styles.cardDesc}>Start a fresh private nest and invite your family</Text>
             </View>
           </View>
@@ -140,7 +140,7 @@ export const CircleSetupScreen: React.FC = () => {
             {creating ? (
               <ActivityIndicator color="#FFFFFF" size="small" />
             ) : (
-              <Text style={styles.primaryBtnText}>Create Circle</Text>
+              <Text style={styles.primaryBtnText}>Create Nest</Text>
             )}
           </TouchableOpacity>
         </View>
@@ -180,7 +180,7 @@ export const CircleSetupScreen: React.FC = () => {
             {joining ? (
               <ActivityIndicator color="#FFFFFF" size="small" />
             ) : (
-              <Text style={styles.primaryBtnText}>Join Circle</Text>
+              <Text style={styles.primaryBtnText}>Join Nest</Text>
             )}
           </TouchableOpacity>
         </View>

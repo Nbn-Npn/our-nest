@@ -221,7 +221,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
 
   // Circle Edit & Settings Modal State
   const [isEditCircleModalOpen, setIsEditCircleModalOpen] = useState(false);
-  const [circleEditName, setCircleEditName] = useState(circleName || 'Family Circle');
+  const [circleEditName, setCircleEditName] = useState(circleName || 'Family Nest');
 
   useEffect(() => {
     if (circleName) {
@@ -420,7 +420,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     const code = activeInviteCode || 'SAFE-8921';
     try {
       await Share.share({
-        title: 'Join Our Family Circle',
+        title: 'Join Our Family Nest',
         message: `Join our Safe Family Circle to share real-time location and safety alerts! Use invite code: ${code} · https://safefamily.io/join`,
       });
     } catch (e) {
@@ -865,8 +865,8 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
           <View style={styles.editSheetContainer}>
             <View style={styles.editSheetHeader}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.editSheetTitle}>Circle Settings</Text>
-                <Text style={styles.circleModalSub}>Edit circle name, safeguards & membership</Text>
+                <Text style={styles.editSheetTitle}>Nest Settings</Text>
+                <Text style={styles.circleModalSub}>Edit nest name, safeguards & membership</Text>
               </View>
               <TouchableOpacity
                 onPress={() => setIsEditCircleModalOpen(false)}
@@ -882,7 +882,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.editSheetBody}>
               {/* Circle Name Input */}
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Circle Name</Text>
+                <Text style={styles.inputLabel}>Nest Name</Text>
                 <View style={styles.circleNameRow}>
                   <TextInput
                     style={[styles.nameTextInput, { flex: 1 }]}
@@ -898,7 +898,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                       if (!circleEditName.trim()) {
                         showDialog({
                           title: 'Required',
-                          message: 'Please enter a valid circle name.',
+                          message: 'Please enter a valid nest name.',
                           type: 'warning',
                         });
                         return;
@@ -923,7 +923,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                 <View style={{ flex: 1 }}>
                   <Text style={styles.circleInviteLabel}>FAMILY INVITE CODE</Text>
                   <Text style={styles.circleInviteCode}>{activeInviteCode || 'SAFE-8921'}</Text>
-                  <Text style={styles.circleInviteSub}>Share this code to let relatives join your circle.</Text>
+                  <Text style={styles.circleInviteSub}>Share this code to let relatives join your nest.</Text>
                 </View>
                 <TouchableOpacity
                   style={styles.circleShareBtn}
@@ -941,7 +941,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
 
               {/* Safeguard Settings */}
               <View style={styles.circleSafeguardsSection}>
-                <Text style={styles.inputLabel}>Circle Safeguards</Text>
+                <Text style={styles.inputLabel}>Nest Safeguards</Text>
 
                 <View style={styles.safeguardRow}>
                   <View style={{ flex: 1, paddingRight: 10 }}>
@@ -992,27 +992,27 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                 </View>
               </View>
 
-              {/* Delete / Leave Circle Button */}
+              {/* Delete / Leave Nest Button */}
               <TouchableOpacity
                 style={styles.deleteCircleBtn}
                 onPress={() => {
                   Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
                   showDialog({
-                    title: 'Delete / Remove Circle',
-                    message: `Are you sure you want to remove "${circleName || 'Family Circle'}"? You will be disconnected from family member locations.`,
+                    title: 'Delete / Leave Nest',
+                    message: `Are you sure you want to remove "${circleName || 'Family Nest'}"? You will be disconnected from its members and shared tools.`,
                     type: 'danger',
                     buttons: [
                       { text: 'Cancel', style: 'cancel' },
                       {
-                        text: 'Remove Circle',
+                        text: 'Delete Nest',
                         style: 'destructive',
                         onPress: async () => {
                           await deleteCurrentCircle();
                           setIsEditCircleModalOpen(false);
                           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                           showDialog({
-                            title: 'Circle Removed',
-                            message: 'You have left the circle. Default family network restored.',
+                            title: 'Nest Removed',
+                            message: 'You have left or deleted this Nest.',
                             type: 'success',
                           });
                         },
@@ -1026,7 +1026,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                   <Path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
                   <Path d="M10 11v6M14 11v6" />
                 </Svg>
-                <Text style={styles.deleteCircleBtnText}>Delete / Leave Circle</Text>
+                <Text style={styles.deleteCircleBtnText}>Delete / Leave Nest</Text>
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -1358,8 +1358,9 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
           />
           <AppControlModal
             visible={activeHubTool === 'appControl'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             profiles={hubData.kidAppControls || []}
+            memberNames={members.map((m) => m.name).filter(Boolean)}
             onClose={() => setActiveHubTool(null)}
           />
           <TasksModal

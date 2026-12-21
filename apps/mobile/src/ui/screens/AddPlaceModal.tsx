@@ -540,7 +540,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               </View>
 
               <Text style={styles.sliderHint}>
-                Drag the meter to adjust the boundary. Live circle on the map previews your zone perimeter in real time.
+                Drag the meter to adjust the boundary. Live nest on the map previews your zone perimeter in real time.
               </Text>
 
               {/* Actions */}
@@ -730,7 +730,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
               </View>
 
               <Text style={styles.sliderHint}>
-                Drag the scrollbar to adjust the boundary. Live circle on the map previews your zone perimeter in real time.
+                Drag the scrollbar to adjust the boundary. Live nest on the map previews your zone perimeter in real time.
               </Text>
 
               {/* Action Buttons */}

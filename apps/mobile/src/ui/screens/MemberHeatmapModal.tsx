@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -14,7 +14,9 @@ import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { CircleMember } from '../../types';
 import { LEAFLET_CSS, LEAFLET_JS } from '../components/leafletBundle';
-import { getMemberTravelHistory } from '../../data/travelHistory';
+import { TravelTrackingService } from '../../core/TravelTrackingService';
+import { FirebaseService, CloudTimelineEvent } from '../../core/firebase';
+import { useGuardian } from '../../context/GuardianContext';
 
 interface MemberHeatmapModalProps {
   visible: boolean;
@@ -43,52 +45,77 @@ const MemberHeatmapModalInner: React.FC<Omit<MemberHeatmapModalProps, 'member'> 
   member,
   onClose,
 }) => {
+  const { circleId, deviceId } = useGuardian();
   const [period, setPeriod] = useState<(typeof PERIOD_OPTIONS)[number]>('7 Days');
+  const [timelineEvents, setTimelineEvents] = useState<CloudTimelineEvent[]>([]);
+
+  useEffect(() => {
+    const targetCid = member.circle_id || circleId;
+    if (!targetCid || !member.user_id) return;
+    const unsub = FirebaseService.listenUserTimeline(targetCid, member.user_id, (events) => {
+      setTimelineEvents(events || []);
+    });
+    return () => unsub();
+  }, [member.circle_id, member.user_id, circleId]);
 
   const hotspots: HeatSpot[] = useMemo(() => {
-    const route = getMemberTravelHistory(
-      member.user_id,
-      member.name,
-      member.color || '#2F5FD0',
-      period === '24h' ? 'Past 24h' : 'Past 7 days'
-    );
-    const mult = period === '24h' ? 1 : period === '7 Days' ? 4 : period === '15 Days' ? 9 : 16;
+    const now = Date.now();
+    const maxAgeMs =
+      period === '24h'
+        ? 24 * 3600000
+        : period === '7 Days'
+        ? 7 * 24 * 3600000
+        : period === '15 Days'
+        ? 15 * 24 * 3600000
+        : 30 * 24 * 3600000;
 
-    const baseSpots: HeatSpot[] = (route.points || []).map((p, idx) => {
-      const isTerminal = idx === 0 || idx === route.points.length - 1;
-      const intensity = isTerminal ? 0.95 : 0.45 + ((idx % 3) * 0.15);
-      return {
-        lat: p.lat,
-        lng: p.lng,
-        label: p.label || `Waypoint ${idx + 1}`,
-        intensity: Math.min(1, intensity),
-        visits: Math.max(1, Math.round((isTerminal ? 3 : 1) * mult)),
-        dwellText: isTerminal
-          ? `${Math.round(45 * mult)}m total dwell`
-          : `${Math.round(12 * mult)}m visited`,
-      };
-    });
-
-    if (member.last_location?.latitude && member.last_location?.longitude) {
-      const exists = baseSpots.some(
-        (s) =>
-          Math.abs(s.lat - member.last_location!.latitude) < 0.0008 &&
-          Math.abs(s.lng - member.last_location!.longitude) < 0.0008
-      );
-      if (!exists) {
-        baseSpots.unshift({
-          lat: member.last_location.latitude,
-          lng: member.last_location.longitude,
-          label: member.location_name || 'Current Location',
-          intensity: 1,
-          visits: 4 * mult,
-          dwellText: `${Math.round(60 * mult)}m total dwell`,
-        });
+    // Cluster real GPS points by ~100m grid cells (0.001 deg)
+    const buckets = new Map<string, { latSum: number; lngSum: number; count: number; label: string }>();
+    const addPoint = (lat: number, lng: number, label: string) => {
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return;
+      const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+      const cur = buckets.get(key);
+      if (cur) {
+        cur.latSum += lat;
+        cur.lngSum += lng;
+        cur.count += 1;
+        if (!cur.label && label) cur.label = label;
+      } else {
+        buckets.set(key, { latSum: lat, lngSum: lng, count: 1, label });
       }
+    };
+
+    const isSelf = member.user_id === deviceId;
+    if (isSelf) {
+      TravelTrackingService.getInstance()
+        .getTodayBreadcrumbs()
+        .filter((b) => now - b.timestamp <= maxAgeMs)
+        .forEach((b) => addPoint(b.lat, b.lng, 'Recorded Spot'));
     }
 
-    return baseSpots;
-  }, [member.user_id, member.name, period]);
+    timelineEvents
+      .filter((e) => typeof e.latitude === 'number' && typeof e.longitude === 'number' && now - (e.timestamp || 0) <= maxAgeMs)
+      .forEach((e) => addPoint(e.latitude!, e.longitude!, e.placeName || e.title || 'Visited Place'));
+
+    if (member.last_location?.latitude && member.last_location?.longitude) {
+      addPoint(
+        member.last_location.latitude,
+        member.last_location.longitude,
+        member.location_name || 'Current Location'
+      );
+    }
+
+    const entries = Array.from(buckets.values());
+    const maxCount = Math.max(1, ...entries.map((e) => e.count));
+    return entries.map((e) => ({
+      lat: e.latSum / e.count,
+      lng: e.lngSum / e.count,
+      label: e.label || 'Visited Location',
+      intensity: Math.min(1, 0.35 + (e.count / maxCount) * 0.65),
+      visits: e.count,
+      dwellText: e.count === 1 ? '1 ping recorded' : `${e.count} pings recorded`,
+    }));
+  }, [member.user_id, member.last_location, member.location_name, deviceId, timelineEvents, period]);
 
   const topHotspots = useMemo(() => {
     return [...hotspots].sort((a, b) => b.visits - a.visits).slice(0, 3);

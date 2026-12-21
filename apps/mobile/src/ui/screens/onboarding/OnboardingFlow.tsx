@@ -219,7 +219,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       const trimmed = circleName.trim();
       if (!trimmed) {
         showDialog({
-          title: 'Circle Name Required',
+          title: 'Nest Name Required',
           message: 'Enter a name for your Family Circle (for example, "The Sharma Family").',
           type: 'warning',
         });
@@ -230,14 +230,14 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         const res = await createCircle(trimmed);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         showDialog({
-          title: 'Circle Created',
-          message: `Your invite code is ${res.inviteCode}. Share it with your family members anytime from the Circle tab.`,
+          title: 'Nest Created',
+          message: `Your invite code is ${res.inviteCode}. Share it with your family members anytime from the Nest tab.`,
           type: 'success',
           buttons: [{ text: 'Continue Setup', onPress: () => transitionTo('perm_location_while_using') }],
         });
       } catch (err: any) {
         showDialog({
-          title: 'Could Not Create Circle',
+          title: 'Could Not Create Nest',
           message: err?.message || 'Please check your internet connection and try again.',
           type: 'danger',
         });
@@ -249,7 +249,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       if (!code) {
         showDialog({
           title: 'Invite Code Required',
-          message: 'Enter the invite code shared by your family circle organizer.',
+          message: 'Enter the invite code shared by your family nest organizer.',
           type: 'warning',
         });
         return;
@@ -261,7 +261,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         transitionTo('perm_location_while_using');
       } catch (err: any) {
         showDialog({
-          title: 'Could Not Join Circle',
+          title: 'Could Not Join Nest',
           message: err?.message || 'Invalid invite code. Please check with your family organizer.',
           type: 'danger',
         });
@@ -670,7 +670,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           </View>
           <View style={[styles.hero, { marginTop: 4 }]}>
             <Text style={styles.title}>Your Family Role</Text>
-            <Text style={styles.subtitle}>Helps tailor safety alerts and controls for your circle.</Text>
+            <Text style={styles.subtitle}>Helps tailor safety alerts and controls for your nest.</Text>
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.rolesList}>
@@ -735,8 +735,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollBody}>
               <View style={styles.hero}>
                 {renderLogo(52)}
-                <Text style={styles.title}>Connect Your Circle</Text>
-                <Text style={styles.subtitle}>Create a private family circle or join with an invite code.</Text>
+                <Text style={styles.title}>Connect Your Nest</Text>
+                <Text style={styles.subtitle}>Create a private family nest or join with an invite code.</Text>
               </View>
 
               <View style={styles.segmentWrap}>
@@ -744,20 +744,20 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   style={[styles.segmentBtn, circleMode === 'create' && styles.segmentBtnActive]}
                   onPress={() => setCircleMode('create')}
                 >
-                  <Text style={[styles.segmentText, circleMode === 'create' && styles.segmentTextActive]}>Create Circle</Text>
+                  <Text style={[styles.segmentText, circleMode === 'create' && styles.segmentTextActive]}>Create Nest</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.segmentBtn, circleMode === 'join' && styles.segmentBtnActive]}
                   onPress={() => setCircleMode('join')}
                 >
-                  <Text style={[styles.segmentText, circleMode === 'join' && styles.segmentTextActive]}>Join Circle</Text>
+                  <Text style={[styles.segmentText, circleMode === 'join' && styles.segmentTextActive]}>Join Nest</Text>
                 </TouchableOpacity>
               </View>
 
               <View style={styles.card}>
                 {circleMode === 'create' ? (
                   <View style={styles.fieldGroup}>
-                    <Text style={styles.label}>Circle Name</Text>
+                    <Text style={styles.label}>Nest Name</Text>
                     <TextInput
                       style={styles.input}
                       placeholder="e.g. The Sharma Family"
@@ -782,7 +782,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       autoCorrect={false}
                     />
                     <Text style={styles.helperText}>
-                      Ask your circle organizer for their invite code.
+                      Ask your nest organizer for their invite code.
                     </Text>
                   </View>
                 )}
@@ -800,7 +800,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                   <ActivityIndicator color="#FFFFFF" size="small" />
                 ) : (
                   <Text style={styles.primaryBtnText}>
-                    {circleMode === 'create' ? 'Create Circle & Setup Permissions' : 'Join Circle & Setup Permissions'}
+                    {circleMode === 'create' ? 'Create Nest & Setup Permissions' : 'Join Nest & Setup Permissions'}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -825,7 +825,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           title: 'Location While Using App',
           subtitle: 'Choose "While using the app" so your family can view your live marker when the app is open.',
           bullets: [
-            { title: 'Live Family Map', desc: 'Shows your real-time position to invited circle members only.' },
+            { title: 'Live Family Map', desc: 'Shows your real-time position to invited nest members only.' },
             { title: 'Quick Safe Check-Ins', desc: 'Lets you share arrivals at Home, School, or Work.' },
           ],
           granted: whileUsingGranted,

@@ -30,7 +30,7 @@ interface CircleSelectorModalProps {
 }
 
 const DEFAULT_CIRCLES: CircleItem[] = [
-  { id: 'SAFE-8921', name: 'Our Family', memberCount: 4, description: 'Primary circle · 4 members, 1 pet' },
+  { id: 'SAFE-8921', name: 'Our Family', memberCount: 4, description: 'Primary nest · 4 members, 1 pet' },
   { id: 'c2', name: 'Summer Cabin', memberCount: 3, description: 'Vacation property & boat sensor' },
   { id: 'c3', name: 'Emergency Backup', memberCount: 2, description: 'Extended relatives & neighbors' },
 ];
@@ -44,7 +44,7 @@ export const CircleSelectorModal: React.FC<CircleSelectorModalProps> = ({
   onCreateCircle,
   onJoinCircle,
 }) => {
-  const displayCircles = circles && circles.length > 0 ? circles : DEFAULT_CIRCLES;
+  const displayCircles = circles && circles.length > 0 ? circles : [];
 
   return (
     <Modal
@@ -64,7 +64,7 @@ export const CircleSelectorModal: React.FC<CircleSelectorModalProps> = ({
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.headerLeft}>
-              <Text style={styles.title}>Switch Circle</Text>
+              <Text style={styles.title}>Switch Nest</Text>
               <Text style={styles.subtitle}>Select active family network</Text>
             </View>
             <TouchableOpacity
@@ -147,7 +147,7 @@ export const CircleSelectorModal: React.FC<CircleSelectorModalProps> = ({
                 <Path d="M21 2l-2 2m-1.5 6.5l3-3a2.828 2.828 0 1 0-4-4l-3 3" />
                 <Path d="M3 7v10a2 2 0 0 0 2 2h14" />
               </Svg>
-              <Text style={styles.actionBtnSecondaryText}>Join Circle</Text>
+              <Text style={styles.actionBtnSecondaryText}>Join Nest</Text>
             </TouchableOpacity>
 
             <TouchableOpacity

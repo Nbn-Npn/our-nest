@@ -927,160 +927,15 @@ export class TravelTrackingService {
     const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0).getTime();
     const dayEnd = dayStart + 24 * 60 * 60 * 1000;
 
-    // 1. Live finalized self journeys for this day
+    // Return ONLY real recorded journeys for this day (never fake sample logs)
     const targetName = (memberName || userName || '').toLowerCase();
     const isSelf = targetName === 'you' || targetName === userName.toLowerCase();
-    if (isSelf) {
-      const liveForDay = this.activityLogs.filter((l) => l.startTime >= dayStart && l.startTime < dayEnd);
-      if (liveForDay.length > 0) {
-        return liveForDay.sort((a, b) => b.startTime - a.startTime);
-      }
+    if (!isSelf) {
+      return [];
     }
 
-    // 2. Consolidated multi-mode sample journeys (Walking, Running, Driving, Metro, Flying)
-    if (targetName.includes('sam')) {
-      return [
-        {
-          id: `log-sam-${dayIndex}-1`,
-          mode: 'driving',
-          isOngoing: false,
-          fromLocation: 'Corporate Office',
-          toLocation: 'Prithvi Highway',
-          startTime: dayStart + 17.2 * 3600000,
-          endTime: dayStart + 17.7 * 3600000,
-          timeStr: '5:12 PM – 5:44 PM',
-          durationMin: 32,
-          distanceMeters: 14800,
-          distanceKm: 14.8,
-          distanceMiles: 9.2,
-          topSpeedMph: 42,
-          avgSpeedMph: 26,
-          drivingFlags: { hardBraking: 0, rapidAccel: 1, highSpeed: 0, phoneUsage: 0 },
-          safetyScore: 95,
-          points: [
-            { lat: 28.208, lng: 84.041, time: '5:12 PM', speed: '0 mph' },
-            { lat: 28.1985, lng: 84.0495, time: '5:25 PM', speed: '38 mph' },
-            { lat: 28.189, lng: 84.0545, time: '5:36 PM', speed: '30 mph' },
-            { lat: 28.1812, lng: 84.0582, time: '5:44 PM', speed: '0 mph' },
-          ],
-        },
-        {
-          id: `log-sam-${dayIndex}-2`,
-          mode: 'running',
-          isOngoing: false,
-          fromLocation: 'Home Sanctuary',
-          toLocation: 'Fewa Lakeside Track',
-          startTime: dayStart + 6.5 * 3600000,
-          endTime: dayStart + 7.1 * 3600000,
-          timeStr: '6:30 AM – 7:04 AM',
-          durationMin: 34,
-          distanceMeters: 5200,
-          distanceKm: 5.2,
-          distanceMiles: 3.2,
-          steps: 5460,
-          topSpeedMph: 7,
-          avgSpeedMph: 6,
-          points: [
-            { lat: 28.1882, lng: 84.0621, time: '6:30 AM', speed: '5 mph' },
-            { lat: 28.1912, lng: 84.057, time: '6:48 AM', speed: '6 mph' },
-            { lat: 28.1882, lng: 84.0621, time: '7:04 AM', speed: '0 mph' },
-          ],
-        },
-      ];
-    }
-
-    if (targetName.includes('maya')) {
-      return [
-        {
-          id: `log-maya-${dayIndex}-1`,
-          mode: 'walking',
-          isOngoing: false,
-          fromLocation: 'Lincoln High School',
-          toLocation: 'City Library',
-          startTime: dayStart + 15.4 * 3600000,
-          endTime: dayStart + 15.75 * 3600000,
-          timeStr: '3:24 PM – 3:45 PM',
-          durationMin: 21,
-          distanceMeters: 1650,
-          distanceKm: 1.65,
-          distanceMiles: 1.0,
-          steps: 2160,
-          topSpeedMph: 4,
-          avgSpeedMph: 3,
-          points: [
-            { lat: 28.1924, lng: 84.0675, time: '3:24 PM', speed: '3 mph' },
-            { lat: 28.1905, lng: 84.065, time: '3:45 PM', speed: '0 mph' },
-          ],
-        },
-        {
-          id: `log-maya-${dayIndex}-2`,
-          mode: 'metro',
-          isOngoing: false,
-          fromLocation: 'Annapurna Station',
-          toLocation: 'Lincoln High School',
-          startTime: dayStart + 7.75 * 3600000,
-          endTime: dayStart + 8.1 * 3600000,
-          timeStr: '7:45 AM – 8:05 AM',
-          durationMin: 20,
-          distanceMeters: 6400,
-          distanceKm: 6.4,
-          distanceMiles: 4.0,
-          topSpeedMph: 36,
-          avgSpeedMph: 28,
-          points: [
-            { lat: 28.1882, lng: 84.0621, time: '7:45 AM', speed: '22 mph' },
-            { lat: 28.1908, lng: 84.0648, time: '7:56 AM', speed: '34 mph' },
-            { lat: 28.1924, lng: 84.0675, time: '8:05 AM', speed: '0 mph' },
-          ],
-        },
-      ];
-    }
-
-    return [
-      {
-        id: `log-sarah-${dayIndex}-1`,
-        mode: 'driving',
-        isOngoing: false,
-        fromLocation: 'Talchowk Market',
-        toLocation: 'Home Sanctuary',
-        startTime: dayStart + 16.5 * 3600000,
-        endTime: dayStart + 16.8 * 3600000,
-        timeStr: '4:30 PM – 4:48 PM',
-        durationMin: 18,
-        distanceMeters: 4200,
-        distanceKm: 4.2,
-        distanceMiles: 2.6,
-        topSpeedMph: 29,
-        avgSpeedMph: 18,
-        drivingFlags: { hardBraking: 0, rapidAccel: 0, highSpeed: 0, phoneUsage: 0 },
-        safetyScore: 100,
-        points: [
-          { lat: 28.1865, lng: 84.064, time: '4:30 PM', speed: '18 mph' },
-          { lat: 28.1882, lng: 84.0621, time: '4:48 PM', speed: '0 mph' },
-        ],
-      },
-      {
-        id: `log-sarah-${dayIndex}-2`,
-        mode: 'walking',
-        isOngoing: false,
-        fromLocation: 'Home Sanctuary',
-        toLocation: 'Begnas Lake Trail',
-        startTime: dayStart + 8.5 * 3600000,
-        endTime: dayStart + 9.25 * 3600000,
-        timeStr: '8:30 AM – 9:14 AM',
-        durationMin: 44,
-        distanceMeters: 3100,
-        distanceKm: 3.1,
-        distanceMiles: 1.9,
-        steps: 4060,
-        topSpeedMph: 4,
-        avgSpeedMph: 3,
-        points: [
-          { lat: 28.1882, lng: 84.0621, time: '8:30 AM', speed: '3 mph' },
-          { lat: 28.1865, lng: 84.064, time: '9:14 AM', speed: '0 mph' },
-        ],
-      },
-    ];
+    const liveForDay = this.activityLogs.filter((l) => l.startTime >= dayStart && l.startTime < dayEnd);
+    return liveForDay.sort((a, b) => b.startTime - a.startTime);
   }
 
   // -------------------------------------------------------------
@@ -1163,7 +1018,7 @@ export class TravelTrackingService {
           matchedEvents.push({
             id: 'walk-today-live',
             type: 'walked',
-            title: `Walked ${miles} mi to Lekhnath`,
+            title: `Moved ${miles} mi today`,
             description: `Active trail · ${this.breadcrumbs.length} live GPS coordinates recorded`,
             timeStr: formatTime(lastCrumb.timestamp),
             timestamp: lastCrumb.timestamp,
@@ -1172,78 +1027,7 @@ export class TravelTrackingService {
         }
       }
 
-      if (matchedEvents.length === 0) {
-        if (i % 3 === 0) {
-          matchedEvents.push(
-            {
-              id: `evt-auto-${i}-1`,
-              type: 'arrived',
-              title: 'Arrived at Home Sanctuary',
-              description: 'Stayed 11h 20m · Safe zone active',
-              timeStr: '7:40 PM',
-              timestamp: dayStart + 19.6 * 3600000,
-            },
-            {
-              id: `evt-auto-${i}-2`,
-              type: 'drove',
-              title: 'Drive Completed (3.8 mi)',
-              description: 'Top speed: 34 mph · Score: 96/100',
-              timeStr: '5:15 PM',
-              timestamp: dayStart + 17.25 * 3600000,
-              distanceMiles: 3.8,
-            },
-            {
-              id: `evt-auto-${i}-3`,
-              type: 'walked',
-              title: `Walked 1.4 mi to Begnas Lake`,
-              description: 'Afternoon trail walk · 32 min duration',
-              timeStr: '3:30 PM',
-              timestamp: dayStart + 15.5 * 3600000,
-              distanceMiles: 1.4,
-            }
-          );
-        } else if (i % 3 === 1) {
-          matchedEvents.push(
-            {
-              id: `evt-auto-${i}-1`,
-              type: 'arrived',
-              title: 'Arrived at School',
-              description: 'On-time morning arrival',
-              timeStr: '8:45 AM',
-              timestamp: dayStart + 8.75 * 3600000,
-            },
-            {
-              id: `evt-auto-${i}-2`,
-              type: 'walked',
-              title: 'Walked 0.8 mi near Talchowk',
-              description: 'Morning commute · Average speed 3.2 mph',
-              timeStr: '8:20 AM',
-              timestamp: dayStart + 8.33 * 3600000,
-              distanceMiles: 0.8,
-            }
-          );
-        } else {
-          matchedEvents.push(
-            {
-              id: `evt-auto-${i}-1`,
-              type: 'stayed',
-              title: 'Stayed at Home Sanctuary',
-              description: 'Family evening · Battery healthy at 82%',
-              timeStr: '9:00 PM',
-              timestamp: dayStart + 21 * 3600000,
-            },
-            {
-              id: `evt-auto-${i}-2`,
-              type: 'drove',
-              title: 'Drive Completed (5.2 mi)',
-              description: 'Top speed: 41 mph · Score: 92/100',
-              timeStr: '6:30 PM',
-              timestamp: dayStart + 18.5 * 3600000,
-              distanceMiles: 5.2,
-            }
-          );
-        }
-      }
+      // Real data only: leave matchedEvents empty when nothing was recorded for this day
 
       const totalDist = matchedEvents.reduce((acc, e) => acc + (e.distanceMiles || 0), 0);
       const totalTrips = matchedEvents.filter((e) => e.type === 'drove').length;

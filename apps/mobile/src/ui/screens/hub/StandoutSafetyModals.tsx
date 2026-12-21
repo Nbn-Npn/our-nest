@@ -310,7 +310,7 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
             </Text>
             <View style={{ gap: 8 }}>
               {[
-                { key: 'exact' as const, title: 'Exact Pinpoint', desc: 'Share live high-precision GPS with circle members.' },
+                { key: 'exact' as const, title: 'Exact Pinpoint', desc: 'Share live high-precision GPS with nest members.' },
                 { key: 'zone_only' as const, title: 'Zone-Only Status', desc: 'Show only "At School" or "In Transit" instead of exact pin.' },
                 { key: 'fuzzy' as const, title: 'Fuzzy Ghost Area', desc: `Obfuscate pin within ~${((ghostMode.diameterMeters || 1000) / 1000).toFixed(1)} km zone.` },
               ].map((opt) => {

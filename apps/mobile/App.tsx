@@ -22,6 +22,7 @@ import { CallModal } from './src/ui/screens/CallModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator } from 'react-native';
 import { CircleMember, GeofenceZone } from './src/types';
+import { getDmThreadId } from './src/core/firebase';
 import { Theme } from './src/ui/theme';
 
 const MainNavigation: React.FC = () => {
@@ -38,6 +39,7 @@ const MainNavigation: React.FC = () => {
     setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
   }, []);
   const [isInboxOpen, setIsInboxOpen] = useState(false);
+  const [pendingInboxChatId, setPendingInboxChatId] = useState<string | null>(null);
   const [lastInboxSeenAt, setLastInboxSeenAt] = useState<number>(Date.now());
   const [isCircleSelectorOpen, setIsCircleSelectorOpen] = useState(false);
   const [isMemberDetailOpen, setIsMemberDetailOpen] = useState(false);
@@ -163,7 +165,16 @@ const MainNavigation: React.FC = () => {
     'Nunito': require('./assets/fonts/Nunito-Bold.ttf'),
   });
 
-  // Auth, First-Time Setup (Profile + Role + Circle + 7 Permission Pages) & Circle Setup Gates
+  const openChatWithMember = useCallback((member: CircleMember) => {
+    setSelectedCircleMember(null);
+    setIsMemberDetailOpen(false);
+    const threadId = member.user_id === deviceId ? 'group' : getDmThreadId(deviceId || 'me', member.user_id);
+    setPendingInboxChatId(threadId);
+    setLastInboxSeenAt(Date.now());
+    setIsInboxOpen(true);
+  }, [deviceId]);
+
+  // Auth, First-Time Setup (Profile + Role + Nest + 7 Permission Pages) & Nest Setup Gates
   if (splashDone && (authLoading || (authUser && !onboardingChecked))) {
     return (
       <SafeAreaView style={[styles.safeArea, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#FFF9EF' }]}>
@@ -218,6 +229,7 @@ const MainNavigation: React.FC = () => {
         <View style={[styles.tabPane, activeTab !== 'map' && styles.tabHidden]}>
           <MapScreen
             onMemberSelectChange={setIsMemberDetailOpen}
+            onOpenMemberChat={openChatWithMember}
             pendingZoneEdit={pendingZoneEdit}
             pendingAddPlace={pendingAddPlace}
             onClearPendingZone={() => {
@@ -292,15 +304,15 @@ const MainNavigation: React.FC = () => {
         onSelectCircle={async (id, name) => {
           await switchCircle(id, name);
           showDialog({
-            title: 'Switched Circle',
+            title: 'Switched Nest',
             message: `You are now viewing "${name}". Safe zones, alerts, and live members updated.`,
             type: 'success',
           });
         }}
         onCreateCircle={() => {
           showDialog({
-            title: 'Create New Circle',
-            message: 'Enter a name for your new Family Circle:',
+            title: 'Create New Nest',
+            message: 'Enter a name for your new Family Nest:',
             type: 'prompt',
             inputPlaceholder: 'e.g. Grandparents & Co.',
             buttons: [
@@ -312,14 +324,14 @@ const MainNavigation: React.FC = () => {
                   try {
                     const res = await createCircle(name.trim());
                     showDialog({
-                      title: 'Circle Created!',
+                      title: 'Nest Created!',
                       message: `Created "${res.name}". Invite code: ${res.inviteCode}`,
                       type: 'success',
                     });
                   } catch (err: any) {
                     showDialog({
                       title: 'Error',
-                      message: err?.message || 'Failed to create circle.',
+                      message: err?.message || 'Failed to create nest.',
                       type: 'danger',
                     });
                   }
@@ -330,27 +342,27 @@ const MainNavigation: React.FC = () => {
         }}
         onJoinCircle={() => {
           showDialog({
-            title: 'Join Family Circle',
+            title: 'Join Family Nest',
             message: 'Enter the 6-character invite code from your family organizer:',
             type: 'prompt',
             inputPlaceholder: 'e.g. SAFE-8921',
             buttons: [
               { text: 'Cancel', style: 'cancel' },
               {
-                text: 'Join Circle',
+                text: 'Join Nest',
                 onPress: async (code) => {
                   if (!code || !code.trim()) return;
                   try {
                     const res = await joinCircle(code.trim().toUpperCase());
                     showDialog({
-                      title: 'Joined Circle!',
+                      title: 'Joined Nest!',
                       message: `Successfully connected to "${res.name}".`,
                       type: 'success',
                     });
                   } catch (err: any) {
                     showDialog({
                       title: 'Join Failed',
-                      message: err?.message || 'Could not find a circle with that invite code.',
+                      message: err?.message || 'Could not find a nest with that invite code.',
                       type: 'danger',
                     });
                   }
@@ -372,6 +384,7 @@ const MainNavigation: React.FC = () => {
           setSelectedCircleMember(null);
           setIsMemberDetailOpen(false);
         }}
+        onOpenChat={openChatWithMember}
         onDirections={() => {
           setSelectedCircleMember(null);
           setIsMemberDetailOpen(false);
@@ -396,9 +409,11 @@ const MainNavigation: React.FC = () => {
       {isInboxOpen && (
       <InboxModal
         visible={isInboxOpen}
+        initialChatId={pendingInboxChatId}
         onClose={() => {
           setLastInboxSeenAt(Date.now());
           setIsInboxOpen(false);
+          setPendingInboxChatId(null);
         }}
       />
       )}

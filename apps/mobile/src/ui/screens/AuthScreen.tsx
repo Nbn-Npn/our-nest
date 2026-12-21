@@ -176,7 +176,7 @@ export const AuthScreen: React.FC = () => {
           <Text style={styles.brandTitle}>OUR NEST</Text>
           <Text style={styles.brandSubtitle}>
             {mode === 'signin'
-              ? 'Sign in to stay connected with your family circle'
+              ? 'Sign in to stay connected with your family nest'
               : 'Create your account to start live tracking, chat & calls'}
           </Text>
         </View>

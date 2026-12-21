@@ -85,7 +85,7 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({ activeTab, onTabChan
           <Path d="M17 14c2.7 0 4.5 1.8 4.5 5" />
         </Svg>
         <Text style={[styles.tabLabel, activeTab === 'circle' && styles.tabLabelActive]}>
-          Circle
+          Nest
         </Text>
       </TouchableOpacity>
     </View>

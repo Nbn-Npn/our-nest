@@ -25,7 +25,7 @@ export const EmergencySOSModal: React.FC<EmergencySOSModalProps> = ({
           </View>
 
           <Text style={styles.sosDescription}>
-            Omni-channel emergency dispatches have been broadcast to your family circle via APNs Critical Alerts and SMS fallback.
+            Omni-channel emergency dispatches have been broadcast to your family nest via APNs Critical Alerts and SMS fallback.
           </Text>
 
           <View style={styles.channelStatusBox}>

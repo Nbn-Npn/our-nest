@@ -65,7 +65,7 @@ export const CirclePeopleModal: React.FC<{
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     try {
       await Share.share({
-        title: 'Join Our Family Circle',
+        title: 'Join Our Family Nest',
         message: `Join our OUR NEST family circle! Invite code: ${codeToShare} · https://ournest.app/join`,
       });
     } catch {}

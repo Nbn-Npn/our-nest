@@ -137,7 +137,7 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
     }
 
     if (/where|location|everyone|find|member/i.test(q)) {
-      if (members.length === 0) return { text: 'No other members are currently in your circle.' };
+      if (members.length === 0) return { text: 'No other members are currently in your nest.' };
       const lines = members.map((m) => {
         const batt = m.last_location?.battery_percentage;
         const loc = m.status_text || m.location_name || 'Active';
@@ -656,7 +656,7 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
                 ))}
               </View>
               <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: '#EA580C' }]} onPress={handleReport}>
-                <Text style={styles.primaryBtnText}>Broadcast Hazard to Circle</Text>
+                <Text style={styles.primaryBtnText}>Broadcast Hazard to Nest</Text>
               </TouchableOpacity>
             </View>
           )}

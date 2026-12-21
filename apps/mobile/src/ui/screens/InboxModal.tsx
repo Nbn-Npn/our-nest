@@ -27,6 +27,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 interface InboxModalProps {
   visible: boolean;
   onClose: () => void;
+  initialChatId?: string | null;
 }
 
 interface ChatMessage {
@@ -73,7 +74,7 @@ function formatDurationSec(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
+export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initialChatId }) => {
   const { showDialog } = useAppDialog();
   const {
     deviceId,
@@ -88,7 +89,17 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
   } = useGuardian();
 
   const [chats, setChats] = useState<ChatThread[]>([]);
-  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [activeChatId, setActiveChatId] = useState<string | null>(initialChatId || null);
+
+  useEffect(() => {
+    if (visible && initialChatId) {
+      setActiveChatId(initialChatId);
+      setShowChatSettings(false);
+    } else if (!visible) {
+      setActiveChatId(null);
+      setShowChatSettings(false);
+    }
+  }, [visible, initialChatId]);
   const [inputText, setInputText] = useState('');
   const [showChatSettings, setShowChatSettings] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
@@ -191,7 +202,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
           isGroup: false,
           initial: m.avatar_initial || (m.name || 'M').charAt(0).toUpperCase(),
           avatarColor: m.color || '#2F5FD0',
-          statusText: m.status_text || m.location_name || 'In Circle',
+          statusText: m.status_text || m.location_name || 'In Nest',
           unreadCount: 0,
           messages: threadMsgs,
         };
@@ -327,7 +338,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
         const targetCircleId = circleId;
         if (!targetCircleId) {
           setIsUploadingImage(false);
-          showDialog({ title: 'No Active Circle', message: 'Create or join a circle first.', type: 'warning' });
+          showDialog({ title: 'No Active Nest', message: 'Create or join a nest first.', type: 'warning' });
           return;
         }
         const cloudUrl = await FirebaseService.uploadChatImage(targetCircleId, localUri);
@@ -602,8 +613,8 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
             </View>
             <Text style={styles.headerSub}>
               {showChatSettings
-                ? (currentChat?.isGroup ? 'Family Circle members & permissions' : `Preferences for ${currentChat?.name}`)
-                : (activeChatId && currentChat ? currentChat.statusText : 'Direct messages & circle group chat')}
+                ? (currentChat?.isGroup ? 'Family Nest members & permissions' : `Preferences for ${currentChat?.name}`)
+                : (activeChatId && currentChat ? currentChat.statusText : 'Direct messages & nest group chat')}
             </Text>
           </View>
 
@@ -660,7 +671,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
         {!activeChatId && (
           <ScrollView style={styles.list} contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
             {/* Section: Circle Group Chat */}
-            <Text style={styles.chatSectionHeader}>CIRCLE GROUP CHAT</Text>
+            <Text style={styles.chatSectionHeader}>NEST GROUP CHAT</Text>
             {chats.filter((c) => c.isGroup).map((chat) => {
               const lastMsg = chat.messages[chat.messages.length - 1];
               return (
@@ -725,7 +736,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
                 </Svg>
                 <Text style={styles.emptyDmTitle}>No other members yet</Text>
                 <Text style={styles.emptyDmSub}>
-                  Share your circle invite code so family members can join, chat, send voice notes, and call each other.
+                  Share your nest invite code so family members can join, chat, send voice notes, and call each other.
                 </Text>
               </View>
             ) : (
@@ -791,7 +802,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
                   <Path d="M7 11V7a5 5 0 0 1 10 0v4" />
                 </Svg>
                 <Text style={styles.secureBannerText}>
-                  Messages are end-to-end encrypted within your Family Circle
+                  Messages are end-to-end encrypted within your Family Nest
                 </Text>
               </View>
 
@@ -1075,7 +1086,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
                         </View>
                       </View>
                       <Text style={styles.memberSettingSub}>
-                        {mem.status_text || mem.location_name || 'In Circle'}
+                        {mem.status_text || mem.location_name || 'In Nest'}
                       </Text>
                     </View>
                   </View>
@@ -1107,7 +1118,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose }) => {
               <View style={styles.settingToggleRow}>
                 <View style={styles.settingToggleInfo}>
                   <Text style={styles.settingToggleTitle}>Emergency SOS Override</Text>
-                  <Text style={styles.settingToggleSub}>Always ring loudly for urgent circle SOS alerts even if muted</Text>
+                  <Text style={styles.settingToggleSub}>Always ring loudly for urgent nest SOS alerts even if muted</Text>
                 </View>
                 <Switch
                   value={currentChat.isGroup ? groupSosOverride : directSosOverride}

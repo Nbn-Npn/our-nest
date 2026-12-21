@@ -15,6 +15,7 @@ import { useAppDialog } from '../components/AppDialog';
 
 interface MapScreenProps {
   onMemberSelectChange?: (isOpen: boolean) => void;
+  onOpenMemberChat?: (member: CircleMember) => void;
   pendingZoneEdit?: GeofenceZone | null;
   pendingAddPlace?: boolean;
   onClearPendingZone?: () => void;
@@ -82,6 +83,7 @@ const ScrollingMarqueeText: React.FC<{
 
 export const MapScreen: React.FC<MapScreenProps> = React.memo(({
   onMemberSelectChange,
+  onOpenMemberChat,
   pendingZoneEdit,
   pendingAddPlace,
   onClearPendingZone,
@@ -304,7 +306,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
       onClearPendingZone?.();
       showDialog({
         title: 'Place Deleted',
-        message: 'The safe zone has been removed from your Circle.',
+        message: 'The safe zone has been removed from your Nest.',
         type: 'info',
       });
     } catch (err) {
@@ -334,6 +336,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
         visible={!!selectedMember}
         member={selectedMember}
         onClose={handleCloseMemberModal}
+        onOpenChat={onOpenMemberChat}
         onToggleTravelRoute={handleToggleTravelRoute}
         isTravelRouteActive={isTravelRouteActive}
         onDirections={(member) => {
