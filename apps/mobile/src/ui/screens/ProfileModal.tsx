@@ -481,7 +481,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               style={styles.cardRow}
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                const code = activeInviteCode || 'SAFE-8921';
+                const code = activeInviteCode || '';
                 showDialog({
                   title: 'Family Invite Code',
                   message: `Share this family invite code with your family member:\n\n${code}`,

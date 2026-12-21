@@ -1425,7 +1425,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
         {/* Kids App Control & Usage Modal */}
         <AppControlModal
           visible={isAppControlModalOpen}
-          circleId={member?.circle_id || 'circle-family-1'}
+          circleId={member?.circle_id || circleId}
           profiles={kidAppProfiles}
           initialKidName={member?.name}
           onClose={() => setIsAppControlModalOpen(false)}

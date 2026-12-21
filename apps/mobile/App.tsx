@@ -262,7 +262,7 @@ const MainNavigation: React.FC = () => {
         )}
         {visitedTabs.alerts && (
           <View style={[styles.tabPane, activeTab !== 'alerts' && styles.tabHidden]}>
-            <AlertsScreen />
+            <AlertsScreen onOpenMemberChat={openChatWithMember} />
           </View>
         )}
       </View>

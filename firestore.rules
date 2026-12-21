@@ -188,7 +188,7 @@ rules_version = '2';
 //      - circleId: string (optional, max 128 chars)
 //      - threadId: string (optional, max 128 chars)
 //      - recipientId: string (optional, max 128 chars, null allowed)
-//      - senderId: string (optional, max 128 chars)
+//      - senderId: string (required on create, equals request.auth.uid, max 128 chars)
 //      - senderName: string (optional, max 100 chars)
 //      - senderRole: string (optional, max 50 chars)
 //      - text: string (optional, max 2000 chars)
@@ -334,14 +334,14 @@ rules_version = '2';
 //      - callerPhone: string (optional, max 30 chars, null allowed, immutable)
 //      - calleePhone: string (optional, max 30 chars, null allowed, immutable)
 //      - callType: string (required, 'voice', immutable)
-//      - status: string (required, 'RINGING' on create; enum: RINGING | ACCEPTED | DECLINED | ENDED | MISSED)
+//      - status: string (required, 'RINGING' on create; ACCEPTED/DECLINED transitions callee-only; enum: RINGING | ACCEPTED | DECLINED | ENDED | MISSED)
 //      - offer: map (optional, null allowed; keys ['type', 'sdp'], type == 'offer', sdp string <= 30000 chars; caller-only on update)
 //      - answer: map (optional, null allowed; keys ['type', 'sdp'], type == 'answer', sdp string <= 30000 chars; callee-only on update)
 //      - timestamp: number (optional)
 //      - createdAt: timestamp (optional, immutable)
 //      - updatedAt: timestamp (optional)
 //
-// 17a/b. Subcollections: WebRTC ICE candidates
+// 17a/b. Subcollections: WebRTC ICE candidates (read/create/delete restricted to call's callerId or calleeId)
 //    Paths: /circles/{circleId}/calls/{callId}/callerCandidates/{candId}
 //           /circles/{circleId}/calls/{callId}/calleeCandidates/{candId}
 //    Fields:
@@ -450,6 +450,18 @@ service cloud.firestore {
            request.auth.uid in getCircleData(circleId).memberIds)
         ))
       );
+    }
+
+    // Check if the authenticated user is the caller or callee of the specified call
+    function isCallParticipant(circleId, callId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/circles/$(circleId)/calls/$(callId)) &&
+        isCallDataParticipant(get(/databases/$(database)/documents/circles/$(circleId)/calls/$(callId)).data);
+    }
+
+    function isCallDataParticipant(callData) {
+      return callData != null &&
+        (callData.callerId == request.auth.uid || callData.calleeId == request.auth.uid);
     }
 
     // Check if an authenticated user is only appending their own UID to circle memberIds
@@ -1286,8 +1298,10 @@ service cloud.firestore {
         // Read: Any circle member
         allow read: if isMemberOfCircle(circleId);
 
-        // Create: Authenticated circle member with valid payload
+        // Create: Authenticated circle member sending as themselves with valid payload
         allow create: if isMemberOfCircle(circleId) &&
+          'senderId' in request.resource.data &&
+          request.resource.data.senderId == request.auth.uid &&
           isValidChatMessage(request.resource.data);
 
         // Delete: Message author or circle creator
@@ -1431,7 +1445,8 @@ service cloud.firestore {
           (!('answer' in request.resource.data) || request.resource.data.answer == null);
 
         // Update: Caller or callee within the circle; immutable metadata; valid status transition;
-        // only caller may modify 'offer' and only callee may modify 'answer'.
+        // only caller may modify 'offer', only callee may modify 'answer',
+        // and only callee may transition status to 'ACCEPTED' or 'DECLINED'.
         allow update: if isMemberOfCircle(circleId) &&
           (resource.data.callerId == request.auth.uid || resource.data.calleeId == request.auth.uid) &&
           isValidCall(request.resource.data, circleId) &&
@@ -1439,7 +1454,9 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'timestamp', 'offer', 'answer']) &&
           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['offer']) || resource.data.callerId == request.auth.uid) &&
           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['answer']) || resource.data.calleeId == request.auth.uid) &&
-          isValidCallStatusTransition(resource.data.status, request.resource.data.status);
+          isValidCallStatusTransition(resource.data.status, request.resource.data.status) &&
+          (!(request.resource.data.status != resource.data.status && request.resource.data.status in ['ACCEPTED', 'DECLINED']) ||
+           resource.data.calleeId == request.auth.uid);
 
         // Delete: Caller or callee (within circle), or circle organizer
         allow delete: if isAuthenticated() && (
@@ -1450,15 +1467,19 @@ service cloud.firestore {
 
         // Subcollection 17a: Caller WebRTC ICE Candidates
         match /callerCandidates/{candId} {
-          allow read, delete: if isMemberOfCircle(circleId);
+          allow read, delete: if isMemberOfCircle(circleId) &&
+            isCallParticipant(circleId, callId);
           allow create: if isMemberOfCircle(circleId) &&
+            isCallParticipant(circleId, callId) &&
             isValidIceCandidate(request.resource.data);
         }
 
         // Subcollection 17b: Callee WebRTC ICE Candidates
         match /calleeCandidates/{candId} {
-          allow read, delete: if isMemberOfCircle(circleId);
+          allow read, delete: if isMemberOfCircle(circleId) &&
+            isCallParticipant(circleId, callId);
           allow create: if isMemberOfCircle(circleId) &&
+            isCallParticipant(circleId, callId) &&
             isValidIceCandidate(request.resource.data);
         }
       }

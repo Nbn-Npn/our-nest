@@ -78,7 +78,12 @@
           return;
         }
         const d = snap.data();
-        const exp = d.expiresAt ? new Date(d.expiresAt).getTime() : 0;
+        const rawExp = d.expiresAt;
+        const exp = rawExp && typeof rawExp.toMillis === "function"
+          ? rawExp.toMillis()
+          : rawExp
+          ? new Date(rawExp).getTime()
+          : 0;
         if (exp && exp < Date.now()) {
           statusPill.textContent = "Expired";
           resultCard.style.display = "block";

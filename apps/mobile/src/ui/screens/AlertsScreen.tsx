@@ -12,6 +12,7 @@ import * as Haptics from 'expo-haptics';
 import { Theme } from '../theme';
 import { useGuardian } from '../../context/GuardianContext';
 import { CloudAlert } from '../../core/firebase';
+import { CircleMember } from '../../types';
 
 type AlertFilter = 'all' | 'emergency' | 'places' | 'driving' | 'battery';
 
@@ -23,8 +24,12 @@ const FILTER_OPTIONS: Array<{ key: AlertFilter; label: string }> = [
   { key: 'battery', label: 'Battery' },
 ];
 
-export const AlertsScreen: React.FC = React.memo(() => {
-  const { alerts, members } = useGuardian();
+interface AlertsScreenProps {
+  onOpenMemberChat?: (member: CircleMember) => void;
+}
+
+export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ onOpenMemberChat }) => {
+  const { alerts, members, startMemberCall } = useGuardian();
   const [activeFilter, setActiveFilter] = useState<AlertFilter>('all');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
 
@@ -187,16 +192,17 @@ export const AlertsScreen: React.FC = React.memo(() => {
     if (item.type === 'sos') {
       Linking.openURL('tel:911');
     } else if (item.actionLabel?.toLowerCase().includes('call')) {
-      if (phone) {
+      if (targetMember) {
+        startMemberCall(targetMember).catch(() => {
+          if (phone) Linking.openURL(`tel:${phone}`);
+        });
+      } else if (phone) {
         Linking.openURL(`tel:${phone}`);
-      } else {
-        Linking.openURL(`sms:?body=Hey ${item.userName || 'there'}, checking in on you with SafeFamily.`);
       }
-    } else if (item.userName) {
-      const target = phone ? `sms:${phone}` : 'sms:';
-      Linking.openURL(`${target}?body=Hey ${item.userName}, checking in on you with SafeFamily.`);
-    } else {
-      Linking.openURL('sms:?body=Checking in with you.');
+    } else if (targetMember && onOpenMemberChat) {
+      onOpenMemberChat(targetMember);
+    } else if (phone) {
+      Linking.openURL(`tel:${phone}`);
     }
   };
 

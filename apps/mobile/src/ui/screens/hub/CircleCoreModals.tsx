@@ -59,7 +59,7 @@ export const CirclePeopleModal: React.FC<{
   if (!visible) return null;
 
   const { activeInviteCode } = useGuardian();
-  const codeToShare = activeInviteCode || 'SAFE-8921';
+  const codeToShare = activeInviteCode || '';
 
   const handleInvite = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);

@@ -72,7 +72,7 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
       progressAnim.setValue(0);
       panX.setValue(0);
       OfflineSmsFallback.getLastBreadcrumb().then(setLastBreadcrumb).catch(() => {});
-      FamilyHubService.getInstance().getHubData(circleId || 'circle-family-1').then((d) => {
+      FamilyHubService.getInstance().getHubData(circleId).then((d) => {
         setIceCards(d?.iceCards || []);
       }).catch(() => {});
 
@@ -386,7 +386,7 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
 
       <IceMedicalCardModal
         visible={isIceOpen}
-        circleId={circleId || 'circle-family-1'}
+        circleId={circleId}
         iceCards={iceCards}
         onClose={() => setIsIceOpen(false)}
       />

@@ -279,7 +279,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
     } else {
       const newZone: GeofenceZone = {
         geofence_id: `geo-${Date.now()}`,
-        circle_id: circleId || 'circle-family-1',
+        circle_id: circleId,
         name: zoneData.name,
         type: zoneData.type || 'SAFE',
         is_active: true,

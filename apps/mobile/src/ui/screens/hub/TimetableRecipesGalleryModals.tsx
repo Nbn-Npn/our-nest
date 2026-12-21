@@ -46,7 +46,7 @@ export const TimetableModal: React.FC<
   const [title, setTitle] = useState('');
   const [startTime, setStartTime] = useState('9:00 AM');
   const [endTime, setEndTime] = useState('10:30 AM');
-  const [memberName, setMemberName] = useState(memberNames[0] || 'Maya');
+  const [memberName, setMemberName] = useState(memberNames[0] || 'All Family');
   const [memberFilter, setMemberFilter] = useState<string>('All');
   const [applyWeekdays, setApplyWeekdays] = useState(false);
   const [isAdding, setIsAdding] = useState(false);

@@ -54,36 +54,6 @@ export interface ConnectedDevice {
   fallDetected?: boolean;
 }
 
-const DEFAULT_DEVICES: ConnectedDevice[] = [
-  {
-    id: 'dev-1',
-    name: "Maya's Apple Watch Series 9",
-    type: 'WATCH',
-    assignedTo: 'Maya',
-    battery: 76,
-    status: 'ONLINE',
-    lastSync: 'Active · 1m ago',
-  },
-  {
-    id: 'dev-2',
-    name: "Sam's Galaxy Watch 6",
-    type: 'WATCH',
-    assignedTo: 'Sam',
-    battery: 84,
-    status: 'ONLINE',
-    lastSync: 'Active · Just now',
-  },
-  {
-    id: 'dev-3',
-    name: 'Family SUV OBD-II Diagnostic',
-    type: 'OBD',
-    assignedTo: 'Family Car',
-    battery: 100,
-    status: 'ONLINE',
-    lastSync: 'CAN-bus Telemetry Active',
-  },
-];
-
 const PRESET_COLORS = [
   '#2F5FD0', // Blue
   '#10B981', // Emerald
@@ -180,7 +150,8 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   >(null);
 
   useEffect(() => {
-    const cid = circleId || 'circle-family-1';
+    if (!circleId) return;
+    const cid = circleId;
     let mounted = true;
     FamilyHubService.getInstance().getHubData(cid).then((d) => {
       if (mounted) setHubData(d);
@@ -417,11 +388,11 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   // Invite Handler
   const handleInvite = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const code = activeInviteCode || 'SAFE-8921';
+    const code = activeInviteCode || '';
     try {
       await Share.share({
         title: 'Join Our Family Nest',
-        message: `Join our Safe Family Circle to share real-time location and safety alerts! Use invite code: ${code} · https://safefamily.io/join`,
+        message: `Join our OUR NEST Family Nest to share real-time location and safety alerts! Use invite code: ${code}`,
       });
     } catch (e) {
       console.log('Invite share error', e);
@@ -922,7 +893,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               <View style={styles.circleInviteBox}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.circleInviteLabel}>FAMILY INVITE CODE</Text>
-                  <Text style={styles.circleInviteCode}>{activeInviteCode || 'SAFE-8921'}</Text>
+                  <Text style={styles.circleInviteCode}>{activeInviteCode || '—'}</Text>
                   <Text style={styles.circleInviteSub}>Share this code to let relatives join your nest.</Text>
                 </View>
                 <TouchableOpacity
@@ -1215,7 +1186,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                   style={styles.nameTextInput}
                   value={newDeviceName}
                   onChangeText={setNewDeviceName}
-                  placeholder="e.g. Maya's Watch, Family Car Dongle"
+                  placeholder="e.g. Watch, Family Car Tracker"
                   placeholderTextColor="#94A3B8"
                 />
               </View>
@@ -1223,7 +1194,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>Assign to Member</Text>
                 <View style={styles.diameterChipsRow}>
-                  {['Maya', 'Sam', 'YOU', 'Family Car'].map((member) => (
+                  {Array.from(new Set([userProfile.name || 'You', ...members.map((m) => m.name).filter(Boolean), 'Family Car'])).map((member) => (
                     <TouchableOpacity
                       key={member}
                       style={[
@@ -1290,13 +1261,13 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         <>
           <ListsModal
             visible={activeHubTool === 'lists'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             lists={hubData.lists}
             onClose={() => setActiveHubTool(null)}
           />
           <CalendarModal
             visible={activeHubTool === 'calendar'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             events={hubData.calendar}
             tasks={hubData.tasks || []}
             meals={hubData.meals}
@@ -1307,14 +1278,14 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
           />
           <BudgetModal
             visible={activeHubTool === 'budget'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             userName={userProfile.name || 'YOU'}
             budget={hubData.budget}
             onClose={() => setActiveHubTool(null)}
           />
           <DocumentsModal
             visible={activeHubTool === 'documents'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             userName={userProfile.name || 'YOU'}
             documents={hubData.documents}
             folders={hubData.documentFolders || []}
@@ -1322,20 +1293,20 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
           />
           <SpecialDaysModal
             visible={activeHubTool === 'specialDays'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             specialDays={hubData.specialDays}
             onClose={() => setActiveHubTool(null)}
           />
           <MealsModal
             visible={activeHubTool === 'meals'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             meals={hubData.meals}
             recipes={hubData.recipes || []}
             onClose={() => setActiveHubTool(null)}
           />
           <TimetableModal
             visible={activeHubTool === 'timetable'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             userName={userProfile.name || 'YOU'}
             timetable={hubData.timetable}
             memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
@@ -1343,14 +1314,14 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
           />
           <RecipesModal
             visible={activeHubTool === 'recipes'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             userName={userProfile.name || 'YOU'}
             recipes={hubData.recipes}
             onClose={() => setActiveHubTool(null)}
           />
           <GalleryModal
             visible={activeHubTool === 'gallery'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             userName={userProfile.name || 'YOU'}
             gallery={hubData.gallery}
             albums={hubData.galleryAlbums || []}
@@ -1365,7 +1336,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
           />
           <TasksModal
             visible={activeHubTool === 'tasks'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             tasks={hubData.tasks || []}
             currentUserName={userProfile.name || 'YOU'}
             memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
@@ -1373,7 +1344,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
           />
           <NotesModal
             visible={activeHubTool === 'notes'}
-            circleId={circleId || 'circle-family-1'}
+            circleId={circleId}
             currentUserName={userProfile.name || 'YOU'}
             memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
             notes={hubData.notes || []}
@@ -1451,7 +1422,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
       />
       <IceMedicalCardModal
         visible={activeHubTool === 'iceCards'}
-        circleId={circleId || 'circle-family-1'}
+        circleId={circleId}
         iceCards={hubData?.iceCards || []}
         onClose={() => setActiveHubTool(null)}
       />

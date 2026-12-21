@@ -253,133 +253,6 @@ export interface GuardianContextValue {
 
 const GuardianContext = createContext<GuardianContextValue | null>(null);
 
-const DEFAULT_MEMBERS: CircleMember[] = [
-  {
-    user_id: 'user-maya',
-    device_id: 'user-maya',
-    circle_id: 'circle-family-1',
-    name: 'Maya',
-    email: 'maya@example.com',
-    phone_number: '+15551234567',
-    role: UserRole.DAUGHTER,
-    status: 'ONLINE',
-    avatar_initial: 'M',
-    color: '#2F5FD0',
-    status_text: 'At School · since 8:10',
-    location_name: 'Lincoln High School',
-    last_location: {
-      device_id: 'user-maya',
-      circle_id: 'circle-family-1',
-      timestamp_epoch_ms: Date.now() - 120000,
-      latitude: 28.1972,
-      longitude: 84.0725,
-      altitude_meters: 15,
-      horizontal_accuracy_meters: 5,
-      speed_mps: 0,
-      heading_degrees: 0,
-      battery_percentage: 88,
-      motion_state: MotionState.STATIONARY,
-      h3_res10_index: '8a283082a67ffff',
-    },
-  },
-  {
-    user_id: 'user-sam',
-    device_id: 'user-sam',
-    circle_id: 'circle-family-1',
-    name: 'Sam',
-    email: 'sam@example.com',
-    phone_number: '+15559876543',
-    role: UserRole.SON,
-    status: 'ONLINE',
-    avatar_initial: 'S',
-    color: '#F59E0B',
-    status_text: 'Driving · 24 mph',
-    location_name: 'Oak Street & 5th Ave',
-    last_location: {
-      device_id: 'user-sam',
-      circle_id: 'circle-family-1',
-      timestamp_epoch_ms: Date.now() - 3000,
-      latitude: 28.1765,
-      longitude: 84.0515,
-      altitude_meters: 22,
-      horizontal_accuracy_meters: 5,
-      speed_mps: 10.7,
-      heading_degrees: 85,
-      battery_percentage: 67,
-      motion_state: MotionState.DRIVING,
-      h3_res10_index: '8a283082a69ffff',
-    },
-  },
-  {
-    user_id: 'user-biscuit',
-    device_id: 'user-biscuit',
-    circle_id: 'circle-family-1',
-    name: 'Biscuit',
-    email: 'biscuit@example.com',
-    phone_number: '+15550000000',
-    role: UserRole.PET,
-    status: 'ONLINE',
-    avatar_initial: 'B',
-    color: '#10B981',
-    status_text: 'At Lakeside Park',
-    location_name: 'Lakeside Park',
-    last_location: {
-      device_id: 'user-biscuit',
-      circle_id: 'circle-family-1',
-      timestamp_epoch_ms: Date.now() - 45000,
-      latitude: 28.1915,
-      longitude: 84.0528,
-      altitude_meters: 10,
-      horizontal_accuracy_meters: 12,
-      speed_mps: 1.2,
-      heading_degrees: 180,
-      battery_percentage: 98,
-      motion_state: MotionState.WALKING,
-      h3_res10_index: '8a283082a68ffff',
-    },
-  },
-];
-
-const DEFAULT_DEVICES: ConnectedDeviceItem[] = [
-  {
-    id: 'dev-1',
-    name: "Maya's Apple Watch Series 9",
-    type: 'WATCH',
-    assignedTo: 'Maya',
-    battery: 76,
-    status: 'ONLINE',
-    lastSync: 'Active · 1m ago',
-  },
-  {
-    id: 'dev-2',
-    name: "Sam's Galaxy Watch 6",
-    type: 'WATCH',
-    assignedTo: 'Sam',
-    battery: 84,
-    status: 'ONLINE',
-    lastSync: 'Active · Just now',
-  },
-  {
-    id: 'dev-3',
-    name: 'Family SUV OBD-II Diagnostic',
-    type: 'OBD',
-    assignedTo: 'Family Car',
-    battery: 100,
-    status: 'ONLINE',
-    lastSync: 'CAN-bus Telemetry Active',
-  },
-];
-
-const DEFAULT_USER_PROFILE: UserProfile = {
-  name: 'Sarah',
-  phone: '+1 (555) 234-5678',
-  email: 'sarah@safefamily.io',
-  role: 'Mom',
-  avatarColor: '#7A4CC2',
-  initial: 'S',
-  statusText: 'Here · Live GPS',
-};
-
 const DEFAULT_SETTINGS: AppSettings = {
   crashDetection: true,
   emergencyAlerts: true,
@@ -388,45 +261,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   notifyDriving: false,
   notifySOS: true,
 };
-
-const DEFAULT_GEOFENCES: GeofenceZone[] = [
-  {
-    geofence_id: 'geo-home',
-    circle_id: 'circle-family-1',
-    name: 'Home Sanctuary',
-    type: 'SAFE',
-    is_active: true,
-    radius_meters: 180,
-    color: '#10B981',
-    icon: '🏠',
-    center: { latitude: 28.1882, longitude: 84.0621 },
-    coordinates: [
-      { latitude: 28.1872, longitude: 84.0611 },
-      { latitude: 28.1892, longitude: 84.0611 },
-      { latitude: 28.1892, longitude: 84.0631 },
-      { latitude: 28.1872, longitude: 84.0631 },
-    ],
-    h3_cells: ['8a283082a67ffff', '8a283082a68ffff'],
-  },
-  {
-    geofence_id: 'geo-school',
-    circle_id: 'circle-family-1',
-    name: 'High School',
-    type: 'SAFE',
-    is_active: true,
-    radius_meters: 180,
-    color: '#0F7F72',
-    icon: '🎓',
-    center: { latitude: 28.1972, longitude: 84.0725 },
-    coordinates: [
-      { latitude: 28.1962, longitude: 84.0715 },
-      { latitude: 28.1982, longitude: 84.0715 },
-      { latitude: 28.1982, longitude: 84.0735 },
-      { latitude: 28.1962, longitude: 84.0735 },
-    ],
-    h3_cells: ['8a283082a69ffff'],
-  },
-];
 
 function getHaversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371e3;
@@ -2681,7 +2515,8 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   const createGuestPass = async (payload: { guestName: string; durationMin?: number; scope?: 'LIVE_LOCATION' | 'ACTIVE_TRIP' }) => {
     const durationMin = payload.durationMin || 120;
-    const localToken = `GP-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    const randChunk = () => Math.random().toString(36).slice(2, 10).toUpperCase();
+    const localToken = `GP-${randChunk()}${randChunk()}${randChunk().slice(0, 4)}`;
     const optimistic = {
       id: `gp-local-${Date.now()}`,
       circleId,

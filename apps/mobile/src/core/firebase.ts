@@ -16,6 +16,7 @@ import {
   serverTimestamp,
   updateDoc,
   arrayUnion,
+  Timestamp,
 } from 'firebase/firestore';
 import {
   getAuth,
@@ -1301,7 +1302,7 @@ export const FirebaseService = {
         createdByName: pass.createdByName.slice(0, 100),
         memberName: pass.createdByName.slice(0, 100),
         isRevoked: false,
-        expiresAt: pass.expiresAt,
+        expiresAt: Timestamp.fromDate(new Date(pass.expiresAt)),
         latitude: typeof pass.latitude === 'number' ? pass.latitude : null,
         longitude: typeof pass.longitude === 'number' ? pass.longitude : null,
         updatedAt: serverTimestamp(),

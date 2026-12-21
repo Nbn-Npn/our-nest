@@ -33,5 +33,6 @@ services/server/dist/
 services/server/node_modules/
 .env
 .env.local
+.firebase/
 .DS_Store
 Thumbs.db

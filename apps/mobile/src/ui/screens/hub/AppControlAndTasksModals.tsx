@@ -479,7 +479,7 @@ export const TasksModal: React.FC<
 > = ({ visible, circleId, tasks, memberNames, currentUserName = 'YOU', onClose }) => {
   const [title, setTitle] = useState('');
   const [dueTime, setDueTime] = useState('Today · 6:00 PM');
-  const [assignedTo, setAssignedTo] = useState(memberNames[0] || 'Maya');
+  const [assignedTo, setAssignedTo] = useState(memberNames[0] || currentUserName || 'All Family');
   const [priority, setPriority] = useState<'normal' | 'urgent'>('normal');
   const [rewardType, setRewardType] = useState<'none' | 'allowance' | 'screen_time'>('none');
   const [rewardAmount, setRewardAmount] = useState<number>(10);

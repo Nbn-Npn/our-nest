@@ -40,7 +40,7 @@ interface ChatMsg {
   time: string;
 }
 
-function parseTextLocally(text: string): ParsedSuggestion[] {
+function parseTextLocally(text: string, memberNames: string[] = []): ParsedSuggestion[] {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const suggestions: ParsedSuggestion[] = [];
 
@@ -66,7 +66,8 @@ function parseTextLocally(text: string): ParsedSuggestion[] {
 
     const timeMatch = line.match(/(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i);
     const dateMatch = line.match(/(\d{4}-\d{2}-\d{2})/);
-    const member = /maya/i.test(line) ? 'Maya' : /sam/i.test(line) ? 'Sam' : /sarah/i.test(line) ? 'Sarah' : 'All Family';
+    const matchedMember = memberNames.find((n) => n && line.toLowerCase().includes(n.toLowerCase()));
+    const member = matchedMember || 'All Family';
     if (timeMatch || dateMatch) {
       suggestions.push({
         target: 'calendar',
@@ -205,7 +206,7 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
           };
         }
       } catch {}
-      const parsed = parseTextLocally(question);
+      const parsed = parseTextLocally(question, [userProfile.name, ...members.map((m) => m.name)].filter(Boolean));
       if (parsed.length > 0) {
         return {
           text: `Found ${parsed.length} item${parsed.length === 1 ? '' : 's'} ready to add:\n${parsed.map((s) => `• ${s.summary}`).join('\n')}`,
