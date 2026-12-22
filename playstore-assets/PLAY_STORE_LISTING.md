@@ -96,12 +96,15 @@ Prepare these declarations in Play Console before production review:
 | Asset | Dimensions | Format | Max Size | Status |
 |---|---|---|---|---|
 | **App Icon** | `512 × 512 px` | 32-bit PNG (no alpha corner hacks) | 1 MB | Source available in app mipmaps / icon |
-| **Feature Graphic** | `1024 × 500 px` | PNG or JPEG (no alpha) | 15 MB | Design in Claude Design |
-| **Phone Screenshots** | `1080 × 1920 px` *(9:16)*, 2–8 images | PNG or JPEG | 8 MB each | Raw captures in `raw-screenshots/` + designed cards in Claude Design |
+| **Feature Graphic** | `1024 × 500 px` | PNG or JPEG (no alpha) | 15 MB | Ready: `designed/our-nest-feature-graphic-1024x500.png` |
+| **Phone Screenshots** | `1080 × 1920 px` *(9:16)*, 2–8 images | PNG or JPEG | 8 MB each | Ready: 8/8 designed cards in `designed/` |
 
-### Screenshot Storyboard (5 Showcase Cards)
-1. **Live Family Map & GPS** — *"See your whole Nest in real time"* (`01-map.png`)
-2. **Shared Family Hub & Tools** — *"Tasks, calendar, lists, budget & more"* (`02-nest-hub.png`)
-3. **Real-Time Safety Alerts** — *"Instant arrivals, driving & SOS updates"* (`03-alerts.png`)
-4. **Private Chat & VoIP Calls** — *"Message, voice notes & internet calls"* (`04-chat.png`)
-5. **Kids App Control & Driving** — *"Screen-time limits & driving insights"* (`05-tools.png`)
+### Screenshot Storyboard (8/8 Designed Play Store Cards)
+1. **Live Family Map & GPS** — *"Know Everyone's Safe — At a Glance"* (`designed/our-nest-01-live-map-1080x1920.png`, real `01-map.png`)
+2. **Shared Family Hub** — *"One Calm Hub for Family Life"* (`designed/our-nest-02-family-hub-1080x1920.png`, real `02-nest-hub.png`)
+3. **Permanent Safety Alerts** — *"Never Miss an Arrival or Alert"* (`designed/our-nest-03-safety-alerts-1080x1920.png`, real `03-alerts.png`)
+4. **SOS & Walk-Home Guard** — *"Walk Home Safely, Every Time"* (`designed/our-nest-04-walk-home-guard-1080x1920.png`, real `05-tools.png`)
+5. **Private Chat & Internet VoIP** — *"Message & Call Your Nest Free"* (`designed/our-nest-05-private-chat-voip-1080x1920.png`, real `04-chat.png`)
+6. **Kids App Control** — *"Healthy Screen Time, Made Simple"* (`designed/our-nest-06-kids-app-control-1080x1920.png`, UI mockup)
+7. **Driving Safety & Route History** — *"Safer Drives & Route History"* (`designed/our-nest-07-driving-safety-1080x1920.png`, UI mockup)
+8. **Privacy & Ghost Mode** — *"Private by Design. Built for Trust."* (`designed/our-nest-08-privacy-ghost-mode-1080x1920.png`, UI mockup)
