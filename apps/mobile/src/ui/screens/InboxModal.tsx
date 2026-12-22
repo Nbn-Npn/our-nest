@@ -713,7 +713,9 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
                       )}
                     </View>
 
-                    <Text style={styles.groupMetaText}>{members.length + 1} Circle Members · Active</Text>
+                    <Text style={styles.groupMetaText}>
+                      {members.length + 1} {members.length + 1 === 1 ? 'Nest Member' : 'Nest Members'} · Active
+                    </Text>
                   </View>
 
                   {chat.unreadCount > 0 && (
@@ -1053,7 +1055,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
             {currentChat.isGroup && (
               <View style={styles.settingsSection}>
                 <Text style={styles.settingsSectionTitle}>
-                  CIRCLE MEMBERS ({members.length + 1})
+                  NEST MEMBERS ({members.length + 1})
                 </Text>
 
                 <View style={styles.memberSettingCard}>

@@ -481,7 +481,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
             <View>
               <Text style={styles.featuredTitle}>People</Text>
               <Text style={[styles.featuredSub, { color: '#1E40AF' }]}>
-                {peopleMembers.length + 1} circle members
+                {peopleMembers.length + 1} {peopleMembers.length + 1 === 1 ? 'nest member' : 'nest members'}
               </Text>
             </View>
           </TouchableOpacity>
