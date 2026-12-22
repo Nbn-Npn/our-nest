@@ -1549,6 +1549,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     }).catch(() => {});
 
     // Re-ensure GPS tracking & background service are alive and finalize stale sessions on foreground
+    let bgResumeRetryTimer: ReturnType<typeof setTimeout> | null = null;
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         Location.getForegroundPermissionsAsync().then(({ status }) => {
@@ -1558,6 +1559,11 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
               LocationEngine.getInstance().startTracking().catch(() => {});
             }
             startBackgroundLocationUpdates().catch(() => {});
+            if (bgResumeRetryTimer) clearTimeout(bgResumeRetryTimer);
+            bgResumeRetryTimer = setTimeout(() => {
+              bgResumeRetryTimer = null;
+              startBackgroundLocationUpdates().catch(() => {});
+            }, 1500);
           }
         }).catch(() => {});
         TravelTrackingService.getInstance()
@@ -1704,6 +1710,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       crash.stop();
       tamper.stopTamperShield();
       appStateSub.remove();
+      if (bgResumeRetryTimer) clearTimeout(bgResumeRetryTimer);
       clearInterval(finalizeWatchdog);
       clearInterval(locationStatusInterval);
     };

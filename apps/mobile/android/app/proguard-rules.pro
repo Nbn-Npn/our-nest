@@ -36,3 +36,11 @@
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
+
+# Expo Location & TaskManager (reflective TaskConsumer instantiation)
+-keep class expo.modules.location.** { *; }
+-keep class expo.modules.taskManager.** { *; }
+-keep class expo.modules.taskmanager.** { *; }
+-keep class expo.modules.interfaces.taskManager.** { *; }
+-keep class org.unimodules.interfaces.taskManager.** { *; }
+-keep class com.guardiannet.app.blocker.** { *; }

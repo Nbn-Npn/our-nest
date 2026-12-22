@@ -16,7 +16,8 @@ import { CircleMember } from '../../types';
 import { TravelTrackingService, DayTimelineBundle } from '../../core/TravelTrackingService';
 import { RoutePlaybackModal } from './RoutePlaybackModal';
 import { MiniRouteMapPreview } from '../components/MiniRouteMapPreview';
-import { getMemberTravelHistory } from '../../data/travelHistory';
+import { TravelPoint } from '../../data/travelHistory';
+import { useGuardian } from '../../context/GuardianContext';
 
 interface TimelineHistoryModalProps {
   visible: boolean;
@@ -34,8 +35,14 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
   member,
   onClose,
 }) => {
-  const isMe = !member || member.user_id === 'user-me' || member.name === 'YOU';
-  const displayName = isMe ? 'YOU' : member?.name || 'Member';
+  const { deviceId, userProfile } = useGuardian();
+  const isMe =
+    !member ||
+    member.user_id === deviceId ||
+    member.user_id === 'user-me' ||
+    member.name === 'YOU' ||
+    (Boolean(userProfile.name) && member.name === userProfile.name);
+  const displayName = isMe ? (userProfile.name || 'YOU') : member?.name || 'Member';
   const [planDays, setPlanDays] = useState<15 | 30>(15);
 
   const timelineDays = useMemo(() => {
@@ -46,15 +53,49 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
   const [isPlaybackOpen, setIsPlaybackOpen] = useState(false);
   const currentBundle: DayTimelineBundle = timelineDays[selectedDayIndex] || timelineDays[0];
 
-  const dayPreviewPoints = useMemo(() => {
-    const hist = getMemberTravelHistory(
-      member?.user_id || 'user-me',
-      displayName,
-      member?.color || '#2F5FD0',
-      currentBundle.dateLabel === 'Today' ? 'Today' : 'Yesterday'
-    );
-    return hist.points.map((p) => ({ lat: p.lat, lng: p.lng }));
-  }, [member?.user_id, displayName, currentBundle.dateLabel]);
+  const dayPreviewPoints: TravelPoint[] = useMemo(() => {
+    const svc = TravelTrackingService.getInstance();
+    const logs = svc.getDayActivityLogs(displayName, selectedDayIndex, member?.name);
+    const collected: TravelPoint[] = [];
+    // Activity logs are newest-first; reverse so route preview plays chronologically
+    [...logs].reverse().forEach((log) => {
+      if (Array.isArray(log.points)) {
+        log.points.forEach((p) => {
+          if (typeof p.lat === 'number' && typeof p.lng === 'number') {
+            collected.push({
+              lat: p.lat,
+              lng: p.lng,
+              time: p.time || '',
+              speed: p.speed,
+            });
+          }
+        });
+      }
+    });
+    if (collected.length >= 2) return collected;
+
+    if (isMe && selectedDayIndex === 0) {
+      const ongoing = svc.getOngoingActivity();
+      if (ongoing && Array.isArray(ongoing.points) && ongoing.points.length >= 2) {
+        return ongoing.points.map((p) => ({
+          lat: p.lat,
+          lng: p.lng,
+          time: p.time || '',
+          speed: p.speed,
+        }));
+      }
+      const crumbs = svc.getTodayBreadcrumbs();
+      if (crumbs.length >= 2) {
+        return crumbs.map((c) => ({
+          lat: c.lat,
+          lng: c.lng,
+          time: c.time || '',
+          speed: `${c.speedMph} mph`,
+        }));
+      }
+    }
+    return [];
+  }, [displayName, selectedDayIndex, member?.name, isMe, visible]);
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
@@ -236,23 +277,26 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
               })
             )}
 
-            {/* Clean Mini Map Preview with Top-Right Play Button (No extra text overlays) */}
-            <View style={{ marginTop: 14 }}>
-              <MiniRouteMapPreview
-                points={dayPreviewPoints}
-                color={member?.color || '#2F5FD0'}
-                height={132}
-                onPlay={() => setIsPlaybackOpen(true)}
-              />
-            </View>
+            {/* Real Route Map Preview — shown only when real GPS points were recorded for this day */}
+            {dayPreviewPoints.length >= 2 && (
+              <View style={{ marginTop: 14 }}>
+                <MiniRouteMapPreview
+                  points={dayPreviewPoints}
+                  color={member?.color || '#2F5FD0'}
+                  height={132}
+                  onPlay={() => setIsPlaybackOpen(true)}
+                />
+              </View>
+            )}
           </View>
         </ScrollView>
 
-        {/* Route Playback Modal when tapping map preview */}
-        {isPlaybackOpen && (
+        {/* Route Playback Modal when tapping real route preview */}
+        {isPlaybackOpen && dayPreviewPoints.length >= 2 && (
           <RoutePlaybackModal
             visible={isPlaybackOpen}
             member={member}
+            customPoints={dayPreviewPoints}
             timeRange={currentBundle.dateLabel === 'Today' ? 'Today' : currentBundle.dateKey}
             onClose={() => setIsPlaybackOpen(false)}
           />

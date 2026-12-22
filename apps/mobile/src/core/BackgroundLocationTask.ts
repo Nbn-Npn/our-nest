@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import * as TaskManager from 'expo-task-manager';
 import * as Location from 'expo-location';
 import * as Battery from 'expo-battery';
@@ -148,9 +149,12 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) =>
 });
 
 let isStartingBg = false;
+let lastBgStartAttemptMs = 0;
 
 export async function startBackgroundLocationUpdates(): Promise<boolean> {
-  if (isStartingBg) return false;
+  if (AppState.currentState !== 'active') return false;
+  if (isStartingBg || Date.now() - lastBgStartAttemptMs < 2500) return false;
+  lastBgStartAttemptMs = Date.now();
   isStartingBg = true;
   try {
     const fg = await Location.getForegroundPermissionsAsync();

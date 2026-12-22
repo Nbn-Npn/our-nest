@@ -72,10 +72,10 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
   const { userProfile } = useGuardian();
 
   const isMe = member.user_id === 'user-me' || member.user_id === userProfile.phone || member.name === 'YOU' || member.name === userProfile.name;
-  const realName = isMe ? (userProfile.name || 'Sarah') : member.name;
+  const realName = isMe ? (userProfile.name || 'Member') : member.name;
   const avatarUrl = isMe ? (userProfile.avatar_url || member.avatar_url) : member.avatar_url;
   const avatarColor = isMe ? (userProfile.avatarColor || member.color || '#7A4CC2') : (member.color || '#2F5FD0');
-  const initial = isMe ? (userProfile.initial || userProfile.name?.charAt(0).toUpperCase() || 'S') : (member.avatar_initial || member.name?.charAt(0).toUpperCase() || 'M');
+  const initial = isMe ? (userProfile.initial || userProfile.name?.charAt(0).toUpperCase() || 'M') : (member.avatar_initial || member.name?.charAt(0).toUpperCase() || 'M');
 
   const [resolvedAvatar, setResolvedAvatar] = useState<string | null>(null);
 
@@ -441,6 +441,34 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
 </body>
 </html>
   `;
+
+  if (points.length < 2) {
+    return (
+      <Modal
+        visible={visible}
+        animationType="slide"
+        transparent={false}
+        statusBarTranslucent={true}
+        onRequestClose={onClose}
+      >
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <View style={{ flex: 1, backgroundColor: '#F8FAFC', justifyContent: 'center', alignItems: 'center', padding: 28 }}>
+          <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 20, color: '#17203A', marginBottom: 8, textAlign: 'center' }}>
+            No Route Recorded Yet
+          </Text>
+          <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 14, color: '#64748B', textAlign: 'center', marginBottom: 24 }}>
+            There aren&apos;t enough GPS points to play back a route for {realName} in this time window.
+          </Text>
+          <TouchableOpacity
+            onPress={onClose}
+            style={{ backgroundColor: '#2F5FD0', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 14 }}
+          >
+            <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 14.5, color: '#FFFFFF' }}>Go Back</Text>
+          </TouchableOpacity>
+        </View>
+      </Modal>
+    );
+  }
 
   return (
     <Modal
