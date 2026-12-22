@@ -1,0 +1,200 @@
+import * as TaskManager from 'expo-task-manager';
+import * as Location from 'expo-location';
+import * as Battery from 'expo-battery';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { DeviceLocationPing, MotionState } from '../types';
+import { LocationEngine, computeEffectiveSpeedMps } from './LocationEngine';
+import { TravelTrackingService } from './TravelTrackingService';
+import { FirebaseService } from './firebase';
+
+export const BACKGROUND_LOCATION_TASK = 'OUR_NEST_BACKGROUND_LOCATION_TASK';
+export const BG_TRACKING_CTX_KEY = '@ournest_bg_tracking_ctx';
+
+export interface BackgroundTrackingContext {
+  userId: string;
+  circleId: string;
+  userName: string;
+  role?: string;
+  avatarColor?: string;
+  avatarUrl?: string;
+}
+
+export async function saveBackgroundTrackingContext(ctx: BackgroundTrackingContext): Promise<void> {
+  if (!ctx.userId || !ctx.circleId) return;
+  try {
+    await AsyncStorage.setItem(BG_TRACKING_CTX_KEY, JSON.stringify(ctx));
+  } catch {}
+}
+
+export async function loadBackgroundTrackingContext(): Promise<BackgroundTrackingContext | null> {
+  try {
+    const raw = await AsyncStorage.getItem(BG_TRACKING_CTX_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.userId && parsed?.circleId) {
+      return parsed as BackgroundTrackingContext;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearBackgroundTrackingContext(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(BG_TRACKING_CTX_KEY);
+  } catch {}
+}
+
+// Register top-level background task immediately so headless Android wakes can invoke it
+TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) => {
+  if (error) {
+    console.warn('[BackgroundLocationTask] Task error:', error?.message || error);
+    return;
+  }
+
+  const locations: Location.LocationObject[] = Array.isArray(data?.locations) ? data.locations : [];
+  if (locations.length === 0) return;
+
+  const sorted = [...locations].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+  const locEngine = LocationEngine.getInstance();
+
+  if (locEngine.hasForegroundListener()) {
+    for (const loc of sorted) {
+      await locEngine.ingestExternalLocation(loc).catch(() => {});
+    }
+    return;
+  }
+
+  // Headless / background execution when React UI listener is detached
+  const ctx = await loadBackgroundTrackingContext();
+  if (!ctx) return;
+
+  const travelService = TravelTrackingService.getInstance();
+  await travelService.ensureLoaded();
+
+  let batteryPct = 100;
+  try {
+    const b = await Battery.getBatteryLevelAsync();
+    if (b >= 0) batteryPct = Math.max(1, Math.min(100, Math.round(b * 100)));
+  } catch {}
+
+  const crumbs = travelService.getTodayBreadcrumbs();
+  const lastCrumb = crumbs.length > 0 ? crumbs[crumbs.length - 1] : null;
+  let prevLat = lastCrumb?.lat ?? 0;
+  let prevLng = lastCrumb?.lng ?? 0;
+  let prevTimeMs = lastCrumb?.timestamp ?? 0;
+
+  let newestPing: DeviceLocationPing | null = null;
+  for (const loc of sorted) {
+    const lat = loc.coords.latitude;
+    const lng = loc.coords.longitude;
+    const ts = loc.timestamp || Date.now();
+    const accuracy = loc.coords.accuracy ?? 15;
+    const rawSpeed = Number(loc.coords.speed);
+    const speedMps = computeEffectiveSpeedMps(
+      rawSpeed,
+      prevLat,
+      prevLng,
+      prevTimeMs,
+      lat,
+      lng,
+      ts,
+      accuracy
+    );
+    const heading = Math.max(0, Number(loc.coords.heading) || 0);
+    const motionState =
+      speedMps >= 3.3
+        ? MotionState.DRIVING
+        : speedMps >= 0.8
+        ? MotionState.WALKING
+        : MotionState.STATIONARY;
+
+    const ping: DeviceLocationPing = {
+      device_id: ctx.userId,
+      circle_id: ctx.circleId,
+      timestamp_epoch_ms: ts,
+      latitude: lat,
+      longitude: lng,
+      altitude_meters: loc.coords.altitude || 0,
+      horizontal_accuracy_meters: accuracy,
+      speed_mps: speedMps,
+      heading_degrees: heading,
+      battery_percentage: batteryPct,
+      motion_state: motionState,
+      h3_res10_index: locEngine.computeH3Res10(lat, lng),
+    };
+
+    prevLat = lat;
+    prevLng = lng;
+    prevTimeMs = ts;
+    newestPing = ping;
+
+    await travelService.handleLocationPing(ping, ctx.userId, ctx.circleId, ctx.userName).catch(() => {});
+  }
+
+  if (newestPing) {
+    await AsyncStorage.setItem('@safefamily_last_gps_ping', JSON.stringify(newestPing)).catch(() => {});
+    await FirebaseService.publishLocation(
+      ctx.circleId,
+      ctx.userId,
+      newestPing,
+      ctx.userName,
+      ctx.role || 'Member',
+      ctx.avatarUrl,
+      ctx.avatarColor
+    ).catch(() => {});
+  }
+});
+
+let isStartingBg = false;
+
+export async function startBackgroundLocationUpdates(): Promise<boolean> {
+  if (isStartingBg) return false;
+  isStartingBg = true;
+  try {
+    const fg = await Location.getForegroundPermissionsAsync();
+    if (fg.status !== 'granted') return false;
+
+    const bg = await Location.getBackgroundPermissionsAsync();
+    if (bg.status !== 'granted') return false;
+
+    const alreadyStarted = await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(
+      () => false
+    );
+    if (alreadyStarted) return true;
+
+    await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
+      accuracy: Location.Accuracy.High,
+      timeInterval: 8000,
+      distanceInterval: 10,
+      deferredUpdatesInterval: 10000,
+      deferredUpdatesDistance: 15,
+      pausesUpdatesAutomatically: false,
+      showsBackgroundLocationIndicator: true,
+      foregroundService: {
+        notificationTitle: 'OUR NEST · Live Safety Tracking',
+        notificationBody: 'Recording location, routes & driving safety',
+        notificationColor: '#2F5FD0',
+        killServiceOnDestroy: false,
+      },
+    });
+    return true;
+  } catch (err: any) {
+    console.warn('[BackgroundLocationTask] Failed to start updates:', err?.message || err);
+    return false;
+  } finally {
+    isStartingBg = false;
+  }
+}
+
+export async function stopBackgroundLocationUpdates(): Promise<void> {
+  try {
+    const started = await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(
+      () => false
+    );
+    if (started) {
+      await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
+    }
+  } catch {}
+}

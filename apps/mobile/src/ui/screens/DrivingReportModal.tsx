@@ -14,6 +14,7 @@ import Svg, { Path, Circle, Rect, Line } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { CircleMember } from '../../types';
 import { TravelTrackingService } from '../../core/TravelTrackingService';
+import { useGuardian } from '../../context/GuardianContext';
 
 interface DrivingReportModalProps {
   visible: boolean;
@@ -22,15 +23,7 @@ interface DrivingReportModalProps {
   onClose: () => void;
 }
 
-const WEEK_SCORES = [
-  { day: 'Sun', score: 95, trips: 1, miles: 4.2, speed: 28 },
-  { day: 'Mon', score: 98, trips: 2, miles: 8.5, speed: 32 },
-  { day: 'Tue', score: 91, trips: 1, miles: 3.1, speed: 26 },
-  { day: 'Wed', score: 96, trips: 2, miles: 6.4, speed: 35 },
-  { day: 'Thu', score: 89, trips: 3, miles: 11.2, speed: 42 },
-  { day: 'Fri', score: 94, trips: 2, miles: 7.8, speed: 38 },
-  { day: 'Sat', score: 97, trips: 1, miles: 5.0, speed: 30 },
-];
+const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export const DrivingReportModal: React.FC<DrivingReportModalProps> = (props) => {
   if (!props.visible) return null;
@@ -43,11 +36,17 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
   trips: externalTrips = [],
   onClose,
 }) => {
-  const isMe = !member || member.user_id === 'user-me' || member.name === 'YOU';
-  const displayName = isMe ? 'YOU' : member?.name || 'Member';
+  const { deviceId, userProfile } = useGuardian();
+  const isMe =
+    !member ||
+    member.user_id === deviceId ||
+    member.user_id === 'user-me' ||
+    member.name === 'YOU' ||
+    (Boolean(userProfile.name) && member.name === userProfile.name);
+  const displayName = isMe ? (userProfile.name || 'YOU') : member?.name || 'Member';
 
   const [timeFilter, setTimeFilter] = useState<'Weekly' | 'Daily'>('Weekly');
-  const [selectedDay, setSelectedDay] = useState<number>(4); // Default Thursday/latest
+  const [selectedDay, setSelectedDay] = useState<number>(new Date().getDay());
 
   const localTrips = isMe ? TravelTrackingService.getInstance().getAllTrips() : [];
   const completedTrips = [...externalTrips, ...localTrips].reduce((acc: any[], t: any) => {
@@ -68,36 +67,88 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
   const totalRecordedBraking = completedTrips.reduce((acc, t) => acc + (t.hardBraking || 0), 0);
   const totalRecordedAccel = completedTrips.reduce((acc, t) => acc + (t.rapidAccel || 0), 0);
   const topRecordedSpeed = completedTrips.reduce(
-    (max, t) => Math.max(max, t.topSpeedMph || 0),
+    (max, t) => Math.max(max, t.topSpeedMph || (t.topSpeedKmh ? Math.round(t.topSpeedKmh * 0.621371) : 0)),
     0
   );
 
-  const displayDistance = hasTrips ? `${totalRecordedMiles.toFixed(1)} mi` : '46.2 mi';
-  const displayTrips = hasTrips ? `${totalRecordedTrips}` : '12';
+  const displayDistance = hasTrips ? `${totalRecordedMiles.toFixed(1)} mi` : '0.0 mi';
+  const displayTrips = `${totalRecordedTrips}`;
   const displayTime = hasTrips
     ? `${Math.floor(totalRecordedTimeMin / 60)}h ${totalRecordedTimeMin % 60}m`
-    : '2h 18m';
-  const displayTopSpeed = hasTrips && topRecordedSpeed > 0 ? `${topRecordedSpeed} mph` : '42 mph';
+    : '0m';
+  const displayTopSpeed = hasTrips && topRecordedSpeed > 0 ? `${topRecordedSpeed} mph` : '--';
 
-  // Average safety score & dynamic pillars from real trips when available
+  // Average safety score & dynamic pillars from real trips only
   const avgSafetyScore = hasTrips
     ? Math.round(completedTrips.reduce((acc, t) => acc + (t.safetyScore || 90), 0) / completedTrips.length)
-    : 94;
+    : 0;
 
   const smoothnessPct = hasTrips
     ? Math.max(40, Math.min(100, 100 - totalRecordedAccel * 4 - totalRecordedBraking * 4))
-    : 96;
+    : 0;
   const noPhonePct = hasTrips
     ? Math.max(40, Math.min(100, 100 - totalRecordedPhone * 8))
-    : 100;
+    : 0;
   const speedDisciplinePct = hasTrips
     ? Math.max(40, Math.min(100, topRecordedSpeed > 65 ? 82 : topRecordedSpeed > 55 ? 90 : 97))
-    : 92;
+    : 0;
   const safeBrakingPct = hasTrips
     ? Math.max(40, Math.min(100, 100 - totalRecordedBraking * 6))
-    : 95;
+    : 0;
 
-  const selectedDayData = WEEK_SCORES[selectedDay] || WEEK_SCORES[4];
+  // Build real 7-day breakdown from recorded trips
+  const now = new Date();
+  const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay(), 0, 0, 0).getTime();
+  const weekScores = DAY_LABELS.map((day, idx) => {
+    const start = weekStart + idx * 86400000;
+    const end = start + 86400000;
+    const dayTrips = completedTrips.filter((t) => {
+      const ts = t.createdAt?.toMillis
+        ? t.createdAt.toMillis()
+        : new Date(t.createdAt || t.startTime || 0).getTime();
+      return ts >= start && ts < end;
+    });
+    const score =
+      dayTrips.length > 0
+        ? Math.round(dayTrips.reduce((a, t) => a + (t.safetyScore || 90), 0) / dayTrips.length)
+        : 0;
+    const miles = Number(
+      dayTrips
+        .reduce((a, t) => a + (t.distanceMiles || (t.distanceKm ? t.distanceKm * 0.621371 : 0) || 0), 0)
+        .toFixed(1)
+    );
+    const speed = dayTrips.reduce(
+      (m, t) => Math.max(m, t.topSpeedMph || (t.topSpeedKmh ? Math.round(t.topSpeedKmh * 0.621371) : 0)),
+      0
+    );
+    return { day, score, trips: dayTrips.length, miles, speed };
+  });
+
+  // Compute real speed distribution from recorded trip routePoints (if any)
+  let cityCount = 0;
+  let arterialCount = 0;
+  let highwayCount = 0;
+  completedTrips.forEach((t) => {
+    if (Array.isArray(t.routePoints)) {
+      t.routePoints.forEach((pt: any) => {
+        const mph = Number(pt?.speedMph || 0);
+        if (mph < 25) cityCount += 1;
+        else if (mph < 45) arterialCount += 1;
+        else highwayCount += 1;
+      });
+    } else if (t.avgSpeedMph || t.avgSpeedKmh) {
+      const mph = t.avgSpeedMph || Math.round(t.avgSpeedKmh * 0.621371);
+      if (mph < 25) cityCount += 1;
+      else if (mph < 45) arterialCount += 1;
+      else highwayCount += 1;
+    }
+  });
+  const totalSpeedPts = cityCount + arterialCount + highwayCount;
+  const cityPct = totalSpeedPts > 0 ? Math.round((cityCount / totalSpeedPts) * 100) : 0;
+  const arterialPct = totalSpeedPts > 0 ? Math.round((arterialCount / totalSpeedPts) * 100) : 0;
+  const highwayPct = totalSpeedPts > 0 ? Math.max(0, 100 - cityPct - arterialPct) : 0;
+
+  const selectedDayData = weekScores[selectedDay] || weekScores[new Date().getDay()];
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
@@ -188,7 +239,7 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
                   />
                 </Svg>
                 <View style={styles.circleGaugeCenter}>
-                  <Text style={styles.circleScoreVal}>{avgSafetyScore}</Text>
+                  <Text style={styles.circleScoreVal}>{hasTrips ? avgSafetyScore : '--'}</Text>
                   <Text style={styles.circleScoreMax}>/ 100</Text>
                 </View>
               </View>
@@ -196,12 +247,24 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
               {/* Title & Rank */}
               <View style={styles.heroTextCol}>
                 <View style={styles.rankPill}>
-                  <Text style={styles.rankPillEmoji}>🏆</Text>
-                  <Text style={styles.rankPillText}>Elite Safe Driver</Text>
+                  <Text style={styles.rankPillEmoji}>{hasTrips ? '🏆' : '🧭'}</Text>
+                  <Text style={styles.rankPillText}>
+                    {!hasTrips
+                      ? 'Waiting for Drives'
+                      : avgSafetyScore >= 90
+                      ? 'Elite Safe Driver'
+                      : avgSafetyScore >= 80
+                      ? 'Safe Driver'
+                      : 'Needs Attention'}
+                  </Text>
                 </View>
-                <Text style={styles.heroTitle}>Top 5% in Family</Text>
+                <Text style={styles.heroTitle}>
+                  {hasTrips ? `${totalRecordedTrips} Recorded Drive${totalRecordedTrips === 1 ? '' : 's'}` : 'No Drives Recorded Yet'}
+                </Text>
                 <Text style={styles.heroDesc}>
-                  Excellent highway lane keeping and gentle acceleration across {hasTrips ? totalRecordedTrips : 12} drives.
+                  {hasTrips
+                    ? `Live analytics computed from ${totalRecordedTrips} completed drive${totalRecordedTrips === 1 ? '' : 's'}.`
+                    : 'Keep Location set to Always Allow. Drives start automatically once moving above 12 km/h.'}
                 </Text>
               </View>
             </View>
@@ -210,7 +273,9 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
             <View style={styles.ecoStrip}>
               <Text style={{ fontSize: 16 }}>🌿</Text>
               <Text style={styles.ecoStripText}>
-                Eco Rating: <Text style={{ fontFamily: 'Nunito-Bold', color: '#059669' }}>+15% Fuel Saved</Text> via smooth acceleration
+                {hasTrips
+                  ? `Average safety score: ${avgSafetyScore}/100 across ${totalRecordedMiles.toFixed(1)} mi.`
+                  : 'Driving insights update automatically after your first recorded trip.'}
               </Text>
             </View>
           </View>
@@ -279,16 +344,23 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
                 <Text style={styles.chartSub}>Tap any bar to inspect daily telematics</Text>
               </View>
               <View style={styles.avgBadge}>
-                <Text style={styles.avgBadgeText}>Avg: {avgSafetyScore}</Text>
+                <Text style={styles.avgBadgeText}>Avg: {hasTrips ? avgSafetyScore : '--'}</Text>
               </View>
             </View>
 
             {/* Bar columns */}
             <View style={styles.barsContainer}>
-              {WEEK_SCORES.map((item, idx) => {
+              {weekScores.map((item, idx) => {
                 const isSelected = idx === selectedDay;
-                const barH = Math.max(30, (item.score / 100) * 110);
-                const barColor = item.score >= 95 ? '#10B981' : item.score >= 90 ? '#2563EB' : '#F59E0B';
+                const barH = item.trips > 0 ? Math.max(24, (item.score / 100) * 110) : 10;
+                const barColor =
+                  item.trips === 0
+                    ? '#CBD5E1'
+                    : item.score >= 95
+                    ? '#10B981'
+                    : item.score >= 90
+                    ? '#2563EB'
+                    : '#F59E0B';
 
                 return (
                   <TouchableOpacity
@@ -301,7 +373,7 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
                     activeOpacity={0.8}
                   >
                     <Text style={[styles.barScoreLabel, isSelected && { color: '#2563EB', fontWeight: '800' }]}>
-                      {item.score}
+                      {item.trips > 0 ? item.score : '—'}
                     </Text>
                     <View style={styles.barTrack}>
                       <View
@@ -343,24 +415,30 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
 
             {/* Segmented bar */}
             <View style={styles.speedSpectrumBar}>
-              <View style={[styles.spectrumSegment, { flex: 55, backgroundColor: '#10B981' }]} />
-              <View style={[styles.spectrumSegment, { flex: 35, backgroundColor: '#2563EB' }]} />
-              <View style={[styles.spectrumSegment, { flex: 10, backgroundColor: '#F59E0B' }]} />
+              {totalSpeedPts > 0 ? (
+                <>
+                  {cityPct > 0 && <View style={[styles.spectrumSegment, { flex: cityPct, backgroundColor: '#10B981' }]} />}
+                  {arterialPct > 0 && <View style={[styles.spectrumSegment, { flex: arterialPct, backgroundColor: '#2563EB' }]} />}
+                  {highwayPct > 0 && <View style={[styles.spectrumSegment, { flex: highwayPct, backgroundColor: '#F59E0B' }]} />}
+                </>
+              ) : (
+                <View style={[styles.spectrumSegment, { flex: 1, backgroundColor: '#E2E8F0' }]} />
+              )}
             </View>
 
             {/* Legend with percentages */}
             <View style={styles.spectrumLegendRow}>
               <View style={styles.spectrumLegendItem}>
                 <View style={[styles.legendDot, { backgroundColor: '#10B981' }]} />
-                <Text style={styles.legendLbl}>City (0-25 mph): <Text style={{ fontWeight: '700' }}>55%</Text></Text>
+                <Text style={styles.legendLbl}>City (0-25 mph): <Text style={{ fontWeight: '700' }}>{cityPct}%</Text></Text>
               </View>
               <View style={styles.spectrumLegendItem}>
                 <View style={[styles.legendDot, { backgroundColor: '#2563EB' }]} />
-                <Text style={styles.legendLbl}>Arterial (25-45 mph): <Text style={{ fontWeight: '700' }}>35%</Text></Text>
+                <Text style={styles.legendLbl}>Arterial (25-45 mph): <Text style={{ fontWeight: '700' }}>{arterialPct}%</Text></Text>
               </View>
               <View style={styles.spectrumLegendItem}>
                 <View style={[styles.legendDot, { backgroundColor: '#F59E0B' }]} />
-                <Text style={styles.legendLbl}>Highway (45+ mph): <Text style={{ fontWeight: '700' }}>10%</Text></Text>
+                <Text style={styles.legendLbl}>Highway (45+ mph): <Text style={{ fontWeight: '700' }}>{highwayPct}%</Text></Text>
               </View>
             </View>
           </View>
@@ -402,21 +480,27 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
             <View style={styles.tipRow}>
               <Text style={styles.tipCheck}>✓</Text>
               <Text style={styles.tipText}>
-                Consistent adherence to 35 mph speed limits along Lekhnath and Pokhara highways.
+                {hasTrips
+                  ? `Recorded ${totalRecordedTrips} drive${totalRecordedTrips === 1 ? '' : 's'} totaling ${totalRecordedMiles.toFixed(1)} mi with peak speed ${displayTopSpeed}.`
+                  : 'Ensure Android Background Location is set to "Allow all the time" and battery optimization is disabled for OUR NEST.'}
               </Text>
             </View>
 
             <View style={styles.tipRow}>
               <Text style={styles.tipCheck}>✓</Text>
               <Text style={styles.tipText}>
-                No high-speed deceleration events registered in active school zones.
+                {hasTrips
+                  ? `${totalRecordedBraking} hard braking event${totalRecordedBraking === 1 ? '' : 's'} and ${totalRecordedAccel} rapid acceleration event${totalRecordedAccel === 1 ? '' : 's'} detected.`
+                  : 'Background foreground service keeps GPS routes active even when your screen is locked.'}
               </Text>
             </View>
 
             <View style={styles.tipRow}>
               <Text style={styles.tipCheck}>✓</Text>
               <Text style={styles.tipText}>
-                Safe following distance maintained in 98% of urban driving segments.
+                {hasTrips
+                  ? `Phone usage while driving: ${totalRecordedPhone} min across recorded trips.`
+                  : 'Parked trips automatically finalize and appear in both Activity Routes and Driving Summary.'}
               </Text>
             </View>
           </View>

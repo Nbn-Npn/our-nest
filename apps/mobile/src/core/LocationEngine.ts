@@ -1,11 +1,65 @@
 import * as Location from 'expo-location';
 import * as Battery from 'expo-battery';
 import { DeviceLocationPing, MotionState } from '../types';
+import { startBackgroundLocationUpdates } from './BackgroundLocationTask';
 
 export interface LocationSamplingConfig {
   timeIntervalMs: number;
   distanceIntervalMeters: number;
   accuracy: Location.Accuracy;
+}
+
+export function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371e3;
+  const phi1 = (lat1 * Math.PI) / 180;
+  const phi2 = (lat2 * Math.PI) / 180;
+  const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
+  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
+    Math.cos(phi1) * Math.cos(phi2) * Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+/**
+ * Computes reliable speed in m/s.
+ * Android fused location fixes frequently report speed = 0 or -1; derive speed
+ * from coordinate displacement whenever raw GPS speed is missing/near-zero.
+ */
+export function computeEffectiveSpeedMps(
+  rawSpeed: number,
+  prevLat: number,
+  prevLng: number,
+  prevTimeMs: number,
+  lat: number,
+  lng: number,
+  timeMs: number,
+  accuracy: number = 15
+): number {
+  const sanitizedRaw = Number.isFinite(rawSpeed) && rawSpeed > 0 ? rawSpeed : 0;
+  if (sanitizedRaw > 0.2) {
+    return Math.min(sanitizedRaw, 80);
+  }
+  if (
+    prevTimeMs > 0 &&
+    (prevLat !== 0 || prevLng !== 0) &&
+    Number.isFinite(accuracy) &&
+    accuracy <= 65
+  ) {
+    const dtSec = (timeMs - prevTimeMs) / 1000;
+    if (dtSec >= 1 && dtSec <= 120) {
+      const dist = haversineMeters(prevLat, prevLng, lat, lng);
+      // Filter out jitter smaller than half the accuracy floor
+      if (dist >= Math.max(4, Math.min(12, accuracy * 0.35))) {
+        const derived = dist / dtSec;
+        if (derived > 0.2 && derived <= 65) {
+          return derived;
+        }
+      }
+    }
+  }
+  return 0;
 }
 
 export class LocationEngine {
@@ -18,6 +72,12 @@ export class LocationEngine {
   private lastLatitude: number = 37.7749;
   private lastLongitude: number = -122.4194;
   private lastBatteryPct: number = 100;
+  private prevFixLat: number = 0;
+  private prevFixLng: number = 0;
+  private prevFixTimeMs: number = 0;
+  private lastProcessedTimeMs: number = 0;
+  private lastProcessedLat: number = 0;
+  private lastProcessedLng: number = 0;
 
   private constructor() {}
 
@@ -49,6 +109,10 @@ export class LocationEngine {
     } catch {}
   }
 
+  public hasForegroundListener(): boolean {
+    return this.onLocationCallback !== null;
+  }
+
   /**
    * 4.1 Adaptive Location Sampling Matrix
    * Switches sampling protocol based on hardware motion state to achieve <3% battery / 24h
@@ -56,7 +120,6 @@ export class LocationEngine {
   public getSamplingConfigForState(state: MotionState): LocationSamplingConfig {
     switch (state) {
       case MotionState.DRIVING:
-        // High-frequency GPS ping every 1.5s with navigation accuracy for driving telematics
         return {
           timeIntervalMs: 1500,
           distanceIntervalMeters: 2,
@@ -64,7 +127,6 @@ export class LocationEngine {
         };
 
       case MotionState.WALKING:
-        // Balanced-high walking ping every 5s
         return {
           timeIntervalMs: 5000,
           distanceIntervalMeters: 8,
@@ -73,7 +135,6 @@ export class LocationEngine {
 
       case MotionState.STATIONARY:
       default:
-        // Battery-friendly stationary ping every 10s / 5m so real movement reflects promptly
         return {
           timeIntervalMs: 10000,
           distanceIntervalMeters: 5,
@@ -100,11 +161,6 @@ export class LocationEngine {
       throw new Error('Foreground location permission denied');
     }
 
-    // Request background permission non-blockingly so foreground tracking always starts
-    Location.requestBackgroundPermissionsAsync().catch(() => {
-      console.warn('[LocationEngine] Background location permission request completed');
-    });
-
     // 1. Instant 0ms cached position fix (within 5 min)
     try {
       const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 300000 });
@@ -113,11 +169,35 @@ export class LocationEngine {
       }
     } catch {}
 
-    // 2. Start continuous watcher IMMEDIATELY so a slow indoor satellite lock never blocks tracking
+    // 2. Start continuous foreground watcher IMMEDIATELY
     await this.restartLocationSampling();
 
-    // 3. Timeout-guarded (6s) balanced live GPS fix in parallel for snappy indoor/outdoor lock
+    // 3. Start true Android Foreground Service background location updates (if granted)
+    startBackgroundLocationUpdates().catch(() => {});
+
+    // 4. Request background permission non-blockingly and start service once granted
+    Location.getBackgroundPermissionsAsync()
+      .then((res) => {
+        if (res.status === 'granted') {
+          startBackgroundLocationUpdates().catch(() => {});
+        } else {
+          Location.requestBackgroundPermissionsAsync()
+            .then((req) => {
+              if (req.status === 'granted') {
+                startBackgroundLocationUpdates().catch(() => {});
+              }
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    // 5. Timeout-guarded (6s) balanced live GPS fix in parallel for snappy lock
     this.fetchQuickFix(6000).catch(() => {});
+  }
+
+  public async ingestExternalLocation(loc: Location.LocationObject): Promise<DeviceLocationPing | null> {
+    return await this.handleLocationUpdate(loc);
   }
 
   private async fetchQuickFix(timeoutMs: number): Promise<Location.LocationObject | null> {
@@ -176,7 +256,24 @@ export class LocationEngine {
     }
   }
 
-  private async handleLocationUpdate(loc: Location.LocationObject): Promise<DeviceLocationPing> {
+  private async handleLocationUpdate(loc: Location.LocationObject): Promise<DeviceLocationPing | null> {
+    const lat = loc.coords.latitude;
+    const lng = loc.coords.longitude;
+    const ts = loc.timestamp || Date.now();
+    const accuracy = loc.coords.accuracy || 10;
+
+    // Deduplicate identical fixes fired simultaneously by foreground watcher and background service
+    if (this.lastProcessedTimeMs > 0) {
+      const dtMs = Math.abs(ts - this.lastProcessedTimeMs);
+      const distM = haversineMeters(this.lastProcessedLat, this.lastProcessedLng, lat, lng);
+      if (dtMs < 500 && distM < 2) {
+        return null;
+      }
+    }
+    this.lastProcessedTimeMs = ts;
+    this.lastProcessedLat = lat;
+    this.lastProcessedLng = lng;
+
     let batteryLevel = this.lastBatteryPct;
     try {
       const b = await Battery.getBatteryLevelAsync();
@@ -188,28 +285,42 @@ export class LocationEngine {
       // Keep cached
     }
 
-    this.lastLatitude = loc.coords.latitude;
-    this.lastLongitude = loc.coords.longitude;
+    this.lastLatitude = lat;
+    this.lastLongitude = lng;
 
-    // Android returns -1 when speed or heading are unavailable
-    const speed = Math.max(0, Number(loc.coords.speed) || 0);
+    // Derive speed from displacement whenever Android reports 0 / -1
+    const speed = computeEffectiveSpeedMps(
+      Number(loc.coords.speed),
+      this.prevFixLat,
+      this.prevFixLng,
+      this.prevFixTimeMs,
+      lat,
+      lng,
+      ts,
+      accuracy
+    );
     const heading = Math.max(0, Number(loc.coords.heading) || 0);
-    if (speed > 3.8 && this.currentMotionState !== MotionState.DRIVING) {
+
+    this.prevFixLat = lat;
+    this.prevFixLng = lng;
+    this.prevFixTimeMs = ts;
+
+    if (speed >= 3.3 && this.currentMotionState !== MotionState.DRIVING) {
       this.currentMotionState = MotionState.DRIVING;
-    } else if (speed > 0.8 && speed <= 3.8 && this.currentMotionState === MotionState.STATIONARY) {
+    } else if (speed > 0.8 && speed < 3.3 && this.currentMotionState === MotionState.STATIONARY) {
       this.currentMotionState = MotionState.WALKING;
     }
 
-    const h3Cell = this.computeH3Res10(loc.coords.latitude, loc.coords.longitude);
+    const h3Cell = this.computeH3Res10(lat, lng);
 
     const ping: DeviceLocationPing = {
       device_id: this.deviceId,
       circle_id: this.circleId,
-      timestamp_epoch_ms: loc.timestamp || Date.now(),
-      latitude: loc.coords.latitude,
-      longitude: loc.coords.longitude,
+      timestamp_epoch_ms: ts,
+      latitude: lat,
+      longitude: lng,
       altitude_meters: loc.coords.altitude || 0,
-      horizontal_accuracy_meters: loc.coords.accuracy || 10,
+      horizontal_accuracy_meters: accuracy,
       speed_mps: speed,
       heading_degrees: heading,
       battery_percentage: batteryLevel,

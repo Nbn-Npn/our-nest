@@ -242,10 +242,21 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   const [activityTick, setActivityTick] = useState(0);
   useEffect(() => {
     if (!visible) return;
+    TravelTrackingService.getInstance()
+      .ensureLoaded()
+      .then(() =>
+        TravelTrackingService.getInstance().checkAndFinalizeStaleSessions(
+          deviceId,
+          circleId,
+          userProfile.name
+        )
+      )
+      .then(() => setActivityTick((t) => t + 1))
+      .catch(() => {});
     return TravelTrackingService.getInstance().addActivityChangeListener(() => {
       setActivityTick((t) => t + 1);
     });
-  }, [visible]);
+  }, [visible, deviceId, circleId, userProfile.name]);
 
   const ongoingActivity: ActivityLogRecord | null = useMemo(() => {
     if (!isMe || selectedDayIndex !== 0) return null;
@@ -254,7 +265,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
 
   const liveTimelineDays = useMemo(() => {
     return TravelTrackingService.getInstance().get15DaysTimeline(displayName, planDays);
-  }, [displayName, visible, planDays]);
+  }, [displayName, visible, planDays, activityTick]);
   const selectedDayBundle = liveTimelineDays[selectedDayIndex] || liveTimelineDays[0];
 
   const getModeColor = (m: ActivityMode) =>

@@ -128,6 +128,8 @@ const STORAGE_KEYS = {
   LATEST_TRIP: '@safefamily_latest_user_trip',
   OFFLINE_QUEUE: '@safefamily_offline_pings_queue',
   ACTIVE_TRIP: '@safefamily_active_trip_state',
+  ACTIVE_ACTIVITY: '@safefamily_active_activity_state',
+  ANCHOR_POINT: '@safefamily_anchor_point_state',
   TIMELINE_15D: '@safefamily_timeline_history_15d',
   ACTIVITY_LOGS: '@safefamily_activity_logs_v2',
 };
@@ -189,6 +191,8 @@ export class TravelTrackingService {
   private homeLocation: { lat: number; lng: number } = { lat: 28.1882, lng: 84.0621 };
   private drivingAlertsEnabled: boolean = true;
   private lastKnownUserContext: { circleId: string; userId: string; userName: string } | null = null;
+  private loadPromise: Promise<void>;
+  private sessionPersistTimer: any = null;
 
   public setHomeLocation(lat: number, lng: number) {
     if (Number.isFinite(lat) && Number.isFinite(lng)) {
@@ -224,7 +228,7 @@ export class TravelTrackingService {
   private onTripFinalizedListeners: Array<(trip: DrivingTripRecord) => void> = [];
 
   private constructor() {
-    this.loadPersistedData();
+    this.loadPromise = this.loadPersistedData();
 
     // Auto-flush queue whenever network connectivity is restored
     try {
@@ -251,15 +255,23 @@ export class TravelTrackingService {
     return TravelTrackingService.instance;
   }
 
+  public async ensureLoaded(): Promise<void> {
+    await this.loadPromise;
+  }
+
   private async loadPersistedData() {
     try {
-      const [crumbsRaw, tripsRaw, queueRaw, timelineRaw, activityRaw] = await Promise.all([
-        AsyncStorage.getItem(STORAGE_KEYS.BREADCRUMBS),
-        AsyncStorage.getItem(STORAGE_KEYS.TRIPS),
-        AsyncStorage.getItem(STORAGE_KEYS.OFFLINE_QUEUE),
-        AsyncStorage.getItem(STORAGE_KEYS.TIMELINE_15D),
-        AsyncStorage.getItem(STORAGE_KEYS.ACTIVITY_LOGS),
-      ]);
+      const [crumbsRaw, tripsRaw, queueRaw, timelineRaw, activityRaw, activeTripRaw, activeActRaw, anchorRaw] =
+        await Promise.all([
+          AsyncStorage.getItem(STORAGE_KEYS.BREADCRUMBS),
+          AsyncStorage.getItem(STORAGE_KEYS.TRIPS),
+          AsyncStorage.getItem(STORAGE_KEYS.OFFLINE_QUEUE),
+          AsyncStorage.getItem(STORAGE_KEYS.TIMELINE_15D),
+          AsyncStorage.getItem(STORAGE_KEYS.ACTIVITY_LOGS),
+          AsyncStorage.getItem(STORAGE_KEYS.ACTIVE_TRIP),
+          AsyncStorage.getItem(STORAGE_KEYS.ACTIVE_ACTIVITY),
+          AsyncStorage.getItem(STORAGE_KEYS.ANCHOR_POINT),
+        ]);
 
       if (crumbsRaw) {
         this.breadcrumbs = JSON.parse(crumbsRaw);
@@ -276,9 +288,186 @@ export class TravelTrackingService {
       if (activityRaw) {
         this.activityLogs = JSON.parse(activityRaw);
       }
+      if (activeTripRaw) {
+        const parsedTrip = JSON.parse(activeTripRaw);
+        if (parsedTrip && parsedTrip.isActive) {
+          this.activeTrip = parsedTrip;
+        }
+      }
+      if (activeActRaw) {
+        const parsedAct = JSON.parse(activeActRaw);
+        if (parsedAct && parsedAct.id) {
+          this.activeActivitySession = parsedAct;
+        }
+      }
+      if (anchorRaw) {
+        const parsedAnchor = JSON.parse(anchorRaw);
+        if (parsedAnchor && typeof parsedAnchor.lat === 'number' && typeof parsedAnchor.lng === 'number') {
+          this.anchorPoint = parsedAnchor;
+        }
+      }
+
+      // Finalize any sessions that ended while the app was closed/backgrounded
+      await this.checkAndFinalizeStaleSessionsInternal();
     } catch (e) {
       console.warn('[TravelTrackingService] Error loading storage:', e);
     }
+  }
+
+  private persistSessionsDebounced(immediate: boolean = false) {
+    const write = async () => {
+      try {
+        const ops: Promise<any>[] = [];
+        if (this.activeTrip.isActive) {
+          ops.push(AsyncStorage.setItem(STORAGE_KEYS.ACTIVE_TRIP, JSON.stringify(this.activeTrip)));
+        } else {
+          ops.push(AsyncStorage.removeItem(STORAGE_KEYS.ACTIVE_TRIP));
+        }
+        if (this.activeActivitySession) {
+          ops.push(
+            AsyncStorage.setItem(STORAGE_KEYS.ACTIVE_ACTIVITY, JSON.stringify(this.activeActivitySession))
+          );
+        } else {
+          ops.push(AsyncStorage.removeItem(STORAGE_KEYS.ACTIVE_ACTIVITY));
+        }
+        if (this.anchorPoint) {
+          ops.push(AsyncStorage.setItem(STORAGE_KEYS.ANCHOR_POINT, JSON.stringify(this.anchorPoint)));
+        }
+        await Promise.all(ops);
+      } catch {}
+    };
+
+    if (this.sessionPersistTimer) {
+      clearTimeout(this.sessionPersistTimer);
+      this.sessionPersistTimer = null;
+    }
+    if (immediate) {
+      write();
+    } else {
+      this.sessionPersistTimer = setTimeout(() => {
+        this.sessionPersistTimer = null;
+        write();
+      }, 2000);
+    }
+  }
+
+  private finalizeActivitySessionNow(endLat: number, endLng: number, endTimeMs: number): boolean {
+    const sess = this.activeActivitySession;
+    if (!sess) return false;
+    let saved = false;
+    if (sess.distanceMeters >= 60) {
+      const dominantMode = (Object.entries(sess.modeVotes).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+        'walking') as ActivityMode;
+      const durationMin = Math.max(1, Math.round((sess.lastSignificantMoveTime - sess.startTime) / 60000));
+      const distKm = Number((sess.distanceMeters / 1000).toFixed(2));
+      const distMiles = Number((sess.distanceMeters / 1609.34).toFixed(2));
+      const avgMps =
+        sess.speedReadings.length > 0
+          ? sess.speedReadings.reduce((a, b) => a + b, 0) / sess.speedReadings.length
+          : 1.4;
+      const topMph = Math.round(sess.topSpeedMps * 2.23694);
+      const avgMph = Math.round(avgMps * 2.23694);
+      const steps =
+        dominantMode === 'walking'
+          ? Math.round(distKm * 1310)
+          : dominantMode === 'running'
+          ? Math.round(distKm * 1050)
+          : undefined;
+      const flagPenalty = sess.hardBraking * 8 + sess.rapidAccel * 5 + sess.highSpeed * 10;
+
+      const finalized: ActivityLogRecord = {
+        id: sess.id,
+        mode: dominantMode,
+        isOngoing: false,
+        fromLocation: this.anchorPoint?.label || 'Origin Premises',
+        toLocation: `Destination (${endLat.toFixed(3)}, ${endLng.toFixed(3)})`,
+        startTime: sess.startTime,
+        endTime: sess.lastSignificantMoveTime,
+        timeStr: `${formatTime(sess.startTime)} – ${formatTime(sess.lastSignificantMoveTime)}`,
+        durationMin,
+        distanceMeters: Math.round(sess.distanceMeters),
+        distanceKm: distKm,
+        distanceMiles: distMiles,
+        steps,
+        topSpeedMph: topMph,
+        avgSpeedMph: avgMph,
+        drivingFlags:
+          dominantMode === 'driving'
+            ? {
+                hardBraking: sess.hardBraking,
+                rapidAccel: sess.rapidAccel,
+                highSpeed: sess.highSpeed,
+                phoneUsage: sess.phoneUsage,
+              }
+            : undefined,
+        safetyScore: dominantMode === 'driving' ? Math.max(55, 100 - flagPenalty) : undefined,
+        points: sess.points,
+      };
+
+      if (!this.activityLogs.some((l) => l.id === finalized.id)) {
+        this.activityLogs.unshift(finalized);
+        if (this.activityLogs.length > 150) {
+          this.activityLogs = this.activityLogs.slice(0, 150);
+        }
+        AsyncStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(this.activityLogs)).catch(() => {});
+        saved = true;
+      }
+    }
+
+    this.anchorPoint = { lat: endLat, lng: endLng, time: endTimeMs, label: 'Previous Destination' };
+    this.activeActivitySession = null;
+    this.persistSessionsDebounced(true);
+    this.notifyActivityChanged();
+    return saved;
+  }
+
+  private async checkAndFinalizeStaleSessionsInternal(
+    userId?: string,
+    circleId?: string,
+    userName?: string
+  ): Promise<boolean> {
+    let changed = false;
+    const now = Date.now();
+
+    let uid = userId || this.lastKnownUserContext?.userId || '';
+    let cid = circleId || this.lastKnownUserContext?.circleId || '';
+    let uname = userName || this.lastKnownUserContext?.userName || 'YOU';
+    if (!uid || !cid) {
+      try {
+        const raw = await AsyncStorage.getItem('@ournest_bg_tracking_ctx');
+        if (raw) {
+          const ctx = JSON.parse(raw);
+          uid = uid || ctx?.userId || '';
+          cid = cid || ctx?.circleId || '';
+          uname = uname !== 'YOU' ? uname : ctx?.userName || 'YOU';
+        }
+      } catch {}
+    }
+
+    if (this.activeTrip.isActive && now - this.activeTrip.lastTimestamp >= 90_000) {
+      await this.finalizeActiveTrip(uid || 'self', cid, uname);
+      changed = true;
+    }
+
+    if (this.activeActivitySession && now - this.activeActivitySession.lastSignificantMoveTime >= 120_000) {
+      this.finalizeActivitySessionNow(
+        this.activeActivitySession.lastLat,
+        this.activeActivitySession.lastLng,
+        this.activeActivitySession.lastSignificantMoveTime
+      );
+      changed = true;
+    }
+
+    return changed;
+  }
+
+  public async checkAndFinalizeStaleSessions(
+    userId?: string,
+    circleId?: string,
+    userName?: string
+  ): Promise<boolean> {
+    await this.ensureLoaded();
+    return await this.checkAndFinalizeStaleSessionsInternal(userId, circleId, userName);
   }
 
   public addTripChangeListener(listener: (trip: ActiveDrivingTrip | null) => void): () => void {
@@ -304,13 +493,40 @@ export class TravelTrackingService {
     circleId: string,
     userName: string
   ): Promise<void> {
+    await this.ensureLoaded();
     this.lastKnownUserContext = { circleId, userId, userName };
     const lat = ping.latitude;
     const lng = ping.longitude;
-    const speedMps = Math.max(0, ping.speed_mps || 0);
+    const now = ping.timestamp_epoch_ms || Date.now();
+
+    // Derived speed fallback if Android fused location returned 0 / -1
+    let speedMps = Math.max(0, Number(ping.speed_mps) || 0);
+    if (speedMps <= 0.2) {
+      const refPoint = this.activeActivitySession
+        ? {
+            lat: this.activeActivitySession.lastLat,
+            lng: this.activeActivitySession.lastLng,
+            timestamp: this.activeActivitySession.lastSignificantMoveTime,
+          }
+        : this.breadcrumbs.length > 0
+        ? this.breadcrumbs[this.breadcrumbs.length - 1]
+        : null;
+      if (refPoint && refPoint.timestamp > 0) {
+        const dtSec = (now - refPoint.timestamp) / 1000;
+        if (dtSec >= 1 && dtSec <= 120) {
+          const dist = getHaversineDistanceMeters(refPoint.lat, refPoint.lng, lat, lng);
+          if (dist >= 6) {
+            const derived = dist / dtSec;
+            if (derived > 0.2 && derived <= 65) {
+              speedMps = derived;
+            }
+          }
+        }
+      }
+    }
+
     const speedMph = Math.round(speedMps * 2.23694);
     const speedKmh = Math.round(speedMps * 3.6);
-    const now = ping.timestamp_epoch_ms || Date.now();
     const battery = ping.battery_percentage || 100;
     const timeStr = formatTime(now);
 
@@ -379,9 +595,10 @@ export class TravelTrackingService {
     );
 
     // 2. Real-Time Driving Telematics Engine
-    const isVehicleSpeed = speedMps > 3.8; // > ~8.5 mph (13.7 km/h)
+    const isVehicleSpeed = speedMps >= 3.3; // >= ~7.4 mph (11.9 km/h)
+    const isMovingInActiveTrip = this.activeTrip.isActive && speedMps >= 1.5;
 
-    if (isVehicleSpeed) {
+    if (isVehicleSpeed || isMovingInActiveTrip) {
       if (!this.activeTrip.isActive) {
         // Start new driving trip
         this.activeTrip = {
@@ -412,6 +629,7 @@ export class TravelTrackingService {
             },
           ],
         };
+        this.persistSessionsDebounced(true);
         this.notifyTripChange();
       } else {
         // Update ongoing driving trip
@@ -526,15 +744,16 @@ export class TravelTrackingService {
           rapidAccelEvents: newRapidAccel,
           hardBrakingEvents: newHardBraking,
           highSpeedEvents: newHighSpeed,
-          routePoints: [...trip.routePoints, newPoint],
+          routePoints: [...trip.routePoints, newPoint].slice(-400),
         };
+        this.persistSessionsDebounced(false);
         this.notifyTripChange();
       }
     } else if (this.activeTrip.isActive) {
       // Vehicle is stationary or idling
       const idleSeconds = (now - this.activeTrip.lastTimestamp) / 1000;
-      if (idleSeconds > 60) {
-        // Finalize trip after 60 seconds stationary
+      if (idleSeconds >= 90) {
+        // Finalize trip after 90 seconds stationary
         await this.finalizeActiveTrip(userId, circleId, userName);
       }
     }
@@ -555,8 +774,8 @@ export class TravelTrackingService {
     if (!this.activeTrip.isActive) return null;
 
     const trip = this.activeTrip;
-    const now = Date.now();
-    const durationMin = Math.max(1, Math.round((now - trip.startTime) / (60 * 1000)));
+    const endTimeMs = trip.lastTimestamp > trip.startTime ? trip.lastTimestamp : Date.now();
+    const durationMin = Math.max(1, Math.round((endTimeMs - trip.startTime) / (60 * 1000)));
     const distanceKm = parseFloat((trip.distanceMeters / 1000).toFixed(2));
     const distanceMiles = parseFloat((distanceKm * 0.621371).toFixed(2));
     const topSpeedMph = Math.round(trip.topSpeedMps * 2.23694);
@@ -580,7 +799,7 @@ export class TravelTrackingService {
       circleId,
       title: `Drive with ${userName}`,
       startTime: new Date(trip.startTime).toISOString(),
-      endTime: new Date(now).toISOString(),
+      endTime: new Date(endTimeMs).toISOString(),
       durationMin,
       distanceKm,
       distanceMiles,
@@ -592,13 +811,61 @@ export class TravelTrackingService {
       phoneUsageMin: trip.phoneUsageEvents,
       safetyScore: score,
       routePoints: trip.routePoints,
-      createdAt: new Date(now).toISOString(),
+      createdAt: new Date(endTimeMs).toISOString(),
     };
 
-    // Save locally
-    this.completedTrips.unshift(tripRecord);
-    if (this.completedTrips.length > 50) {
-      this.completedTrips = this.completedTrips.slice(0, 50);
+    // Save locally if trip actually moved >= 100m
+    const isMeaningfulTrip = trip.distanceMeters >= 100;
+    if (isMeaningfulTrip) {
+      this.completedTrips.unshift(tripRecord);
+      if (this.completedTrips.length > 50) {
+        this.completedTrips = this.completedTrips.slice(0, 50);
+      }
+
+      // Ensure Activity Routes log also contains this drive so both views always agree
+      const hasMatchingActivity = this.activityLogs.some(
+        (l) => l.mode === 'driving' && Math.abs(l.startTime - trip.startTime) <= 2 * 60 * 1000
+      );
+      if (!hasMatchingActivity) {
+        const lastPt = trip.routePoints[trip.routePoints.length - 1];
+        const actRecord: ActivityLogRecord = {
+          id: trip.id,
+          mode: 'driving',
+          isOngoing: false,
+          fromLocation: this.anchorPoint?.label || 'Origin',
+          toLocation: lastPt
+            ? `Destination (${lastPt.lat.toFixed(3)}, ${lastPt.lng.toFixed(3)})`
+            : 'Destination',
+          startTime: trip.startTime,
+          endTime: endTimeMs,
+          timeStr: `${formatTime(trip.startTime)} – ${formatTime(endTimeMs)}`,
+          durationMin,
+          distanceMeters: Math.round(trip.distanceMeters),
+          distanceKm,
+          distanceMiles,
+          topSpeedMph,
+          avgSpeedMph,
+          drivingFlags: {
+            hardBraking: trip.hardBrakingEvents,
+            rapidAccel: trip.rapidAccelEvents,
+            highSpeed: trip.highSpeedEvents,
+            phoneUsage: trip.phoneUsageEvents,
+          },
+          safetyScore: score,
+          points: trip.routePoints.map((p) => ({
+            lat: p.lat,
+            lng: p.lng,
+            time: p.time,
+            speed: `${p.speedMph} mph`,
+          })),
+        };
+        this.activityLogs.unshift(actRecord);
+        if (this.activityLogs.length > 150) {
+          this.activityLogs = this.activityLogs.slice(0, 150);
+        }
+        AsyncStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(this.activityLogs)).catch(() => {});
+        this.notifyActivityChanged();
+      }
     }
 
     // Reset active trip
@@ -622,7 +889,12 @@ export class TravelTrackingService {
       routePoints: [],
     };
     this.hasSentHomeEtaAlert = false;
+    this.persistSessionsDebounced(true);
     this.notifyTripChange();
+
+    if (!isMeaningfulTrip) {
+      return null;
+    }
 
     try {
       await Promise.all([
@@ -632,7 +904,9 @@ export class TravelTrackingService {
     } catch {}
 
     // Cloud upload (safe if offline)
-    this.syncTripToCloud(circleId, tripRecord);
+    if (circleId) {
+      this.syncTripToCloud(circleId, tripRecord);
+    }
 
     // Notify listeners
     this.onTripFinalizedListeners.forEach((l) => l(tripRecord));
@@ -735,7 +1009,8 @@ export class TravelTrackingService {
     mode: ActivityMode
   ) {
     if (!this.anchorPoint) {
-      this.anchorPoint = { lat, lng, time: now, label: 'Home Sanctuary' };
+      this.anchorPoint = { lat, lng, time: now, label: 'Origin Premises' };
+      this.persistSessionsDebounced(false);
       return;
     }
 
@@ -773,6 +1048,7 @@ export class TravelTrackingService {
           { lat, lng, time: timeStr, speed: `${speedMph} mph` },
         ],
       };
+      this.persistSessionsDebounced(true);
       this.notifyActivityChanged();
       return;
     }
@@ -803,73 +1079,15 @@ export class TravelTrackingService {
       if (sess.points.length > 250) {
         sess.points = sess.points.slice(-250);
       }
+      this.persistSessionsDebounced(false);
       this.notifyActivityChanged();
       return;
     }
 
-    // Finalization gate: only finalize after stationary >= 180s (3 min) so short red-lights don't fragment logs
+    // Finalization gate: finalize after stationary >= 120s (2 min) so stops finalize promptly
     const stationarySec = (now - sess.lastSignificantMoveTime) / 1000;
-    if (stationarySec >= 180) {
-      if (sess.distanceMeters >= 80) {
-        const dominantMode = (Object.entries(sess.modeVotes).sort((a, b) => b[1] - a[1])[0]?.[0] ||
-          'walking') as ActivityMode;
-        const durationMin = Math.max(1, Math.round((sess.lastSignificantMoveTime - sess.startTime) / 60000));
-        const distKm = Number((sess.distanceMeters / 1000).toFixed(2));
-        const distMiles = Number((sess.distanceMeters / 1609.34).toFixed(2));
-        const avgMps =
-          sess.speedReadings.length > 0
-            ? sess.speedReadings.reduce((a, b) => a + b, 0) / sess.speedReadings.length
-            : 1.4;
-        const topMph = Math.round(sess.topSpeedMps * 2.23694);
-        const avgMph = Math.round(avgMps * 2.23694);
-        const steps =
-          dominantMode === 'walking'
-            ? Math.round(distKm * 1310)
-            : dominantMode === 'running'
-            ? Math.round(distKm * 1050)
-            : undefined;
-        const flagPenalty = sess.hardBraking * 8 + sess.rapidAccel * 5 + sess.highSpeed * 10;
-
-        const finalized: ActivityLogRecord = {
-          id: sess.id,
-          mode: dominantMode,
-          isOngoing: false,
-          fromLocation: this.anchorPoint.label || 'Origin Premises',
-          toLocation: `Destination (${lat.toFixed(3)}, ${lng.toFixed(3)})`,
-          startTime: sess.startTime,
-          endTime: sess.lastSignificantMoveTime,
-          timeStr: `${formatTime(sess.startTime)} – ${formatTime(sess.lastSignificantMoveTime)}`,
-          durationMin,
-          distanceMeters: Math.round(sess.distanceMeters),
-          distanceKm: distKm,
-          distanceMiles: distMiles,
-          steps,
-          topSpeedMph: topMph,
-          avgSpeedMph: avgMph,
-          drivingFlags:
-            dominantMode === 'driving'
-              ? {
-                  hardBraking: sess.hardBraking,
-                  rapidAccel: sess.rapidAccel,
-                  highSpeed: sess.highSpeed,
-                  phoneUsage: sess.phoneUsage,
-                }
-              : undefined,
-          safetyScore: dominantMode === 'driving' ? Math.max(55, 100 - flagPenalty) : undefined,
-          points: sess.points,
-        };
-
-        this.activityLogs.unshift(finalized);
-        if (this.activityLogs.length > 150) {
-          this.activityLogs = this.activityLogs.slice(0, 150);
-        }
-        AsyncStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(this.activityLogs)).catch(() => {});
-      }
-
-      // Update anchor to destination premises and close ongoing activity
-      this.anchorPoint = { lat, lng, time: now, label: 'Previous Destination' };
-      this.activeActivitySession = null;
-      this.notifyActivityChanged();
+    if (stationarySec >= 120) {
+      this.finalizeActivitySessionNow(lat, lng, now);
     }
   }
 

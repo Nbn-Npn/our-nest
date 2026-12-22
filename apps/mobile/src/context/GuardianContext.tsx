@@ -29,6 +29,12 @@ import { NotificationService } from '../core/NotificationService';
 import { AppBlockerService } from '../core/AppBlockerService';
 import { VoipCallEngine, VoipConnectionState } from '../core/VoipCallEngine';
 import {
+  saveBackgroundTrackingContext,
+  clearBackgroundTrackingContext,
+  startBackgroundLocationUpdates,
+  stopBackgroundLocationUpdates,
+} from '../core/BackgroundLocationTask';
+import {
   FirebaseService,
   CloudAlert,
   CloudCallSession,
@@ -1532,17 +1538,40 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     });
     locEngine.startTracking().catch(() => {});
 
-    // Re-ensure GPS tracking is alive whenever app returns to foreground
+    // Persist background tracking context so headless Android wakes know who/where to log
+    saveBackgroundTrackingContext({
+      userId: deviceId,
+      circleId,
+      userName: userProfileRef.current.name || 'Member',
+      role: userProfileRef.current.role,
+      avatarColor: userProfileRef.current.avatarColor,
+      avatarUrl: userProfileRef.current.avatar_url,
+    }).catch(() => {});
+
+    // Re-ensure GPS tracking & background service are alive and finalize stale sessions on foreground
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         Location.getForegroundPermissionsAsync().then(({ status }) => {
           setLocationPermission(status === 'granted' ? 'granted' : 'denied');
-          if (status === 'granted' && !LocationEngine.getInstance().isTracking()) {
-            LocationEngine.getInstance().startTracking().catch(() => {});
+          if (status === 'granted') {
+            if (!LocationEngine.getInstance().isTracking()) {
+              LocationEngine.getInstance().startTracking().catch(() => {});
+            }
+            startBackgroundLocationUpdates().catch(() => {});
           }
         }).catch(() => {});
+        TravelTrackingService.getInstance()
+          .checkAndFinalizeStaleSessions(deviceId, circleId, userProfileRef.current.name)
+          .catch(() => {});
       }
     });
+
+    // Periodic 30s watchdog to finalize parked trips/activities even with no new GPS pings
+    const finalizeWatchdog = setInterval(() => {
+      TravelTrackingService.getInstance()
+        .checkAndFinalizeStaleSessions(deviceId, circleId, userProfileRef.current.name)
+        .catch(() => {});
+    }, 30000);
 
     // 3. Motion Manager
     const motion = MotionManager.getInstance();
@@ -1675,6 +1704,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       crash.stop();
       tamper.stopTamperShield();
       appStateSub.remove();
+      clearInterval(finalizeWatchdog);
       clearInterval(locationStatusInterval);
     };
   }, [deviceId, circleId]);
@@ -1716,6 +1746,8 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   };
 
   const signOut = async () => {
+    await stopBackgroundLocationUpdates().catch(() => {});
+    await clearBackgroundTrackingContext().catch(() => {});
     await GoogleSignin.signOut().catch(() => {});
     await FirebaseService.signOutUser();
     setCirclesResolved(false);
