@@ -244,6 +244,7 @@ rules_version = '2';
 //      - meals: map (optional, max 31 keys)
 //      - timetable: list (optional, max 500 items)
 //      - recipes: list (optional, max 500 items)
+//      - pantry: list (optional, max 500 items)
 //      - gallery: list (optional, max 500 items)
 //      - galleryAlbums: list (optional, max 50 items)
 //      - notes: list (optional, max 200 items)
@@ -846,7 +847,7 @@ service cloud.firestore {
     function isValidHubDoc(data) {
       let allowedKeys = [
         'lists', 'calendar', 'budget', 'documents', 'documentFolders',
-        'specialDays', 'meals', 'timetable', 'recipes', 'gallery',
+        'specialDays', 'meals', 'timetable', 'recipes', 'pantry', 'gallery',
         'galleryAlbums', 'notes', 'tasks', 'kidAppControls', 'iceCards',
         'updatedAt', 'updatedBy'
       ];
@@ -866,6 +867,7 @@ service cloud.firestore {
         (!('meals' in data) || (data.meals is map && data.meals.size() <= 31)) &&
         (!('timetable' in data) || (data.timetable is list && data.timetable.size() <= 500)) &&
         (!('recipes' in data) || (data.recipes is list && data.recipes.size() <= 500)) &&
+        (!('pantry' in data) || (data.pantry is list && data.pantry.size() <= 500)) &&
         (!('gallery' in data) || (data.gallery is list && data.gallery.size() <= 500)) &&
         (!('galleryAlbums' in data) || (data.galleryAlbums is list && data.galleryAlbums.size() <= 50)) &&
         (!('notes' in data) || (data.notes is list && data.notes.size() <= 200)) &&

@@ -13,6 +13,7 @@ import { Theme } from '../theme';
 import { useGuardian } from '../../context/GuardianContext';
 import { CloudAlert } from '../../core/firebase';
 import { CircleMember } from '../../types';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 type AlertFilter = 'all' | 'emergency' | 'places' | 'driving' | 'battery';
 
@@ -30,6 +31,7 @@ interface AlertsScreenProps {
 
 export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ onOpenMemberChat }) => {
   const { alerts, members, startMemberCall } = useGuardian();
+  const { isLandscape, isWide, contentMaxWidth } = useResponsiveLayout();
   const [activeFilter, setActiveFilter] = useState<AlertFilter>('all');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
 
@@ -225,7 +227,7 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ onOpenMem
     );
 
     return (
-      <View key={item.id} style={styles.card}>
+      <View key={item.id} style={[styles.card, isWide && { width: '48.8%' }]}>
         <View style={styles.cardHeaderRow}>
           <View style={[styles.iconCircle, { backgroundColor: iconBg }]}>
             {renderIcon(item.type, iconStroke)}
@@ -294,7 +296,15 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ onOpenMem
   return (
     <View style={styles.container}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            maxWidth: Math.min(contentMaxWidth, 960),
+            width: '100%',
+            alignSelf: 'center',
+            paddingTop: isLandscape ? 92 : 124,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         {/* Header + Sort Toggle */}
@@ -363,7 +373,7 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ onOpenMem
             {todayAlerts.length > 0 && (
               <>
                 <Text style={styles.sectionHeader}>Today</Text>
-                <View style={styles.cardsGroup}>
+                <View style={[styles.cardsGroup, isWide && { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }]}>
                   {todayAlerts.map(renderAlertCard)}
                 </View>
               </>
@@ -375,7 +385,7 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ onOpenMem
                 <Text style={[styles.sectionHeader, styles.yesterdayHeader]}>
                   Earlier
                 </Text>
-                <View style={styles.cardsGroup}>
+                <View style={[styles.cardsGroup, isWide && { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }]}>
                   {earlierAlerts.map(renderAlertCard)}
                 </View>
               </>

@@ -864,7 +864,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.16,
     shadowRadius: 18,
     elevation: 20,
-    maxHeight: Dimensions.get('window').height * 0.75,
+    maxHeight: '85%',
+    width: '100%',
+    maxWidth: 600,
+    alignSelf: 'center',
   },
   dragPill: {
     width: 44,

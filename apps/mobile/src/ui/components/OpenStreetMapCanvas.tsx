@@ -1,5 +1,5 @@
 import React, { useRef, useImperativeHandle, forwardRef, useEffect, useMemo, useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, useWindowDimensions } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { CircleMember, GeofenceZone, DeviceLocationPing, UserRole } from '../../types';
 import { UserProfile, GhostModeSettings } from '../../context/GuardianContext';
@@ -199,12 +199,25 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
       }
     };
 
+    const { width: winW, height: winH } = useWindowDimensions();
+
     // Update map data when members, geofences, or user location change
     useEffect(() => {
       if (isMapReadyRef.current) {
         sendDataToWebView();
       }
     }, [dataPayload]);
+
+    // Trigger Leaflet resize cleanly on phone rotation / tablet split-screen
+    useEffect(() => {
+      if (!isMapReadyRef.current || !webViewRef.current) return;
+      const t = setTimeout(() => {
+        webViewRef.current?.injectJavaScript(
+          'if (typeof map !== "undefined" && map) { try { map.invalidateSize(true); } catch(e) {} } true;'
+        );
+      }, 180);
+      return () => clearTimeout(t);
+    }, [winW, winH]);
 
     const STATIC_HTML = useMemo(() => `
 <!DOCTYPE html>

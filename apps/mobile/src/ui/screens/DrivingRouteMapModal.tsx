@@ -6,7 +6,7 @@ import {
   Modal,
   TouchableOpacity,
   StatusBar,
-  Dimensions,
+  useWindowDimensions,
   PanResponder,
 } from 'react-native';
 import { WebView } from 'react-native-webview';
@@ -66,8 +66,9 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
   const initial = isMe ? (userProfile.initial || userProfile.name?.charAt(0).toUpperCase() || 'S') : member?.avatar_initial || displayName.charAt(0).toUpperCase();
   const avatarColor = member?.color || (isMe ? userProfile.avatarColor : '#F97316') || '#F97316';
 
+  const { width: winW } = useWindowDimensions();
   const [sliderProgress, setSliderProgress] = useState(0.85); // 0 to 1
-  const [sliderWidth, setSliderWidth] = useState(Dimensions.get('window').width - 64);
+  const [sliderWidth, setSliderWidth] = useState(Math.max(200, winW - 64));
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<1 | 2 | 4>(1);
   const playTimerRef = useRef<any>(null);

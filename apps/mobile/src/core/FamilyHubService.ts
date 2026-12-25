@@ -169,6 +169,28 @@ export interface KidAppControlProfile {
   apps: KidAppRule[];
 }
 
+export type PantryCategory =
+  | 'Produce'
+  | 'Dairy & Eggs'
+  | 'Grains & Pasta'
+  | 'Proteins'
+  | 'Spices & Oils'
+  | 'Snacks & Drinks'
+  | 'Frozen'
+  | 'Other';
+
+export interface FamilyPantryItem {
+  id: string;
+  name: string;
+  category: PantryCategory;
+  quantity: number;
+  unit: string; // pcs, kg, g, L, pack, bottles, cups
+  lowThreshold: number;
+  expiryDate?: string;
+  addedBy?: string;
+  updatedAt: number;
+}
+
 export interface CircleHubData {
   lists: FamilyList[];
   calendar: FamilyCalendarEvent[];
@@ -177,6 +199,7 @@ export interface CircleHubData {
   documentFolders: string[];
   specialDays: FamilySpecialDay[];
   meals: WeeklyMealPlan;
+  pantry: FamilyPantryItem[];
   timetable: FamilyTimetableEntry[];
   recipes: FamilyRecipe[];
   gallery: FamilyGalleryItem[];
@@ -217,6 +240,7 @@ function createInitialHubData(): CircleHubData {
     documentFolders: [...DEFAULT_DOCUMENT_FOLDERS],
     specialDays: [],
     meals: {},
+    pantry: [],
     timetable: [],
     recipes: [],
     gallery: [],
@@ -279,6 +303,7 @@ export class FamilyHubService {
         : base.documentFolders,
       specialDays: Array.isArray(raw.specialDays) ? raw.specialDays : base.specialDays,
       meals: raw.meals && typeof raw.meals === 'object' ? { ...base.meals, ...raw.meals } : base.meals,
+      pantry: Array.isArray(raw.pantry) ? raw.pantry : base.pantry,
       timetable: Array.isArray(raw.timetable) ? raw.timetable : base.timetable,
       recipes: Array.isArray(raw.recipes) ? raw.recipes : base.recipes,
       gallery: Array.isArray(raw.gallery) ? raw.gallery : base.gallery,
@@ -497,5 +522,163 @@ export class FamilyHubService {
       };
     });
     return { addedCount };
+  }
+
+  /**
+   * Append deduplicated item strings to the Nest's Grocery List (creates "Weekly Groceries" if missing)
+   */
+  public async addItemsToGroceryList(
+    circleId: string,
+    itemTexts: string[]
+  ): Promise<{ addedCount: number }> {
+    const cleaned = itemTexts.map((t) => t.trim()).filter(Boolean);
+    if (cleaned.length === 0) return { addedCount: 0 };
+
+    let addedCount = 0;
+    await this.updateHubData(circleId, (prev) => {
+      const listIdx = prev.lists.findIndex((l) => l.title.toLowerCase().includes('grocer'));
+      const existingItems = listIdx >= 0 ? prev.lists[listIdx].items : [];
+      const existingLower = new Set(existingItems.map((i) => i.text.toLowerCase()));
+
+      const toAdd: FamilyListItem[] = [];
+      cleaned.forEach((raw) => {
+        const key = raw.toLowerCase();
+        const baseKey = key.replace(/\s*\(restock\)\s*$/i, '').trim();
+        const alreadyExists =
+          existingLower.has(key) ||
+          existingLower.has(baseKey) ||
+          Array.from(existingLower).some((e) => e.replace(/\s*\(restock\)\s*$/i, '').trim() === baseKey);
+        if (!alreadyExists) {
+          existingLower.add(key);
+          toAdd.push({
+            id: `li-pantry-${Date.now()}-${toAdd.length}`,
+            text: raw,
+            done: false,
+          });
+        }
+      });
+
+      addedCount = toAdd.length;
+      if (toAdd.length === 0) return prev;
+
+      if (listIdx >= 0) {
+        return {
+          ...prev,
+          lists: prev.lists.map((l, idx) =>
+            idx === listIdx ? { ...l, updatedAt: Date.now(), items: [...toAdd, ...l.items] } : l
+          ),
+        };
+      }
+      return {
+        ...prev,
+        lists: [
+          {
+            id: `list-groceries-${Date.now()}`,
+            title: 'Weekly Groceries',
+            color: '#38BDF8',
+            items: toAdd,
+            updatedAt: Date.now(),
+          },
+          ...prev.lists,
+        ],
+      };
+    });
+    return { addedCount };
+  }
+
+  /**
+   * Sync all low-stock / out-of-stock pantry items (quantity <= lowThreshold) to the Grocery List
+   */
+  public async syncLowPantryToGroceries(
+    circleId: string
+  ): Promise<{ addedCount: number; items: string[] }> {
+    const hub = await this.getHubData(circleId);
+    const lowItems = (hub.pantry || []).filter((p) => Number(p.quantity) <= Number(p.lowThreshold ?? 1));
+    if (lowItems.length === 0) return { addedCount: 0, items: [] };
+    const formatted = lowItems.map((p) => `${p.name} (restock)`);
+    const { addedCount } = await this.addItemsToGroceryList(circleId, formatted);
+    return { addedCount, items: lowItems.map((p) => p.name) };
+  }
+
+  /**
+   * Cook a meal: decrement matching pantry items by 1 (floored at 0) and optionally auto-add low items to Grocery List
+   */
+  public async cookMealAndDeductPantry(
+    circleId: string,
+    ingredients: string[],
+    autoRestockToGrocery: boolean = true
+  ): Promise<{ deductedItems: string[]; restockedItems: string[] }> {
+    const deductedItems: string[] = [];
+    const restockedItems: string[] = [];
+
+    const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
+    const ingTokens = ingredients.map((i) => norm(i)).filter(Boolean);
+
+    await this.updateHubData(circleId, (prev) => {
+      const updatedPantry = (prev.pantry || []).map((item) => {
+        const pNorm = norm(item.name);
+        if (!pNorm) return item;
+        const pWords = pNorm.split(/\s+/).filter((w) => w.length >= 3);
+        const matches = ingTokens.some((ing) => {
+          if (ing.includes(pNorm) || pNorm.includes(ing)) return true;
+          return pWords.some((pw) => ing.includes(pw));
+        });
+        if (!matches) return item;
+
+        const nextQty = Math.max(0, Number((item.quantity - 1).toFixed(2)));
+        deductedItems.push(item.name);
+        if (autoRestockToGrocery && nextQty <= Number(item.lowThreshold ?? 1)) {
+          restockedItems.push(item.name);
+        }
+        return { ...item, quantity: nextQty, updatedAt: Date.now() };
+      });
+
+      let updatedLists = prev.lists;
+      if (autoRestockToGrocery && restockedItems.length > 0) {
+        const listIdx = prev.lists.findIndex((l) => l.title.toLowerCase().includes('grocer'));
+        const existingItems = listIdx >= 0 ? prev.lists[listIdx].items : [];
+        const existingLower = new Set(
+          existingItems.map((i) => i.text.toLowerCase().replace(/\s*\(restock\)\s*$/i, '').trim())
+        );
+        const toAdd: FamilyListItem[] = [];
+        restockedItems.forEach((name) => {
+          const base = name.toLowerCase().trim();
+          if (!existingLower.has(base)) {
+            existingLower.add(base);
+            toAdd.push({
+              id: `li-restock-${Date.now()}-${toAdd.length}`,
+              text: `${name} (restock)`,
+              done: false,
+            });
+          }
+        });
+        if (toAdd.length > 0) {
+          if (listIdx >= 0) {
+            updatedLists = prev.lists.map((l, idx) =>
+              idx === listIdx ? { ...l, updatedAt: Date.now(), items: [...toAdd, ...l.items] } : l
+            );
+          } else {
+            updatedLists = [
+              {
+                id: `list-groceries-${Date.now()}`,
+                title: 'Weekly Groceries',
+                color: '#38BDF8',
+                items: toAdd,
+                updatedAt: Date.now(),
+              },
+              ...prev.lists,
+            ];
+          }
+        }
+      }
+
+      return {
+        ...prev,
+        pantry: updatedPantry,
+        lists: updatedLists,
+      };
+    });
+
+    return { deductedItems, restockedItems };
   }
 }

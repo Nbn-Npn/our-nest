@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -16,12 +16,20 @@ import * as Haptics from 'expo-haptics';
 import {
   FamilySpecialDay,
   FamilyRecipe,
+  FamilyPantryItem,
   WeeklyMealPlan,
   DAYS_OF_WEEK,
   FamilyHubService,
 } from '../../../core/FamilyHubService';
+import {
+  suggestMealsFromPantry,
+  MealMoodTag,
+  MealSlotFilter,
+  SuggestedMeal,
+} from '../../../core/MealSuggestionEngine';
 import { useAppDialog } from '../../components/AppDialog';
 import { FamilyCalendarGrid } from '../../components/FamilyCalendarGrid';
+import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -251,21 +259,110 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
  * 6. WEEKLY MEALS PLANNER MODAL
  * ==========================================================================*/
 export const MealsModal: React.FC<
-  HubModalBaseProps & { meals: WeeklyMealPlan; recipes?: FamilyRecipe[] }
+  HubModalBaseProps & {
+    meals: WeeklyMealPlan;
+    recipes?: FamilyRecipe[];
+    pantry?: FamilyPantryItem[];
+    initialViewMode?: 'day' | 'week' | 'suggest';
+    onOpenPantry?: () => void;
+  }
 > = ({
   visible,
   circleId,
   meals,
   recipes = [],
+  pantry = [],
+  initialViewMode = 'day',
+  onOpenPantry,
   onClose,
 }) => {
   const { showDialog } = useAppDialog();
+  const { isTablet, isLandscape, modalMaxWidth } = useResponsiveLayout();
+  const twoCol = isTablet || isLandscape;
+
   const [selectedDay, setSelectedDay] = useState('Mon');
-  const [viewMode, setViewMode] = useState<'day' | 'week'>('day');
+  const [viewMode, setViewMode] = useState<'day' | 'week' | 'suggest'>(initialViewMode);
+  const [cravingText, setCravingText] = useState('');
+  const [moodTag, setMoodTag] = useState<MealMoodTag>('Anything');
+  const [slotFilter, setSlotFilter] = useState<MealSlotFilter>('any');
+
+  useEffect(() => {
+    if (visible) {
+      setViewMode(initialViewMode);
+    }
+  }, [visible, initialViewMode]);
+
+  const suggestions = useMemo(
+    () =>
+      suggestMealsFromPantry({
+        pantry,
+        recipes,
+        cravingText,
+        moodTag,
+        mealSlot: slotFilter,
+      }),
+    [pantry, recipes, cravingText, moodTag, slotFilter]
+  );
 
   if (!visible) return null;
 
   const dayPlan = meals[selectedDay] || { breakfast: '', lunch: '', dinner: '' };
+  const inStockPantryCount = pantry.filter((p) => Number(p.quantity) > 0).length;
+  const lowPantryCount = pantry.filter((p) => Number(p.quantity) <= Number(p.lowThreshold ?? 1)).length;
+
+  const handlePlanSuggestedMeal = async (s: SuggestedMeal) => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    await handleUpdateMeal(s.slot, s.title);
+    showDialog({
+      title: 'Added to Meal Plan',
+      message: `${s.title} was saved for ${selectedDay} ${s.slot}.`,
+      type: 'success',
+    });
+  };
+
+  const handleCookSuggestedMeal = async (s: SuggestedMeal) => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const { deductedItems, restockedItems } =
+      await FamilyHubService.getInstance().cookMealAndDeductPantry(
+        circleId,
+        s.ingredients,
+        true
+      );
+    if (deductedItems.length === 0) {
+      showDialog({
+        title: 'No Matching Pantry Items',
+        message: `Add ingredients like ${s.ingredients.slice(0, 3).join(', ')} to your Pantry so cooking auto-tracks stock.`,
+        type: 'info',
+      });
+      return;
+    }
+    const restockNote =
+      restockedItems.length > 0
+        ? `\n\nRunning low — auto-added to Weekly Groceries: ${restockedItems.join(', ')}.`
+        : '';
+    showDialog({
+      title: `Cooked ${s.title}`,
+      message: `Updated pantry stock for: ${deductedItems.join(', ')}.${restockNote}`,
+      type: 'success',
+    });
+  };
+
+  const handleAddMissingToGrocery = async (s: SuggestedMeal) => {
+    if (s.missingIngredients.length === 0) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const { addedCount } = await FamilyHubService.getInstance().addItemsToGroceryList(
+      circleId,
+      s.missingIngredients
+    );
+    showDialog({
+      title: addedCount > 0 ? 'Missing Items Added' : 'Already Listed',
+      message:
+        addedCount > 0
+          ? `Added ${addedCount} missing ingredient${addedCount === 1 ? '' : 's'} for ${s.title} to Weekly Groceries.`
+          : 'All missing ingredients are already on your Grocery List.',
+      type: addedCount > 0 ? 'success' : 'info',
+    });
+  };
 
   const handleSendWeekToGroceries = async () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -378,22 +475,163 @@ export const MealsModal: React.FC<
           </ScrollView>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+        <ScrollView
+          style={styles.body}
+          contentContainerStyle={{
+            paddingBottom: 40,
+            gap: 12,
+            maxWidth: modalMaxWidth,
+            alignSelf: 'center',
+            width: '100%',
+          }}
+        >
           <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 14, padding: 3, gap: 3 }}>
-            {(['day', 'week'] as const).map((mode) => (
+            {(['day', 'week', 'suggest'] as const).map((mode) => (
               <TouchableOpacity
                 key={mode}
-                style={{ flex: 1, paddingVertical: 7, borderRadius: 11, alignItems: 'center', backgroundColor: viewMode === mode ? '#FFFFFF' : 'transparent' }}
+                style={{ flex: 1, paddingVertical: 8, borderRadius: 11, alignItems: 'center', backgroundColor: viewMode === mode ? '#FFFFFF' : 'transparent' }}
                 onPress={() => setViewMode(mode)}
               >
                 <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: viewMode === mode ? '#17203A' : '#64748B' }}>
-                  {mode === 'day' ? `Edit ${selectedDay}` : 'Full Week Grid'}
+                  {mode === 'day' ? `Edit ${selectedDay}` : mode === 'week' ? 'Full Week' : 'Suggest Meals'}
                 </Text>
               </TouchableOpacity>
             ))}
           </View>
 
-          {viewMode === 'week' ? (
+          {viewMode === 'suggest' ? (
+            <View style={{ gap: 12 }}>
+              <View style={styles.card}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.cardTitle}>What do you feel like eating today?</Text>
+                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' }}>
+                      {inStockPantryCount} pantry item{inStockPantryCount === 1 ? '' : 's'} stocked
+                      {lowPantryCount > 0 ? ` · ${lowPantryCount} running low` : ''}
+                    </Text>
+                  </View>
+                  {onOpenPantry && (
+                    <TouchableOpacity
+                      style={[styles.yearlyPill, { backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0' }]}
+                      onPress={() => {
+                        onClose();
+                        onOpenPantry();
+                      }}
+                    >
+                      <Text style={[styles.yearlyPillText, { color: '#0F7F72' }]}>Open Pantry</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                <TextInput
+                  style={styles.fullInput}
+                  placeholder="Craving spicy, pasta, chicken, quick breakfast..."
+                  placeholderTextColor="#94A3B8"
+                  value={cravingText}
+                  onChangeText={setCravingText}
+                />
+
+                <Text style={styles.mealLabel}>Meal Slot</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                  {(['any', 'breakfast', 'lunch', 'dinner'] as MealSlotFilter[]).map((slot) => (
+                    <TouchableOpacity
+                      key={slot}
+                      style={[styles.yearlyPill, slotFilter === slot && styles.yearlyPillActive]}
+                      onPress={() => setSlotFilter(slot)}
+                    >
+                      <Text style={[styles.yearlyPillText, slotFilter === slot && { color: '#2F5FD0' }]}>
+                        {slot === 'any' ? 'Any Meal' : slot.charAt(0).toUpperCase() + slot.slice(1)}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+
+                <Text style={styles.mealLabel}>Mood / Preference</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                  {(['Anything', 'Quick', 'Healthy', 'Comfort', 'High Protein', 'Vegetarian'] as MealMoodTag[]).map((m) => (
+                    <TouchableOpacity
+                      key={m}
+                      style={[styles.yearlyPill, moodTag === m && styles.yearlyPillActive]}
+                      onPress={() => setMoodTag(m)}
+                    >
+                      <Text style={[styles.yearlyPillText, moodTag === m && { color: '#2F5FD0' }]}>{m}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              </View>
+
+              <View style={twoCol ? { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 } : { gap: 10 }}>
+                {suggestions.map((s) => {
+                  const badgeBg = s.matchPct >= 75 ? '#DCFCE7' : s.matchPct >= 40 ? '#FEF3C7' : '#F1F5F9';
+                  const badgeColor = s.matchPct >= 75 ? '#059669' : s.matchPct >= 40 ? '#B45309' : '#475569';
+                  return (
+                    <View key={s.id} style={[styles.card, twoCol && { width: '48.8%' }]}>
+                      <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.cardTitle}>{s.title}</Text>
+                          <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11.5, color: '#64748B' }}>
+                            {s.slot.charAt(0).toUpperCase() + s.slot.slice(1)} · {s.prepMinutes} min
+                            {s.isFamilyRecipe ? ' · Saved Recipe' : ''}
+                          </Text>
+                        </View>
+                        <View style={{ backgroundColor: badgeBg, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 10 }}>
+                          <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11, color: badgeColor }}>
+                            {s.matchPct}% Match
+                          </Text>
+                        </View>
+                      </View>
+
+                      {s.matchedIngredients.length > 0 && (
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
+                          {s.matchedIngredients.map((ing) => (
+                            <View key={`in-${ing}`} style={{ backgroundColor: '#ECFDF5', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 }}>
+                              <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11, color: '#0F7F72' }}>In pantry: {ing}</Text>
+                            </View>
+                          ))}
+                        </View>
+                      )}
+
+                      {s.missingIngredients.length > 0 && (
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
+                          {s.missingIngredients.map((ing) => (
+                            <View key={`miss-${ing}`} style={{ backgroundColor: '#FFFBEB', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 }}>
+                              <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11, color: '#B45309' }}>Need: {ing}</Text>
+                            </View>
+                          ))}
+                        </View>
+                      )}
+
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+                        <TouchableOpacity
+                          style={[styles.primaryBtn, { flex: 1, paddingVertical: 9 }]}
+                          onPress={() => handlePlanSuggestedMeal(s)}
+                        >
+                          <Text style={[styles.primaryBtnText, { fontSize: 12.5 }]}>Plan {selectedDay}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.groceryBtn, { flex: 1, marginTop: 0, paddingVertical: 9 }]}
+                          onPress={() => handleCookSuggestedMeal(s)}
+                        >
+                          <Text style={[styles.groceryBtnText, { fontSize: 12.5 }]}>Cook Now</Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {s.missingIngredients.length > 0 && (
+                        <TouchableOpacity
+                          style={{ alignItems: 'center', paddingVertical: 4 }}
+                          onPress={() => handleAddMissingToGrocery(s)}
+                        >
+                          <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#2F5FD0' }}>
+                            + Add {s.missingIngredients.length} missing to Grocery List
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          ) : viewMode === 'week' ? (
             <View style={{ gap: 10 }}>
               {DAYS_OF_WEEK.map((d) => {
                 const plan = meals[d] || { breakfast: '', lunch: '', dinner: '' };

@@ -678,7 +678,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   pillarCard: {
-    width: (Dimensions.get('window').width - 42) / 2,
+    width: '48.2%',
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
     padding: 14,
@@ -854,7 +854,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   summaryStatBox: {
-    width: (Dimensions.get('window').width - 42) / 2,
+    width: '48.2%',
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
     padding: 14,

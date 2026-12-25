@@ -9,6 +9,7 @@ import {
   Animated,
   PanResponder,
   Dimensions,
+  useWindowDimensions,
   Share,
   Image,
 } from 'react-native';
@@ -88,6 +89,14 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   onToggleTravelRoute,
   isTravelRouteActive = false,
 }) => {
+  const { width: winW, height: winH } = useWindowDimensions();
+  const isWide = winW >= 600;
+  const peekHeight = Math.max(220, Math.round(winH * (winW > winH ? 0.44 : 0.33)));
+  const expandedHeight = Math.round(winH * (winW > winH ? 0.88 : 0.85));
+  const peekRef = useRef(peekHeight);
+  const expandedRef = useRef(expandedHeight);
+  peekRef.current = peekHeight;
+  expandedRef.current = expandedHeight;
   const {
     deviceId,
     circleId,
@@ -441,7 +450,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   };
 
   // Draggable Animated Sheet Height
-  const startH = initialExpanded ? EXPANDED_SHEET_HEIGHT : PEEK_SHEET_HEIGHT;
+  const startH = initialExpanded ? expandedHeight : peekHeight;
   const sheetHeight = useRef(new Animated.Value(startH)).current;
   const currentHeightRef = useRef<number>(startH);
   const [isExpanded, setIsExpanded] = useState<boolean>(!!initialExpanded);
@@ -452,7 +461,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
 
   useEffect(() => {
     if (visible) {
-      const targetH = initialExpanded ? EXPANDED_SHEET_HEIGHT : PEEK_SHEET_HEIGHT;
+      const targetH = initialExpanded ? expandedHeight : peekHeight;
       currentHeightRef.current = targetH;
       setIsExpanded(!!initialExpanded);
       sheetHeight.setValue(targetH);
@@ -460,7 +469,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
       setIsListening(false);
       setIsSpeaking(false);
     }
-  }, [visible, initialExpanded]);
+  }, [visible, initialExpanded, peekHeight, expandedHeight]);
 
   // PanResponder for dragging the sheet bigger or smaller
   const panResponder = useRef(
@@ -471,7 +480,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
       onMoveShouldSetPanResponderCapture: (_, gesture) => Math.abs(gesture.dy) > 4,
       onPanResponderMove: (_, gesture) => {
         const newH = currentHeightRef.current - gesture.dy;
-        if (newH >= PEEK_SHEET_HEIGHT * 0.7 && newH <= EXPANDED_SHEET_HEIGHT + 25) {
+        if (newH >= peekRef.current * 0.7 && newH <= expandedRef.current + 25) {
           sheetHeight.setValue(newH);
         }
       },
@@ -481,11 +490,11 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
             // Dragged UP from peek -> Expand full!
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             Animated.spring(sheetHeight, {
-              toValue: EXPANDED_SHEET_HEIGHT,
+              toValue: expandedRef.current,
               useNativeDriver: false,
               bounciness: 4,
             }).start(() => {
-              currentHeightRef.current = EXPANDED_SHEET_HEIGHT;
+              currentHeightRef.current = expandedRef.current;
               setIsExpanded(true);
             });
           } else if (gesture.dy > 50) {
@@ -494,11 +503,11 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
           } else {
             // Return to peek
             Animated.spring(sheetHeight, {
-              toValue: PEEK_SHEET_HEIGHT,
+              toValue: peekRef.current,
               useNativeDriver: false,
               bounciness: 4,
             }).start(() => {
-              currentHeightRef.current = PEEK_SHEET_HEIGHT;
+              currentHeightRef.current = peekRef.current;
             });
           }
         } else {
@@ -507,21 +516,21 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
             // Dragged DOWN from expanded -> Shrink to peek!
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             Animated.spring(sheetHeight, {
-              toValue: PEEK_SHEET_HEIGHT,
+              toValue: peekRef.current,
               useNativeDriver: false,
               bounciness: 4,
             }).start(() => {
-              currentHeightRef.current = PEEK_SHEET_HEIGHT;
+              currentHeightRef.current = peekRef.current;
               setIsExpanded(false);
             });
           } else {
             // Return to expanded
             Animated.spring(sheetHeight, {
-              toValue: EXPANDED_SHEET_HEIGHT,
+              toValue: expandedRef.current,
               useNativeDriver: false,
               bounciness: 4,
             }).start(() => {
-              currentHeightRef.current = EXPANDED_SHEET_HEIGHT;
+              currentHeightRef.current = expandedRef.current;
             });
           }
         }
@@ -546,7 +555,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
 
   const toggleExpand = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const targetH = isExpanded ? PEEK_SHEET_HEIGHT : EXPANDED_SHEET_HEIGHT;
+    const targetH = isExpanded ? peekRef.current : expandedRef.current;
     Animated.spring(sheetHeight, {
       toValue: targetH,
       useNativeDriver: false,
@@ -563,11 +572,11 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
     if (!isExpanded && offsetY > 6) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       Animated.spring(sheetHeight, {
-        toValue: EXPANDED_SHEET_HEIGHT,
+        toValue: expandedRef.current,
         useNativeDriver: false,
         bounciness: 4,
       }).start(() => {
-        currentHeightRef.current = EXPANDED_SHEET_HEIGHT;
+        currentHeightRef.current = expandedRef.current;
         setIsExpanded(true);
       });
     }
@@ -652,7 +661,13 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   return (
     <View style={styles.sheetOverlay} pointerEvents="box-none">
       {/* Draggable Modal Bottom Sheet */}
-      <Animated.View style={[styles.sheetContainer, { height: sheetHeight }]}>
+      <Animated.View
+        style={[
+          styles.sheetContainer,
+          { height: sheetHeight },
+          isWide && { width: '100%', maxWidth: 600, alignSelf: 'center' },
+        ]}
+      >
         {/* 1. Drag Handle Tab: Clean bar for dragging up/down with minimal top spacing */}
         <View style={styles.dragHandleWrapper} {...panResponder.panHandlers}>
           <View style={styles.dragHandle} />

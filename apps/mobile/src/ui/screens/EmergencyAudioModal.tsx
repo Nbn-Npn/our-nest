@@ -6,7 +6,6 @@ import {
   Modal,
   TouchableOpacity,
   Animated,
-  Dimensions,
   Platform,
 } from 'react-native';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
@@ -22,8 +21,6 @@ interface EmergencyAudioModalProps {
   member: CircleMember | null;
   onClose: () => void;
 }
-
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 export const EmergencyAudioModal: React.FC<EmergencyAudioModalProps> = ({
   visible,

@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 export type NavTab = 'alerts' | 'map' | 'circle';
 
@@ -12,9 +13,15 @@ interface BottomNavBarProps {
 export const BottomNavBar: React.FC<BottomNavBarProps> = ({ activeTab, onTabChange }) => {
   const ACTIVE_COLOR = '#2F5FD0';
   const INACTIVE_COLOR = '#4A5372';
+  const { isLandscape, isTablet } = useResponsiveLayout();
 
   return (
-    <View style={styles.navContainer}>
+    <View
+      style={[
+        styles.navContainer,
+        (isLandscape || isTablet) && { maxWidth: 420, height: isLandscape ? 58 : 66, bottom: isLandscape ? 10 : 18 },
+      ]}
+    >
       {/* 1. Alerts Tab (Left) */}
       <TouchableOpacity
         style={[styles.tabItem, activeTab === 'alerts' && styles.tabItemActive]}

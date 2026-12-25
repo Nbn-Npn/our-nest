@@ -108,3 +108,9 @@ Prepare these declarations in Play Console before production review:
 6. **Kids App Control** — *"Healthy Screen Time, Made Simple"* (`designed/our-nest-06-kids-app-control-1080x1920.png`, UI mockup)
 7. **Driving Safety & Route History** — *"Safer Drives & Route History"* (`designed/our-nest-07-driving-safety-1080x1920.png`, UI mockup)
 8. **Privacy & Ghost Mode** — *"Private by Design. Built for Trust."* (`designed/our-nest-08-privacy-ghost-mode-1080x1920.png`, UI mockup)
+
+### Tablet Landscape Screenshots (4/4 — `1920 × 1080 px`, 16:9)
+1. **Live Map (Landscape Split-View)** — *"Built for Tablets — In Full Landscape"* (`designed-tablet/our-nest-tablet-01-live-map-1920x1080.png`)
+2. **Smart Pantry & Auto-Grocery Sync** — *"Track Pantry. Auto-Fill Groceries."* (`designed-tablet/our-nest-tablet-02-pantry-groceries-1920x1080.png`)
+3. **Smart Meal Suggester** — *"What's for Dinner? Ask Your Pantry."* (`designed-tablet/our-nest-tablet-03-meal-suggester-1920x1080.png`)
+4. **4-Column Hub & Safety Dashboard** — *"Safety, Screen Time & Daily Life — Together"* (`designed-tablet/our-nest-tablet-04-hub-safety-dashboard-1920x1080.png`)

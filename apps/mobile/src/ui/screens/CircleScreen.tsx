@@ -29,6 +29,8 @@ import {
 import { ListsModal, CalendarModal } from './hub/ListsAndCalendarModals';
 import { BudgetModal, DocumentsModal } from './hub/BudgetAndDocsModals';
 import { SpecialDaysModal, MealsModal } from './hub/SpecialDaysAndMealsModals';
+import { PantryModal } from './hub/PantryModal';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import { TimetableModal, RecipesModal, GalleryModal } from './hub/TimetableRecipesGalleryModals';
 import { AppControlModal, TasksModal } from './hub/AppControlAndTasksModals';
 import { NotesModal } from './hub/NotesModal';
@@ -119,9 +121,12 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   } = useGuardian();
 
   const { showDialog } = useAppDialog();
+  const { isLandscape, gridColumns, contentMaxWidth } = useResponsiveLayout();
+  const tileWidthPct = gridColumns === 4 ? '23.6%' : gridColumns === 3 ? '32%' : '48.6%';
 
   // All-in-One Family Hub State
   const [hubData, setHubData] = useState<CircleHubData | null>(null);
+  const [mealsInitialMode, setMealsInitialMode] = useState<'day' | 'week' | 'suggest'>('day');
   const [activeHubTool, setActiveHubTool] = useState<
     | null
     | 'people'
@@ -134,6 +139,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     | 'documents'
     | 'specialDays'
     | 'meals'
+    | 'pantry'
     | 'timetable'
     | 'recipes'
     | 'gallery'
@@ -412,7 +418,15 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     <View style={styles.container}>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            maxWidth: contentMaxWidth,
+            width: '100%',
+            alignSelf: 'center',
+            paddingTop: isLandscape ? 88 : 114,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
         nestedScrollEnabled={true}
       >
@@ -587,12 +601,36 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               ),
             },
             {
+              key: 'pantry',
+              title: 'Pantry',
+              subtitle: (() => {
+                const total = hubData?.pantry?.length ?? 0;
+                const low = (hubData?.pantry || []).filter(
+                  (p) => Number(p.quantity) <= Number(p.lowThreshold ?? 1)
+                ).length;
+                if (total === 0) return 'Track stock & auto-groceries';
+                return low > 0 ? `${total} items · ${low} running low` : `${total} items in stock`;
+              })(),
+              iconBg: '#CCFBF1',
+              stroke: '#0F7F72',
+              onPress: () => setActiveHubTool('pantry'),
+              icon: (
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Rect x="4" y="4" width="16" height="16" rx="3" />
+                  <Path d="M4 10h16M9 4v6M15 10v10" />
+                </Svg>
+              ),
+            },
+            {
               key: 'meals',
               title: 'Meals',
-              subtitle: 'Start your meal plan for the week',
+              subtitle: 'Plan week & pantry ideas',
               iconBg: '#DBEAFE',
               stroke: '#0284C7',
-              onPress: () => setActiveHubTool('meals'),
+              onPress: () => {
+                setMealsInitialMode('day');
+                setActiveHubTool('meals');
+              },
               icon: (
                 <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0284C7" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
                   <Circle cx="12" cy="12" r="5" />
@@ -797,7 +835,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
           ].map((tile) => (
             <TouchableOpacity
               key={tile.key}
-              style={styles.hubCard}
+              style={[styles.hubCard, { width: tileWidthPct }]}
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 tile.onPress();
@@ -1297,11 +1335,25 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
             specialDays={hubData.specialDays}
             onClose={() => setActiveHubTool(null)}
           />
+          <PantryModal
+            visible={activeHubTool === 'pantry'}
+            circleId={circleId}
+            pantry={hubData.pantry || []}
+            currentUserName={userProfile.name || 'Member'}
+            onClose={() => setActiveHubTool(null)}
+            onOpenMealSuggestions={() => {
+              setMealsInitialMode('suggest');
+              setActiveHubTool('meals');
+            }}
+          />
           <MealsModal
             visible={activeHubTool === 'meals'}
             circleId={circleId}
             meals={hubData.meals}
             recipes={hubData.recipes || []}
+            pantry={hubData.pantry || []}
+            initialViewMode={mealsInitialMode}
+            onOpenPantry={() => setActiveHubTool('pantry')}
             onClose={() => setActiveHubTool(null)}
           />
           <TimetableModal

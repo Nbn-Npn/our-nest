@@ -1105,6 +1105,7 @@ export const FirebaseService = {
       documentFolders: hub.documentFolders || [],
       specialDays: hub.specialDays || [],
       meals: hub.meals || {},
+      pantry: hub.pantry || [],
       timetable: hub.timetable || [],
       recipes: hub.recipes || [],
       gallery: hub.gallery || [],

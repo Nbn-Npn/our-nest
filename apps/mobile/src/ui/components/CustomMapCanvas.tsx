@@ -1,13 +1,11 @@
 import React from 'react';
-import { View, StyleSheet, Dimensions, Text } from 'react-native';
+import { View, StyleSheet, Text } from 'react-native';
 import { Theme } from '../theme';
 import { CircleMember } from '../../types';
 
 interface CustomMapCanvasProps {
   members: CircleMember[];
 }
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 export const CustomMapCanvas: React.FC<CustomMapCanvasProps> = ({ members }) => {
   return (

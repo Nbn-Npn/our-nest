@@ -5,7 +5,7 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Dimensions,
+  useWindowDimensions,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { CircleHubData } from '../../core/FamilyHubService';
@@ -31,7 +31,8 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
   ({ hubData, currentUserName, safetyTimers = [], elderlyCheckIns = [], liveWeather = null, onOpenTool }) => {
     const bannerScrollRef = useRef<ScrollView | null>(null);
     const [bannerIndex, setBannerIndex] = useState(0);
-    const bannerWidth = Dimensions.get('window').width - 32;
+    const { width: winW } = useWindowDimensions();
+    const bannerWidth = Math.max(240, Math.min(winW, 1080) - 32);
 
     const dynamicReminders = useMemo(() => {
       const slides: {

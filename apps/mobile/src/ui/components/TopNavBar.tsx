@@ -9,6 +9,7 @@ import {
   Image,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 
 interface TopNavBarProps {
   circleName?: string;
@@ -31,9 +32,21 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   onCirclePress,
   onProfilePress,
 }) => {
+  const { isLandscape, isTablet } = useResponsiveLayout();
   return (
-    <View style={styles.topContainer} pointerEvents="box-none">
-      <View style={styles.contentRow}>
+    <View
+      style={[
+        styles.topContainer,
+        isLandscape && { top: Platform.OS === 'android' ? 14 : 16 },
+      ]}
+      pointerEvents="box-none"
+    >
+      <View
+        style={[
+          styles.contentRow,
+          (isTablet || isLandscape) && { maxWidth: 980 },
+        ]}
+      >
         {/* 1. Left: Inbox Button */}
         <TouchableOpacity
           style={styles.inboxButton}
