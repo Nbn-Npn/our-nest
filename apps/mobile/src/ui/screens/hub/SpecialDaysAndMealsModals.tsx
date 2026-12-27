@@ -128,7 +128,7 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
           <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 14, padding: 3, gap: 3 }}>
             {(['list', 'calendar'] as const).map((mode) => (
               <TouchableOpacity
@@ -477,14 +477,11 @@ export const MealsModal: React.FC<
 
         <ScrollView
           style={styles.body}
-          contentContainerStyle={{
-            paddingBottom: 40,
+           nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64,
             gap: 12,
             maxWidth: modalMaxWidth,
             alignSelf: 'center',
-            width: '100%',
-          }}
-        >
+            width: '100%', flexGrow: 1 }}>
           <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 14, padding: 3, gap: 3 }}>
             {(['day', 'week', 'suggest'] as const).map((mode) => (
               <TouchableOpacity
@@ -749,7 +746,7 @@ const styles = StyleSheet.create({
   headerCenter: { alignItems: 'center' },
   headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
   headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
-  body: { flex: 1, padding: 16 },
+  body: { flex: 1 },
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,

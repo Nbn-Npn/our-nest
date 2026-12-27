@@ -338,7 +338,7 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
                 <Path d="M12 5v14M5 12h14" />
               </Svg>
               <Text style={[styles.fallbackBtnText, isSOSActive && styles.fallbackBtnTextActiveSOS]}>
-                Medical ICE Card
+                {iceCards.length > 0 ? `Medical ICE (${iceCards.length})` : 'Set Up Medical ICE'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -388,7 +388,12 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
         visible={isIceOpen}
         circleId={circleId}
         iceCards={iceCards}
-        onClose={() => setIsIceOpen(false)}
+        onClose={() => {
+          setIsIceOpen(false);
+          FamilyHubService.getInstance().getHubData(circleId).then((d) => {
+            setIceCards(d?.iceCards || []);
+          }).catch(() => {});
+        }}
       />
     </Modal>
   );

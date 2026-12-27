@@ -92,7 +92,7 @@ export const CirclePeopleModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 10 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10, flexGrow: 1 }}>
           {/* Self Card */}
           <TouchableOpacity
             style={styles.itemCard}
@@ -230,7 +230,7 @@ export const CirclePlacesModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 10 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10, flexGrow: 1 }}>
           {geofences.map((zone) => {
             const color = zone.color || '#2F5FD0';
             const isActive = zone.is_active !== false;
@@ -313,7 +313,7 @@ export const CircleDevicesModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 10 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10, flexGrow: 1 }}>
           {devices.map((dev) => (
             <TouchableOpacity
               key={dev.id}
@@ -405,7 +405,7 @@ export const CirclePetsModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 10 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10, flexGrow: 1 }}>
           {petMembers.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.rowSub}>No pet GPS collars paired yet. Tap + to add one.</Text>
@@ -467,7 +467,7 @@ const styles = StyleSheet.create({
   headerCenter: { alignItems: 'center' },
   headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
   headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
-  body: { flex: 1, padding: 16 },
+  body: { flex: 1 },
   itemCard: {
     flexDirection: 'row',
     alignItems: 'center',

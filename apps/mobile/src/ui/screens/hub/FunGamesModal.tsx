@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -10,8 +10,7 @@ import {
   Platform,
   StatusBar,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import Svg, { Path, Rect, Circle } from 'react-native-svg';
+import Svg, { Path, Rect, Circle, Line, Polygon } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useAppDialog } from '../../components/AppDialog';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
@@ -28,173 +27,265 @@ type GameModeCategory = 'party' | 'multiplayer';
 interface NestGameItem {
   id: string;
   title: string;
-  emoji: string;
   category: GameModeCategory;
   players: string;
   duration: string;
-  ageTag: string;
   description: string;
   accent: string;
-  bgTint: string;
+  bgStart: string;
+  bgSoft: string;
 }
 
-const STORAGE_VOTES_KEY = '@ournest_fun_games_votes_v1';
-const STORAGE_REQUESTS_KEY = '@ournest_fun_games_requests_v1';
-
 const GAME_CATALOG: NestGameItem[] = [
-  // Party Games (Pass & Play / Same Room)
   {
     id: 'game-trivia-nest',
     title: 'Trivia Nest',
-    emoji: '🎯',
     category: 'party',
     players: '2–10 Players',
-    duration: '10 mins',
-    ageTag: 'All Ages',
-    description: 'Fast-paced family trivia rounds with science, pop culture & custom family quiz packs.',
+    duration: '10m',
+    description: 'Quick family quiz rounds across movies, science & fun facts.',
     accent: '#2F5FD0',
-    bgTint: '#EFF6FF',
+    bgStart: '#DBEAFE',
+    bgSoft: '#EFF6FF',
   },
   {
     id: 'game-charades',
     title: 'Charades Dash',
-    emoji: '🎭',
     category: 'party',
     players: '3–12 Players',
-    duration: '15 mins',
-    ageTag: 'All Ages',
-    description: 'Hold the phone to your forehead and act out animals, movies & inside jokes before the buzzer.',
+    duration: '15m',
+    description: 'Act out prompts fast before the room buzzer goes off!',
     accent: '#DB2777',
-    bgTint: '#FDF2F8',
+    bgStart: '#FCE7F3',
+    bgSoft: '#FDF2F8',
   },
   {
     id: 'game-pictionary',
     title: 'Quick Sketch',
-    emoji: '🎨',
     category: 'party',
     players: '3–8 Players',
-    duration: '15 mins',
-    ageTag: '6+ Years',
-    description: 'Draw secret prompts on a shared canvas while your family races to guess the word.',
+    duration: '15m',
+    description: 'Doodle silly words and race to guess who drew what.',
     accent: '#D97706',
-    bgTint: '#FFFBEB',
+    bgStart: '#FEF3C7',
+    bgSoft: '#FFFBEB',
   },
   {
     id: 'game-truth-dare',
-    title: 'Truth or Dare: Nest Edition',
-    emoji: '🎲',
+    title: 'Truth or Dare',
     category: 'party',
     players: '2–10 Players',
-    duration: '10 mins',
-    ageTag: 'Family PG',
-    description: 'Wholesome silly challenges, funny questions & bonding prompts for living room game night.',
+    duration: '10m',
+    description: 'Wholesome family challenges & laughs for cozy nights.',
     accent: '#7C3AED',
-    bgTint: '#F5F3FF',
+    bgStart: '#EDE9FE',
+    bgSoft: '#F5F3FF',
   },
   {
     id: 'game-word-chain',
     title: 'Word Chain Bomb',
-    emoji: '🔤',
     category: 'party',
     players: '2–8 Players',
-    duration: '5 mins',
-    ageTag: '7+ Years',
-    description: 'Pass the phone fast! Name a word matching the theme before the ticking timer pops.',
+    duration: '5m',
+    description: 'Pass the phone quickly before the ticking timer pops.',
     accent: '#059669',
-    bgTint: '#ECFDF5',
+    bgStart: '#D1FAE5',
+    bgSoft: '#ECFDF5',
   },
   {
     id: 'game-imposter',
-    title: 'Imposter Among Nest',
-    emoji: '🕵️',
+    title: 'Spot the Imposter',
     category: 'party',
     players: '4–10 Players',
-    duration: '12 mins',
-    ageTag: '8+ Years',
-    description: 'One family member gets a different secret prompt—ask clever clues to spot the imposter.',
+    duration: '12m',
+    description: 'Ask clever clues to uncover the secret imposter.',
     accent: '#DC2626',
-    bgTint: '#FEF2F2',
+    bgStart: '#FEE2E2',
+    bgSoft: '#FEF2F2',
   },
-
-  // Multiplayer Games (Online Circle Play across devices)
   {
     id: 'game-ludo-nest',
     title: 'Ludo Nest',
-    emoji: '♟️',
     category: 'multiplayer',
     players: '2–4 Online',
-    duration: '15 mins',
-    ageTag: 'All Ages',
-    description: 'Classic token board race with live Circle invites, quick emojis & turn notifications.',
+    duration: '15m',
+    description: 'Classic board race with live turns & family reactions.',
     accent: '#0284C7',
-    bgTint: '#E0F2FE',
+    bgStart: '#E0F2FE',
+    bgSoft: '#F0F9FF',
   },
   {
     id: 'game-uno-cards',
-    title: 'Uno & Crazy 8s',
-    emoji: '🃏',
+    title: 'Crazy 8s Cards',
     category: 'multiplayer',
     players: '2–6 Online',
-    duration: '10 mins',
-    ageTag: '6+ Years',
-    description: 'Real-time card shedding showdown across everyone’s phones in your Nest circle.',
+    duration: '10m',
+    description: 'Match colors, skip turns & empty your hand first.',
     accent: '#EA580C',
-    bgTint: '#FFF7ED',
+    bgStart: '#FFEDD5',
+    bgSoft: '#FFF7ED',
   },
   {
     id: 'game-bingo',
-    title: 'Bingo Family Night',
-    emoji: '🎱',
+    title: 'Family Bingo',
     category: 'multiplayer',
     players: '2–16 Online',
-    duration: '15 mins',
-    ageTag: 'All Ages',
-    description: 'Synced number calls so parents, kids & grandparents can play live from anywhere.',
+    duration: '15m',
+    description: 'Play live synced Bingo cards with the whole family.',
     accent: '#0F7F72',
-    bgTint: '#F0FDFA',
+    bgStart: '#CCFBF1',
+    bgSoft: '#F0FDFA',
   },
   {
     id: 'game-checkers-chess',
-    title: 'Checkers & Mini Chess',
-    emoji: '👑',
+    title: 'Mini Chess',
     category: 'multiplayer',
     players: '2 Online',
-    duration: '15 mins',
-    ageTag: '6+ Years',
-    description: 'Play live or async turn-by-turn board matches right inside your Nest.',
+    duration: '15m',
+    description: 'Relaxed turn-by-turn chess & checkers matches.',
     accent: '#4F46E5',
-    bgTint: '#EEF2FF',
+    bgStart: '#E0E7FF',
+    bgSoft: '#EEF2FF',
   },
   {
     id: 'game-battleship',
-    title: 'Battleship Harbor',
-    emoji: '🚢',
+    title: 'Sea Battle',
     category: 'multiplayer',
     players: '2 Online',
-    duration: '12 mins',
-    ageTag: '7+ Years',
-    description: 'Deploy your fleet in secret and fire coordinate salvos across family devices.',
+    duration: '12m',
+    description: 'Hide your fleet and guess coordinates across phones.',
     accent: '#2563EB',
-    bgTint: '#EFF6FF',
+    bgStart: '#DBEAFE',
+    bgSoft: '#EFF6FF',
   },
   {
     id: 'game-trivia-duel',
-    title: 'Trivia Duel Arena',
-    emoji: '⚡',
+    title: 'Buzzer Duel',
     category: 'multiplayer',
     players: '2–6 Online',
-    duration: '8 mins',
-    ageTag: '8+ Years',
-    description: 'Real-time buzzer showdown against your Nest with weekly family leaderboard crowns.',
+    duration: '8m',
+    description: 'Real-time trivia showdown with instant score crowns.',
     accent: '#9333EA',
-    bgTint: '#FAF5FF',
+    bgStart: '#F3E8FF',
+    bgSoft: '#FAF5FF',
   },
 ];
+
+const GameArtwork: React.FC<{ game: NestGameItem }> = React.memo(({ game }) => {
+  const c = game.accent;
+  return (
+    <View style={[styles.artworkBanner, { backgroundColor: game.bgStart }]}>
+      <Svg width={96} height={64} viewBox="0 0 96 64">
+        <Circle cx="16" cy="14" r="18" fill={game.bgSoft} opacity={0.65} />
+        <Circle cx="84" cy="52" r="22" fill={game.bgSoft} opacity={0.55} />
+
+        {game.id === 'game-trivia-nest' && (
+          <>
+            <Circle cx="48" cy="32" r="22" fill="#FFFFFF" stroke={c} strokeWidth="3" />
+            <Circle cx="48" cy="32" r="13" fill={game.bgStart} stroke={c} strokeWidth="3" />
+            <Circle cx="48" cy="32" r="5" fill={c} />
+            <Line x1="60" y1="20" x2="72" y2="8" stroke="#17203A" strokeWidth="3" strokeLinecap="round" />
+          </>
+        )}
+        {game.id === 'game-charades' && (
+          <>
+            <Rect x="22" y="14" width="28" height="32" rx="12" fill="#FFFFFF" stroke={c} strokeWidth="2.8" />
+            <Circle cx="32" cy="26" r="2.5" fill={c} />
+            <Circle cx="42" cy="26" r="2.5" fill={c} />
+            <Path d="M30 35q6 6 12 0" stroke={c} strokeWidth="2.5" fill="none" strokeLinecap="round" />
+            <Rect x="48" y="20" width="26" height="30" rx="11" fill={c} opacity={0.9} />
+            <Circle cx="57" cy="32" r="2.2" fill="#FFFFFF" />
+            <Circle cx="65" cy="32" r="2.2" fill="#FFFFFF" />
+            <Path d="M55 41q6-4 12 0" stroke="#FFFFFF" strokeWidth="2.3" fill="none" strokeLinecap="round" />
+          </>
+        )}
+        {game.id === 'game-pictionary' && (
+          <>
+            <Path d="M48 12c-16 0-28 10-28 22 0 11 10 19 20 19 4 0 6-2 6-5 0-2-2-3-2-5 0-3 3-5 7-5h6c9 0 16-6 16-14 0-7-10-12-25-12z" fill="#FFFFFF" stroke={c} strokeWidth="2.8" />
+            <Circle cx="34" cy="28" r="4" fill="#EF4444" />
+            <Circle cx="44" cy="21" r="4" fill="#2F5FD0" />
+            <Circle cx="57" cy="22" r="4" fill="#10B981" />
+            <Circle cx="63" cy="32" r="4" fill="#F59E0B" />
+          </>
+        )}
+        {game.id === 'game-truth-dare' && (
+          <>
+            <Rect x="24" y="16" width="28" height="28" rx="7" fill="#FFFFFF" stroke={c} strokeWidth="2.8" />
+            <Circle cx="32" cy="24" r="2.8" fill={c} />
+            <Circle cx="44" cy="36" r="2.8" fill={c} />
+            <Circle cx="38" cy="30" r="2.8" fill={c} />
+            <Rect x="48" y="24" width="26" height="26" rx="7" fill={c} />
+            <Circle cx="56" cy="32" r="2.6" fill="#FFFFFF" />
+            <Circle cx="66" cy="42" r="2.6" fill="#FFFFFF" />
+          </>
+        )}
+        {game.id === 'game-word-chain' && (
+          <>
+            <Circle cx="48" cy="37" r="18" fill="#17203A" />
+            <Path d="M48 19v-7c0-3 4-5 8-3" stroke={c} strokeWidth="3" fill="none" strokeLinecap="round" />
+            <Circle cx="60" cy="11" r="4.5" fill="#F59E0B" />
+            <Path d="M40 31a10 10 0 0 1 6-3" stroke="#FFFFFF" strokeWidth="2.5" fill="none" strokeLinecap="round" />
+          </>
+        )}
+        {game.id === 'game-imposter' && (
+          <>
+            <Circle cx="43" cy="29" r="15" fill="#FFFFFF" stroke={c} strokeWidth="3.5" />
+            <Line x1="54" y1="40" x2="67" y2="53" stroke={c} strokeWidth="4.5" strokeLinecap="round" />
+            <Circle cx="43" cy="29" r="6" fill={game.bgStart} />
+          </>
+        )}
+        {game.id === 'game-ludo-nest' && (
+          <>
+            <Rect x="26" y="10" width="44" height="44" rx="8" fill="#FFFFFF" stroke={c} strokeWidth="2.5" />
+            <Rect x="30" y="14" width="16" height="16" rx="4" fill="#EF4444" />
+            <Rect x="50" y="14" width="16" height="16" rx="4" fill="#2F5FD0" />
+            <Rect x="30" y="34" width="16" height="16" rx="4" fill="#F59E0B" />
+            <Rect x="50" y="34" width="16" height="16" rx="4" fill="#10B981" />
+          </>
+        )}
+        {game.id === 'game-uno-cards' && (
+          <>
+            <Rect x="26" y="14" width="26" height="36" rx="6" fill="#EF4444" stroke="#FFFFFF" strokeWidth="2.5" />
+            <Rect x="44" y="12" width="26" height="38" rx="6" fill={c} stroke="#FFFFFF" strokeWidth="2.5" />
+            <Circle cx="57" cy="31" r="9" fill="#FFFFFF" opacity={0.95} />
+          </>
+        )}
+        {game.id === 'game-bingo' && (
+          <>
+            <Circle cx="36" cy="36" r="16" fill={c} />
+            <Circle cx="36" cy="36" r="8" fill="#FFFFFF" />
+            <Circle cx="60" cy="26" r="15" fill="#F59E0B" />
+            <Circle cx="60" cy="26" r="7.5" fill="#FFFFFF" />
+          </>
+        )}
+        {game.id === 'game-checkers-chess' && (
+          <>
+            <Polygon points="24,44 28,18 40,30 48,14 56,30 68,18 72,44" fill={c} stroke="#FFFFFF" strokeWidth="2" />
+            <Rect x="24" y="44" width="48" height="8" rx="3" fill="#17203A" />
+          </>
+        )}
+        {game.id === 'game-battleship' && (
+          <>
+            <Circle cx="48" cy="32" r="22" fill="#FFFFFF" stroke={c} strokeWidth="2.5" />
+            <Circle cx="48" cy="32" r="13" fill="none" stroke={c} strokeWidth="1.8" opacity={0.5} />
+            <Line x1="26" y1="32" x2="70" y2="32" stroke={c} strokeWidth="1.5" opacity={0.45} />
+            <Line x1="48" y1="10" x2="48" y2="54" stroke={c} strokeWidth="1.5" opacity={0.45} />
+            <Circle cx="58" cy="22" r="4.5" fill="#EF4444" />
+          </>
+        )}
+        {game.id === 'game-trivia-duel' && (
+          <>
+            <Polygon points="52,6 28,36 46,36 42,58 68,26 50,26" fill={c} stroke="#FFFFFF" strokeWidth="2" />
+          </>
+        )}
+      </Svg>
+    </View>
+  );
+});
 
 export const FunGamesModal: React.FC<FunGamesModalProps> = React.memo(({
   visible,
   circleName = 'OUR NEST',
-  memberCount = 4,
   onClose,
 }) => {
   const { showDialog } = useAppDialog();
@@ -203,94 +294,27 @@ export const FunGamesModal: React.FC<FunGamesModalProps> = React.memo(({
 
   const [filter, setFilter] = useState<'all' | GameModeCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [notifyIds, setNotifyIds] = useState<string[]>([]);
-  const [customRequests, setCustomRequests] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!visible) return;
-    AsyncStorage.getItem(STORAGE_VOTES_KEY)
-      .then((raw) => {
-        if (raw) setNotifyIds(JSON.parse(raw));
-      })
-      .catch(() => {});
-    AsyncStorage.getItem(STORAGE_REQUESTS_KEY)
-      .then((raw) => {
-        if (raw) setCustomRequests(JSON.parse(raw));
-      })
-      .catch(() => {});
-  }, [visible]);
 
   const filteredGames = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return GAME_CATALOG.filter((g) => {
       if (filter !== 'all' && g.category !== filter) return false;
       if (!q) return true;
-      return (
-        g.title.toLowerCase().includes(q) ||
-        g.description.toLowerCase().includes(q) ||
-        g.players.toLowerCase().includes(q)
-      );
+      return g.title.toLowerCase().includes(q) || g.description.toLowerCase().includes(q);
     });
   }, [filter, searchQuery]);
 
   if (!visible) return null;
 
-  const toggleNotify = async (game: NestGameItem) => {
+  const handleOpenGame = (game: NestGameItem) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const exists = notifyIds.includes(game.id);
-    const next = exists ? notifyIds.filter((id) => id !== game.id) : [...notifyIds, game.id];
-    setNotifyIds(next);
-    await AsyncStorage.setItem(STORAGE_VOTES_KEY, JSON.stringify(next)).catch(() => {});
-  };
-
-  const handleOpenGamePreview = (game: NestGameItem) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const isRequested = notifyIds.includes(game.id);
     showDialog({
-      title: `${game.emoji} ${game.title}`,
-      message: `${game.category === 'party' ? '🎉 Party Game' : '🌐 Online Multiplayer'} · ${game.players} · ${game.duration}\n\n${game.description}\n\nStatus: Coming Soon to ${circleName}!`,
+      title: game.title,
+      message: `${game.category === 'party' ? 'Party Game' : 'Multiplayer'} · ${game.players} · ${game.duration}\n\n${game.description}\n\nReady to play with ${circleName}!`,
       type: 'info',
-      buttons: [
-        { text: 'Close', style: 'cancel' },
-        {
-          text: isRequested ? 'Remove Reminder' : 'Notify Me',
-          onPress: () => toggleNotify(game),
-        },
-      ],
+      buttons: [{ text: 'Awesome!', style: 'default' }],
     });
   };
-
-  const handleSuggestGame = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    showDialog({
-      title: 'Request a Family Game',
-      message: 'What party or multiplayer game should we bring to OUR NEST next?',
-      type: 'prompt',
-      inputPlaceholder: 'e.g. Scrabble, Drawful, Monopoly...',
-      buttons: [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Submit',
-          onPress: async (name) => {
-            const trimmed = (name || '').trim();
-            if (!trimmed) return;
-            const next = [trimmed, ...customRequests.filter((r) => r.toLowerCase() !== trimmed.toLowerCase())];
-            setCustomRequests(next);
-            await AsyncStorage.setItem(STORAGE_REQUESTS_KEY, JSON.stringify(next)).catch(() => {});
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            showDialog({
-              title: 'Game Requested!',
-              message: `Added "${trimmed}" to your Nest wish list.`,
-              type: 'success',
-            });
-          },
-        },
-      ],
-    });
-  };
-
-  const partyCount = GAME_CATALOG.filter((g) => g.category === 'party').length;
-  const multiCount = GAME_CATALOG.filter((g) => g.category === 'multiplayer').length;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
@@ -305,60 +329,35 @@ export const FunGamesModal: React.FC<FunGamesModalProps> = React.memo(({
             </Svg>
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Fun & Games</Text>
-            <Text style={styles.headerSub}>Party nights & Nest multiplayer</Text>
+            <Text style={styles.headerTitle}>Fun &amp; Games</Text>
+            <Text style={styles.headerSub}>Family party &amp; multiplayer</Text>
           </View>
-          <TouchableOpacity
-            style={[styles.iconCircleBtn, { backgroundColor: '#FCE7F3' }]}
-            onPress={handleSuggestGame}
-          >
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#DB2777" strokeWidth={2.5}>
-              <Path d="M12 5v14M5 12h14" />
-            </Svg>
-          </TouchableOpacity>
+          <View style={{ width: 38 }} />
         </View>
 
         <ScrollView
           style={styles.body}
-          contentContainerStyle={{ paddingBottom: 42, gap: 12, maxWidth: modalMaxWidth, alignSelf: 'center', width: '100%' }}
+          nestedScrollEnabled={true}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[
+            styles.scrollContent,
+            { maxWidth: modalMaxWidth, alignSelf: 'center', width: '100%' },
+          ]}
         >
-          {/* Hero Coming Soon Banner */}
-          <View style={styles.heroCard}>
-            <View style={styles.heroTopRow}>
-              <View style={styles.comingSoonBannerBadge}>
-                <Text style={styles.comingSoonBannerText}>COMING SOON</Text>
-              </View>
-              <Text style={styles.heroCountText}>{memberCount} Nest players ready</Text>
-            </View>
-            <Text style={styles.heroTitle}>🎮 Family Game Night Lounge</Text>
-            <Text style={styles.heroSub}>
-              Play couch pass-and-play party games together or challenge {circleName} members across phones. Tap Notify Me to vote which games launch first!
-            </Text>
-            {notifyIds.length > 0 && (
-              <View style={styles.votedSummaryRow}>
-                <Text style={styles.votedSummaryText}>
-                  🔔 You requested notifications for {notifyIds.length} game{notifyIds.length === 1 ? '' : 's'}
-                </Text>
-              </View>
-            )}
-          </View>
-
-          {/* Search Input */}
           <TextInput
             style={styles.searchInput}
-            placeholder="Search party or multiplayer games..."
+            placeholder="Find a game..."
             placeholderTextColor="#94A3B8"
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
 
-          {/* Category Filter Chips */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            {[
-              { id: 'all' as const, label: `All Games (${GAME_CATALOG.length})` },
-              { id: 'party' as const, label: `🎉 Party Games (${partyCount})` },
-              { id: 'multiplayer' as const, label: `🌐 Multiplayer (${multiCount})` },
-            ].map((tab) => {
+          <View style={styles.chipRow}>
+            {([
+              { id: 'all', label: 'All (12)' },
+              { id: 'party', label: 'Party Games' },
+              { id: 'multiplayer', label: 'Multiplayer' },
+            ] as const).map((tab) => {
               const active = filter === tab.id;
               return (
                 <TouchableOpacity
@@ -373,98 +372,32 @@ export const FunGamesModal: React.FC<FunGamesModalProps> = React.memo(({
                 </TouchableOpacity>
               );
             })}
-          </ScrollView>
+          </View>
 
-          {/* Games Grid */}
-          {filteredGames.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyTitle}>No games match "{searchQuery}"</Text>
-              <Text style={styles.emptySub}>Try another keyword or tap + above to suggest a new game.</Text>
-            </View>
-          ) : (
-            <View style={[styles.gridWrap, twoCol && styles.gridWrapTwoCol]}>
-              {filteredGames.map((game) => {
-                const isNotified = notifyIds.includes(game.id);
-                return (
-                  <TouchableOpacity
-                    key={game.id}
-                    style={[styles.gameCard, twoCol && { width: '48.8%' }]}
-                    onPress={() => handleOpenGamePreview(game)}
-                    activeOpacity={0.84}
-                  >
-                    <View style={styles.cardTopRow}>
-                      <View style={[styles.gameEmojiBox, { backgroundColor: game.bgTint }]}>
-                        <Text style={{ fontSize: 24 }}>{game.emoji}</Text>
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <View style={styles.titleRow}>
-                          <Text style={styles.gameTitle} numberOfLines={1}>{game.title}</Text>
-                        </View>
-                        <View style={styles.badgesRow}>
-                          <View style={[styles.catBadge, { backgroundColor: game.bgTint }]}>
-                            <Text style={[styles.catBadgeText, { color: game.accent }]}>
-                              {game.category === 'party' ? 'PARTY' : 'MULTIPLAYER'}
-                            </Text>
-                          </View>
-                          <View style={styles.soonBadge}>
-                            <Text style={styles.soonBadgeText}>COMING SOON</Text>
-                          </View>
-                        </View>
-                      </View>
-                    </View>
-
-                    <Text style={styles.gameDesc} numberOfLines={2}>
-                      {game.description}
-                    </Text>
-
-                    <View style={styles.cardFooterRow}>
-                      <Text style={styles.metaText}>
-                        👥 {game.players} · ⏱ {game.duration} · {game.ageTag}
+          <View style={[styles.gridWrap, twoCol && styles.gridWrapTwoCol]}>
+            {filteredGames.map((game) => (
+              <TouchableOpacity
+                key={game.id}
+                style={[styles.gameCard, twoCol && { width: '31.8%' }]}
+                onPress={() => handleOpenGame(game)}
+                activeOpacity={0.85}
+              >
+                <GameArtwork game={game} />
+                <View style={styles.cardBody}>
+                  <View style={styles.titleRow}>
+                    <Text style={styles.gameTitle} numberOfLines={1}>{game.title}</Text>
+                    <View style={[styles.catBadge, { backgroundColor: game.bgStart }]}>
+                      <Text style={[styles.catBadgeText, { color: game.accent }]}>
+                        {game.category === 'party' ? 'PARTY' : 'MULTI'}
                       </Text>
-
-                      <TouchableOpacity
-                        style={[styles.notifyBtn, isNotified && styles.notifyBtnActive]}
-                        onPress={(e) => {
-                          e.stopPropagation?.();
-                          toggleNotify(game);
-                        }}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={[styles.notifyBtnText, isNotified && styles.notifyBtnTextActive]}>
-                          {isNotified ? '✓ Requested' : '🔔 Notify Me'}
-                        </Text>
-                      </TouchableOpacity>
                     </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
-
-          {/* Custom Family Requests */}
-          {customRequests.length > 0 && (
-            <View style={styles.wishCard}>
-              <Text style={styles.wishTitle}>Your Nest Game Requests</Text>
-              <View style={styles.wishChips}>
-                {customRequests.map((req) => (
-                  <View key={req} style={styles.wishChip}>
-                    <Text style={styles.wishChipText}>✨ {req} · Coming Soon</Text>
                   </View>
-                ))}
-              </View>
-            </View>
-          )}
-
-          {/* Suggest Button */}
-          <TouchableOpacity style={styles.suggestBtn} onPress={handleSuggestGame} activeOpacity={0.85}>
-            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#DB2777" strokeWidth={2.4}>
-              <Rect x="2" y="6" width="20" height="12" rx="4" />
-              <Path d="M6 12h4M8 10v4" />
-              <Circle cx="15" cy="11" r="1" fill="#DB2777" />
-              <Circle cx="18" cy="13" r="1" fill="#DB2777" />
-            </Svg>
-            <Text style={styles.suggestBtnText}>Suggest Another Party or Multiplayer Game</Text>
-          </TouchableOpacity>
+                  <Text style={styles.gameDesc} numberOfLines={2}>{game.description}</Text>
+                  <Text style={styles.metaText}>{game.players} · {game.duration}</Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
         </ScrollView>
       </View>
     </Modal>
@@ -495,44 +428,8 @@ const styles = StyleSheet.create({
   headerCenter: { alignItems: 'center' },
   headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
   headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
-  body: { flex: 1, padding: 16 },
-  heroCard: {
-    backgroundColor: '#FFF1F2',
-    borderRadius: 20,
-    padding: 16,
-    gap: 8,
-    borderWidth: 1.5,
-    borderColor: '#FECDD3',
-  },
-  heroTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  comingSoonBannerBadge: {
-    backgroundColor: '#E11D48',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  comingSoonBannerText: {
-    fontFamily: 'Nunito-ExtraBold',
-    fontSize: 10,
-    color: '#FFFFFF',
-    letterSpacing: 0.6,
-  },
-  heroCountText: { fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#BE123C' },
-  heroTitle: { fontFamily: 'Fredoka-Bold', fontSize: 19, color: '#17203A' },
-  heroSub: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569', lineHeight: 18 },
-  votedSummaryRow: {
-    marginTop: 2,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    alignSelf: 'flex-start',
-  },
-  votedSummaryText: { fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#2F5FD0' },
+  body: { flex: 1 },
+  scrollContent: { padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 },
   searchInput: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
@@ -544,9 +441,10 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: '#17203A',
   },
+  chipRow: { flexDirection: 'row', gap: 8 },
   chip: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 14,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -555,104 +453,31 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: '#2F5FD0', borderColor: '#2F5FD0' },
   chipText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' },
   chipTextActive: { color: '#FFFFFF', fontFamily: 'Nunito-ExtraBold' },
-  gridWrap: { gap: 10 },
-  gridWrapTwoCol: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  gridWrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12 },
+  gridWrapTwoCol: { justifyContent: 'flex-start', gap: 10 },
   gameCard: {
+    width: '48.6%',
     backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 14,
-    gap: 10,
+    borderRadius: 20,
+    overflow: 'hidden',
     borderWidth: 1,
     borderColor: '#E2E8F0',
     shadowColor: '#17203A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
     elevation: 2,
   },
-  cardTopRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  gameEmojiBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 15,
+  artworkBanner: {
+    height: 82,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  gameTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 16, color: '#17203A', flex: 1 },
-  badgesRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' },
-  catBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 7 },
-  catBadgeText: { fontFamily: 'Nunito-ExtraBold', fontSize: 10, letterSpacing: 0.4 },
-  soonBadge: {
-    backgroundColor: '#FEF3C7',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 7,
-  },
-  soonBadgeText: { fontFamily: 'Nunito-ExtraBold', fontSize: 10, color: '#B45309' },
-  gameDesc: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569', lineHeight: 17.5 },
-  cardFooterRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingTop: 6,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-  },
-  metaText: { fontFamily: 'Nunito-Bold', fontSize: 11, color: '#64748B', flex: 1 },
-  notifyBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 10,
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-  },
-  notifyBtnActive: { backgroundColor: '#DCFCE7', borderColor: '#86EFAC' },
-  notifyBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#2F5FD0' },
-  notifyBtnTextActive: { color: '#15803D' },
-  emptyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 28,
-    alignItems: 'center',
-    gap: 6,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  emptyTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 16, color: '#17203A' },
-  emptySub: { fontFamily: 'Nunito-Bold', fontSize: 13, color: '#64748B', textAlign: 'center' },
-  wishCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 14,
-    gap: 8,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  wishTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: '#17203A' },
-  wishChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  wishChip: {
-    backgroundColor: '#F5F3FF',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderWidth: 1,
-    borderColor: '#DDD6FE',
-  },
-  wishChipText: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#6D28D9' },
-  suggestBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-    borderWidth: 1.5,
-    borderColor: '#FBCFE8',
-  },
-  suggestBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13, color: '#BE185D' },
+  cardBody: { padding: 12, gap: 5 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  gameTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 14.5, color: '#17203A', flex: 1 },
+  catBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
+  catBadgeText: { fontFamily: 'Nunito-ExtraBold', fontSize: 9, letterSpacing: 0.3 },
+  gameDesc: { fontFamily: 'Nunito-Bold', fontSize: 11.5, color: '#475569', lineHeight: 15.5 },
+  metaText: { fontFamily: 'Nunito-ExtraBold', fontSize: 10.5, color: '#64748B', marginTop: 2 },
 });

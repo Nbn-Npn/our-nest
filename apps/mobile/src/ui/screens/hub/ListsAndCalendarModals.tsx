@@ -239,7 +239,7 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
           </ScrollView>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, flexGrow: 1 }}>
           {activeList ? (
             <View style={styles.card}>
               <View style={styles.cardHeaderRow}>
@@ -619,7 +619,7 @@ export const CalendarModal: React.FC<
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
           {/* Cozi / FamilyWall View Mode Switcher */}
           <View style={styles.calModeRow}>
             {([
@@ -935,7 +935,7 @@ const styles = StyleSheet.create({
   tabPillActive: { backgroundColor: '#2F5FD0' },
   tabPillText: { fontFamily: 'Nunito-Bold', fontSize: 13, color: '#475569' },
   tabPillTextActive: { color: '#FFFFFF', fontFamily: 'Nunito-ExtraBold' },
-  body: { flex: 1, padding: 16 },
+  body: { flex: 1 },
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,

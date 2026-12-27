@@ -99,11 +99,20 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
             </Svg>
           </TouchableOpacity>
 
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.sheetBody}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            nestedScrollEnabled={true}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.sheetBody}
+          >
             {/* Top Ghost Icon & Title */}
             <View style={styles.headerRow}>
               <View style={styles.ghostIconCircle}>
-                <Text style={{ fontSize: 28 }}>👻</Text>
+                <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#7A4CC2" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M12 2a7 7 0 0 0-7 7v11l2.5-2 2.5 2 2-2 2 2 2.5-2L19 20V9a7 7 0 0 0-7-7z" />
+                  <Circle cx="9.5" cy="10.5" r="1" fill="#7A4CC2" stroke="none" />
+                  <Circle cx="14.5" cy="10.5" r="1" fill="#7A4CC2" stroke="none" />
+                </Svg>
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.title}>Ghost Mode</Text>
@@ -139,24 +148,47 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
             <Text style={styles.sectionHeader}>PRIVACY MODE</Text>
             <View style={{ flexDirection: 'row', gap: 6, marginBottom: 14 }}>
               {([
-                { key: 'exact' as const, label: '📍 Exact' },
-                { key: 'zone_only' as const, label: '🏫 Zone-Only' },
-                { key: 'fuzzy' as const, label: '👻 Fuzzy' },
-              ]).map((m) => (
-                <TouchableOpacity
-                  key={m.key}
-                  style={[styles.periodChip, privacyMode === m.key && styles.periodChipActive, { flex: 1, alignItems: 'center' }]}
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setPrivacyMode(m.key);
-                    setEnabled(m.key !== 'exact');
-                  }}
-                >
-                  <Text style={[styles.periodChipText, privacyMode === m.key && styles.periodChipTextActive]}>
-                    {m.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                { key: 'exact' as const, label: 'Exact' },
+                { key: 'zone_only' as const, label: 'Zone-Only' },
+                { key: 'fuzzy' as const, label: 'Fuzzy' },
+              ]).map((m) => {
+                const active = privacyMode === m.key;
+                const stroke = active ? '#FFFFFF' : '#4A5372';
+                return (
+                  <TouchableOpacity
+                    key={m.key}
+                    style={[styles.periodChip, active && styles.periodChipActive, { flex: 1, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 5 }]}
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setPrivacyMode(m.key);
+                      setEnabled(m.key !== 'exact');
+                    }}
+                  >
+                    {m.key === 'exact' && (
+                      <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                        <Path d="M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11z" />
+                        <Circle cx="12" cy="10" r="2.5" />
+                      </Svg>
+                    )}
+                    {m.key === 'zone_only' && (
+                      <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                        <Path d="M3 11 12 4l9 7" />
+                        <Path d="M5 10v10h14V10" />
+                      </Svg>
+                    )}
+                    {m.key === 'fuzzy' && (
+                      <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                        <Path d="M12 2a7 7 0 0 0-7 7v11l2.5-2 2.5 2 2-2 2 2 2.5-2L19 20V9a7 7 0 0 0-7-7z" />
+                        <Circle cx="9.5" cy="10.5" r="0.9" fill={stroke} stroke="none" />
+                        <Circle cx="14.5" cy="10.5" r="0.9" fill={stroke} stroke="none" />
+                      </Svg>
+                    )}
+                    <Text style={[styles.periodChipText, active && styles.periodChipTextActive]}>
+                      {m.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
             {/* SECTION 1: TIME PERIOD */}
@@ -277,7 +309,7 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
                 activeOpacity={0.85}
               >
                 <Text style={styles.saveBtnText}>
-                  {enabled ? 'Activate Ghost Mode 👻' : 'Save Settings'}
+                  {enabled ? 'Activate Ghost Mode' : 'Save Settings'}
                 </Text>
               </TouchableOpacity>
             </View>

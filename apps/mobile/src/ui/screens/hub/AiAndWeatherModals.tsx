@@ -557,7 +557,7 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
           </View>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
           {liveWeather?.isSevere && liveWeather.severeAlert && (
             <View style={[styles.card, { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5' }]}>
               <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#DC2626' }}>SEVERE WEATHER ADVISORY</Text>
@@ -709,7 +709,7 @@ const styles = StyleSheet.create({
   headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
   headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
   iconCircleBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
-  body: { flex: 1, padding: 16 },
+  body: { flex: 1 },
   card: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 16, gap: 10, borderWidth: 1, borderColor: '#E2E8F0' },
   rowCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 13, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: '#E2E8F0' },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

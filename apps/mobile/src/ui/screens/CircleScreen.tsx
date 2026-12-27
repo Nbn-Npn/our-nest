@@ -36,13 +36,8 @@ import { AppControlModal, TasksModal } from './hub/AppControlAndTasksModals';
 import { NotesModal } from './hub/NotesModal';
 import { WidgetsModal } from './hub/WidgetsModal';
 import { WidgetSyncService } from '../../core/WidgetSyncService';
-import {
-  WalkHomeTimerModal,
-  GuestPassPrivacyModal,
-  ElderlyCareModal,
-  IceMedicalCardModal,
-} from './hub/StandoutSafetyModals';
-import { AiAssistantModal, WeatherRadarModal } from './hub/AiAndWeatherModals';
+import { ElderlyCareModal } from './hub/StandoutSafetyModals';
+import { AiAssistantModal } from './hub/AiAndWeatherModals';
 import { FunGamesModal } from './hub/FunGamesModal';
 
 export interface ConnectedDevice {
@@ -148,12 +143,8 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     | 'tasks'
     | 'notes'
     | 'widgets'
-    | 'walkHome'
-    | 'guestPasses'
     | 'elderlyCare'
-    | 'iceCards'
     | 'aiAssistant'
-    | 'weatherRadar'
     | 'funGames'
   >(null);
 
@@ -735,57 +726,15 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               ),
             },
             {
-              key: 'walkHome',
-              title: 'Walk-Home',
-              subtitle: `${safetyTimers.filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED').length} active guard${safetyTimers.filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED').length === 1 ? '' : 's'}`,
-              iconBg: '#FEF3C7',
-              stroke: '#D97706',
-              onPress: () => setActiveHubTool('walkHome'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                  <Path d="M9 12l2 2 4-4" />
-                </Svg>
-              ),
-            },
-            {
               key: 'elderlyCare',
               title: 'Senior Care',
-              subtitle: `${elderlyCheckIns.length} daily check-in${elderlyCheckIns.length === 1 ? '' : 's'}`,
+              subtitle: `${elderlyCheckIns.length} check-in${elderlyCheckIns.length === 1 ? '' : 's'} · ${hubData?.prescriptions?.length ?? 0} Rx`,
               iconBg: '#DCFCE7',
               stroke: '#059669',
               onPress: () => setActiveHubTool('elderlyCare'),
               icon: (
                 <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'guestPasses',
-              title: 'Guest Passes',
-              subtitle: `${guestPasses.length} temporary · Zone Privacy`,
-              iconBg: '#EDE9FE',
-              stroke: '#7C3AED',
-              onPress: () => setActiveHubTool('guestPasses'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="3" y="11" width="18" height="11" rx="2" />
-                  <Path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'iceCards',
-              title: 'Medical ICE',
-              subtitle: `${hubData?.iceCards?.length ?? 0} emergency card${(hubData?.iceCards?.length ?? 0) === 1 ? '' : 's'}`,
-              iconBg: '#FEE2E2',
-              stroke: '#DC2626',
-              onPress: () => setActiveHubTool('iceCards'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="3" y="3" width="18" height="18" rx="4" />
-                  <Path d="M12 8v8M8 12h8" />
                 </Svg>
               ),
             },
@@ -804,24 +753,9 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               ),
             },
             {
-              key: 'weatherRadar',
-              title: 'Weather & Radar',
-              subtitle: liveWeather
-                ? `${liveWeather.temperatureC}°C ${liveWeather.condition} · ${hazards.length} alert${hazards.length === 1 ? '' : 's'}`
-                : `${hazards.length} active advisor${hazards.length === 1 ? 'y' : 'ies'}`,
-              iconBg: '#DBEAFE',
-              stroke: '#2563EB',
-              onPress: () => setActiveHubTool('weatherRadar'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#2563EB" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
-                </Svg>
-              ),
-            },
-            {
               key: 'widgets',
               title: 'Widgets',
-              subtitle: 'Home screen SOS, Tasks & Lists',
+              subtitle: 'Design & preview widgets',
               iconBg: '#E0F2FE',
               stroke: '#0284C7',
               onPress: () => setActiveHubTool('widgets'),
@@ -837,7 +771,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
             {
               key: 'funGames',
               title: 'Fun & Games',
-              subtitle: 'Party & multiplayer · Coming soon',
+              subtitle: 'Party & multiplayer fun',
               iconBg: '#FCE7F3',
               stroke: '#DB2777',
               onPress: () => setActiveHubTool('funGames'),
@@ -1477,31 +1411,15 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         onSelectPet={(pet) => onSelectMember?.(pet)}
       />
 
-      {/* Standout Safety, Privacy, Elderly Care, Medical ICE, AI & Weather Modals */}
-      <WalkHomeTimerModal
-        visible={activeHubTool === 'walkHome'}
-        onClose={() => setActiveHubTool(null)}
-      />
-      <GuestPassPrivacyModal
-        visible={activeHubTool === 'guestPasses'}
-        onClose={() => setActiveHubTool(null)}
-      />
+      {/* Senior Care (Check-Ins + Prescriptions), AI Assistant, Widgets & Fun & Games */}
       <ElderlyCareModal
         visible={activeHubTool === 'elderlyCare'}
-        onClose={() => setActiveHubTool(null)}
-      />
-      <IceMedicalCardModal
-        visible={activeHubTool === 'iceCards'}
         circleId={circleId}
-        iceCards={hubData?.iceCards || []}
+        prescriptions={hubData?.prescriptions || []}
         onClose={() => setActiveHubTool(null)}
       />
       <AiAssistantModal
         visible={activeHubTool === 'aiAssistant'}
-        onClose={() => setActiveHubTool(null)}
-      />
-      <WeatherRadarModal
-        visible={activeHubTool === 'weatherRadar'}
         onClose={() => setActiveHubTool(null)}
       />
       <WidgetsModal

@@ -11,7 +11,7 @@ import * as Haptics from 'expo-haptics';
 import { CircleHubData } from '../../core/FamilyHubService';
 import { LiveWeatherData } from '../../core/WeatherService';
 
-export type BannerTargetTool = 'tasks' | 'calendar' | 'walkHome' | 'elderlyCare' | 'weatherRadar';
+export type BannerTargetTool = 'tasks' | 'calendar' | 'elderlyCare';
 
 interface DynamicTaskBannerProps {
   hubData: CircleHubData | null;
@@ -45,22 +45,7 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
         target: BannerTargetTool;
       }[] = [];
 
-      // 1. Critical live safety alerts first
-      safetyTimers
-        .filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED' || t.status === 'CHECK_IN_PENDING')
-        .forEach((t) => {
-          const esc = t.status === 'ESCALATED';
-          slides.push({
-            id: `imp-timer-${t.id}`,
-            badge: esc ? 'TIMER ESCALATED' : 'ACTIVE WALK-HOME',
-            title: `${t.userName} → ${t.destinationName}`,
-            subtitle: esc ? 'Missed ETA — tap to view live status' : 'Dynamic transit guard monitoring',
-            bg: esc ? '#FEF2F2' : '#FFFBEB',
-            accent: esc ? '#DC2626' : '#D97706',
-            target: 'walkHome',
-          });
-        });
-
+      // 1. Overdue senior check-ins first (Walk-Home now has a dedicated global top banner across all pages)
       elderlyCheckIns
         .filter((c) => c.status === 'OVERDUE')
         .forEach((c) => {
@@ -74,18 +59,6 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
             target: 'elderlyCare',
           });
         });
-
-      if (liveWeather?.isSevere && liveWeather.severeAlert) {
-        slides.push({
-          id: 'imp-weather',
-          badge: 'WEATHER ALERT',
-          title: `${liveWeather.condition} · ${liveWeather.temperatureC}°C`,
-          subtitle: liveWeather.severeAlert,
-          bg: '#EFF6FF',
-          accent: '#1D4ED8',
-          target: 'weatherRadar',
-        });
-      }
 
       // 2. STRICTLY tasks assigned TO you OR assigned BY you (no others' clutter)
       (hubData?.tasks || [])

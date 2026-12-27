@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, StyleSheet, SafeAreaView, Linking } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, SafeAreaView, Linking, Platform, StatusBar as RNStatusBar } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import { GuardianProvider, useGuardian } from './src/context/GuardianContext';
@@ -19,6 +19,7 @@ import { OnboardingFlow } from './src/ui/screens/onboarding/OnboardingFlow';
 import { AuthScreen } from './src/ui/screens/AuthScreen';
 import { CircleSetupScreen } from './src/ui/screens/CircleSetupScreen';
 import { CallModal } from './src/ui/screens/CallModal';
+import { WalkHomeTimerModal } from './src/ui/screens/hub/StandoutSafetyModals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator } from 'react-native';
 import { CircleMember, GeofenceZone } from './src/types';
@@ -51,6 +52,8 @@ const MainNavigation: React.FC = () => {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingChecked, setOnboardingChecked] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
+  const [isGlobalWalkHomeOpen, setIsGlobalWalkHomeOpen] = useState(false);
+  const [bannerNowMs, setBannerNowMs] = useState(Date.now());
 
   const routeDeepLink = useCallback((url: string | null) => {
     if (!url) return;
@@ -111,7 +114,27 @@ const MainNavigation: React.FC = () => {
     isSOSActive,
     isAmbientAudioStreaming,
     cancelSOS,
+    safetyTimers,
   } = useGuardian();
+
+  const activeSafetyTimers = (safetyTimers || []).filter(
+    (t) => t.status === 'ACTIVE' || t.status === 'CHECK_IN_PENDING' || t.status === 'ESCALATED'
+  );
+  const primaryActiveTimer = activeSafetyTimers[0] || null;
+
+  useEffect(() => {
+    if (activeSafetyTimers.length === 0) return;
+    const t = setInterval(() => setBannerNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [activeSafetyTimers.length]);
+
+  const formatTimerRemaining = (expiresAt: string | number) => {
+    const exp = new Date(expiresAt).getTime();
+    const diffSec = Math.max(0, Math.floor((exp - bannerNowMs) / 1000));
+    const m = Math.floor(diffSec / 60);
+    const s = diffSec % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
 
   const hasUnreadInbox = messages.some(
     (m) => m.senderId !== deviceId && (m.timestamp || 0) > lastInboxSeenAt
@@ -281,6 +304,44 @@ const MainNavigation: React.FC = () => {
           }}
           onCirclePress={() => setIsCircleSelectorOpen(true)}
           onProfilePress={() => setIsProfileOpen(true)}
+        />
+      )}
+
+      {/* Global Walk-Home Guard Banner across ALL pages when active */}
+      {primaryActiveTimer && !isInboxOpen && !isProfileOpen && !isMemberDetailOpen && (
+        <TouchableOpacity
+          activeOpacity={0.9}
+          onPress={() => setIsGlobalWalkHomeOpen(true)}
+          style={[
+            styles.globalWalkHomeBanner,
+            primaryActiveTimer.status === 'ESCALATED' && styles.globalWalkHomeBannerEsc,
+          ]}
+        >
+          <View style={styles.walkBannerLeft}>
+            <View style={styles.walkBannerDot} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.walkBannerTitle} numberOfLines={1}>
+                {primaryActiveTimer.status === 'ESCALATED' ? 'WALK-HOME ESCALATED' : 'WALK-HOME GUARD ACTIVE'}
+              </Text>
+              <Text style={styles.walkBannerSub} numberOfLines={1}>
+                {primaryActiveTimer.userName} → {primaryActiveTimer.destinationName}
+                {activeSafetyTimers.length > 1 ? ` (+${activeSafetyTimers.length - 1} more)` : ''}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.walkBannerRight}>
+            <Text style={styles.walkBannerCountdown}>
+              {primaryActiveTimer.status === 'ESCALATED' ? 'OVERDUE' : formatTimerRemaining(primaryActiveTimer.expiresAt)}
+            </Text>
+            <Text style={styles.walkBannerOpen}>Open ›</Text>
+          </View>
+        </TouchableOpacity>
+      )}
+
+      {isGlobalWalkHomeOpen && (
+        <WalkHomeTimerModal
+          visible={isGlobalWalkHomeOpen}
+          onClose={() => setIsGlobalWalkHomeOpen(false)}
         />
       )}
 
@@ -475,5 +536,64 @@ const styles = StyleSheet.create({
   },
   tabHidden: {
     display: 'none',
+  },
+  globalWalkHomeBanner: {
+    position: 'absolute',
+    top: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 28) + 64 : 112,
+    left: 16,
+    right: 16,
+    backgroundColor: '#D97706',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.22,
+    shadowRadius: 10,
+    elevation: 8,
+    zIndex: 45,
+  },
+  globalWalkHomeBannerEsc: {
+    backgroundColor: '#DC2626',
+  },
+  walkBannerLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  walkBannerDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#FFFFFF',
+  },
+  walkBannerTitle: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 11,
+    color: 'rgba(255,255,255,0.92)',
+    letterSpacing: 0.6,
+  },
+  walkBannerSub: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 13.5,
+    color: '#FFFFFF',
+  },
+  walkBannerRight: {
+    alignItems: 'flex-end',
+  },
+  walkBannerCountdown: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 15,
+    color: '#FFFFFF',
+  },
+  walkBannerOpen: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 10.5,
+    color: 'rgba(255,255,255,0.9)',
   },
 });

@@ -11,6 +11,7 @@ import {
   StatusBar,
   Image,
   Share,
+  Switch,
 } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
@@ -19,6 +20,7 @@ import {
   FamilyBudgetData,
   FamilyDocument,
   FamilyHubService,
+  FamilySubscription,
 } from '../../../core/FamilyHubService';
 import { useAppDialog } from '../../components/AppDialog';
 
@@ -31,6 +33,14 @@ interface HubModalBaseProps {
 
 const BUDGET_CATEGORIES = ['Food', 'Transport', 'Household', 'Health', 'Education', 'Allowance', 'Fun', 'Other'];
 const DONUT_COLORS = ['#10B981', '#2F5FD0', '#F59E0B', '#EC4899', '#8B5CF6', '#0EA5E9', '#EF4444', '#64748B'];
+const SUB_PRESETS: Array<{ name: string; amount: number; cycle: 'monthly' | 'yearly' | 'weekly'; category: string }> = [
+  { name: 'Netflix', amount: 15.99, cycle: 'monthly', category: 'Fun' },
+  { name: 'Spotify Family', amount: 16.99, cycle: 'monthly', category: 'Fun' },
+  { name: 'iCloud+', amount: 2.99, cycle: 'monthly', category: 'Household' },
+  { name: 'Internet', amount: 65, cycle: 'monthly', category: 'Household' },
+  { name: 'Gym', amount: 39, cycle: 'monthly', category: 'Health' },
+  { name: 'School Bus', amount: 45, cycle: 'monthly', category: 'Education' },
+];
 
 /* ============================================================================
  * 3. FAMILY BUDGET MODAL (Hooks safely before early return!)
@@ -50,8 +60,16 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
   const [txFilter, setTxFilter] = useState<'all' | 'expense' | 'income'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isAdding, setIsAdding] = useState(false);
+  const [budgetTab, setBudgetTab] = useState<'spending' | 'subscriptions'>('spending');
+  const [isAddingSub, setIsAddingSub] = useState(false);
+  const [subName, setSubName] = useState('');
+  const [subAmount, setSubAmount] = useState('');
+  const [subCycle, setSubCycle] = useState<'monthly' | 'yearly' | 'weekly'>('monthly');
+  const [subNextDate, setSubNextDate] = useState(new Date().toISOString().split('T')[0]);
+  const [subCategory, setSubCategory] = useState('Household');
 
   const transactions = budget?.transactions || [];
+  const subscriptions: FamilySubscription[] = budget?.subscriptions || [];
   const monthlyLimit = Number(budget?.monthlyLimit) || 2500;
 
   const categoryEntries = useMemo(() => {
@@ -176,6 +194,94 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
     }));
   };
 
+  const monthlySubTotal = subscriptions
+    .filter((s) => s.active)
+    .reduce((acc, s) => {
+      const amt = Number(s.amount) || 0;
+      if (s.billingCycle === 'yearly') return acc + amt / 12;
+      if (s.billingCycle === 'weekly') return acc + amt * 4.33;
+      return acc + amt;
+    }, 0);
+  const yearlySubTotal = monthlySubTotal * 12;
+
+  const handleSaveSubscription = async (preset?: (typeof SUB_PRESETS)[number]) => {
+    const finalName = preset ? preset.name : subName.trim();
+    const finalAmt = preset ? preset.amount : parseFloat(subAmount);
+    if (!finalName || isNaN(finalAmt) || finalAmt <= 0) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const newSub: FamilySubscription = {
+      id: `sub-${Date.now()}-${Math.floor(Math.random() * 100)}`,
+      name: finalName,
+      amount: finalAmt,
+      billingCycle: preset ? preset.cycle : subCycle,
+      nextBillingDate: subNextDate.trim() || new Date().toISOString().split('T')[0],
+      category: preset ? preset.category : subCategory,
+      active: true,
+    };
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      budget: {
+        ...prev.budget,
+        subscriptions: [newSub, ...(prev.budget.subscriptions || [])],
+      },
+    }));
+    if (!preset) {
+      setSubName('');
+      setSubAmount('');
+      setIsAddingSub(false);
+    }
+  };
+
+  const handleToggleSubActive = async (id: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      budget: {
+        ...prev.budget,
+        subscriptions: (prev.budget.subscriptions || []).map((s) =>
+          s.id === id ? { ...s, active: !s.active } : s
+        ),
+      },
+    }));
+  };
+
+  const handleLogSubPayment = async (sub: FamilySubscription) => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      budget: {
+        ...prev.budget,
+        transactions: [
+          {
+            id: `tx-sub-${Date.now()}`,
+            title: `${sub.name} (${sub.billingCycle})`,
+            amount: sub.amount,
+            type: 'expense',
+            category: sub.category || 'Household',
+            date: new Date().toISOString().split('T')[0],
+            memberName: userName,
+          },
+          ...prev.budget.transactions,
+        ],
+      },
+    }));
+    showDialog({
+      title: 'Payment Logged',
+      message: `Recorded $${Number(sub.amount).toFixed(2)} expense for ${sub.name}.`,
+      type: 'success',
+    });
+  };
+
+  const handleDeleteSub = async (id: string) => {
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      budget: {
+        ...prev.budget,
+        subscriptions: (prev.budget.subscriptions || []).filter((s) => s.id !== id),
+      },
+    }));
+  };
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
       <View style={styles.container}>
@@ -199,16 +305,155 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.iconCircleBtn, { backgroundColor: '#DCFCE7' }]}
-              onPress={() => setIsAdding(!isAdding)}
+              onPress={() => {
+                if (budgetTab === 'spending') setIsAdding(!isAdding);
+                else setIsAddingSub(!isAddingSub);
+              }}
             >
               <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.5}>
-                <Path d={isAdding ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
+                <Path d={(budgetTab === 'spending' ? isAdding : isAddingSub) ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
               </Svg>
             </TouchableOpacity>
           </View>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+        <View style={styles.segTabBar}>
+          <TouchableOpacity
+            style={[styles.segTabBtn, budgetTab === 'spending' && styles.segTabBtnActive]}
+            onPress={() => setBudgetTab('spending')}
+          >
+            <Text style={[styles.segTabText, budgetTab === 'spending' && styles.segTabTextActive]}>
+              Spending &amp; Charts
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.segTabBtn, budgetTab === 'subscriptions' && styles.segTabBtnActive]}
+            onPress={() => setBudgetTab('subscriptions')}
+          >
+            <Text style={[styles.segTabText, budgetTab === 'subscriptions' && styles.segTabTextActive]}>
+              Subscriptions ({subscriptions.length})
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView
+          style={styles.body}
+          nestedScrollEnabled={true}
+          keyboardShouldPersistTaps="handled"
+           contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
+          {budgetTab === 'subscriptions' ? (
+            <>
+              <View style={styles.card}>
+                <View style={styles.cardHeaderRow}>
+                  <View>
+                    <Text style={styles.subLabel}>Monthly Recurring Total</Text>
+                    <Text style={styles.bigAmount}>${monthlySubTotal.toFixed(2)}</Text>
+                  </View>
+                  <View style={styles.limitPill}>
+                    <Text style={styles.limitPillText}>
+                      {subscriptions.filter((s) => s.active).length} active
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.subLabel}>Projected Yearly: ${yearlySubTotal.toFixed(0)} / year</Text>
+              </View>
+
+              {isAddingSub && (
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Add Subscription</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    {SUB_PRESETS.map((p) => (
+                      <TouchableOpacity key={p.name} style={styles.presetChip} onPress={() => handleSaveSubscription(p)}>
+                        <Text style={styles.presetChipText}>+ {p.name} (${p.amount})</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                  <TextInput
+                    style={styles.fullInput}
+                    placeholder="Service name (e.g. Netflix, Wi-Fi)"
+                    placeholderTextColor="#94A3B8"
+                    value={subName}
+                    onChangeText={setSubName}
+                  />
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TextInput
+                      style={[styles.fullInput, { flex: 1 }]}
+                      placeholder="Amount ($)"
+                      placeholderTextColor="#94A3B8"
+                      keyboardType="decimal-pad"
+                      value={subAmount}
+                      onChangeText={setSubAmount}
+                    />
+                    <TextInput
+                      style={[styles.fullInput, { flex: 1 }]}
+                      placeholder="Renewal YYYY-MM-DD"
+                      placeholderTextColor="#94A3B8"
+                      value={subNextDate}
+                      onChangeText={setSubNextDate}
+                    />
+                  </View>
+                  <View style={styles.chipWrapRow}>
+                    {(['weekly', 'monthly', 'yearly'] as const).map((c) => (
+                      <TouchableOpacity
+                        key={c}
+                        style={[styles.chip, subCycle === c && styles.chipActive]}
+                        onPress={() => setSubCycle(c)}
+                      >
+                        <Text style={[styles.chipText, subCycle === c && styles.chipTextActive]}>
+                          {c.charAt(0).toUpperCase() + c.slice(1)}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <TouchableOpacity style={styles.primaryBtn} onPress={() => handleSaveSubscription()}>
+                    <Text style={styles.primaryBtnText}>Save Subscription</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {subscriptions.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Text style={styles.emptyHint}>
+                    Track recurring bills, streaming, internet, and family memberships. Tap + to add one.
+                  </Text>
+                </View>
+              ) : (
+                subscriptions.map((sub) => (
+                  <View key={sub.id} style={[styles.card, !sub.active && { opacity: 0.6 }]}>
+                    <View style={styles.cardHeaderRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.rowTitle}>{sub.name}</Text>
+                        <Text style={styles.rowSub}>
+                          ${Number(sub.amount).toFixed(2)} / {sub.billingCycle} · Next {sub.nextBillingDate}
+                        </Text>
+                      </View>
+                      <Switch
+                        value={sub.active}
+                        onValueChange={() => handleToggleSubActive(sub.id)}
+                        trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
+                        thumbColor={sub.active ? '#2F5FD0' : '#FFFFFF'}
+                      />
+                    </View>
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <TouchableOpacity
+                        style={[styles.secondaryBtn, { flex: 1 }]}
+                        onPress={() => handleLogSubPayment(sub)}
+                      >
+                        <Text style={styles.secondaryBtnText}>Log Payment to Budget</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.secondaryBtn, { paddingHorizontal: 14, backgroundColor: '#FEF2F2', borderColor: '#FECACA' }]}
+                        onPress={() => handleDeleteSub(sub.id)}
+                      >
+                        <Text style={[styles.secondaryBtnText, { color: '#DC2626' }]}>Delete</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))
+              )}
+            </>
+          ) : (
+            <>
           <View style={styles.card}>
             <View style={styles.cardHeaderRow}>
               <View>
@@ -412,6 +657,8 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
               </TouchableOpacity>
             </View>
           ))}
+            </>
+          )}
         </ScrollView>
       </View>
     </Modal>
@@ -599,7 +846,7 @@ export const DocumentsModal: React.FC<
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
           <TextInput
             style={styles.fullInput}
             placeholder="Search documents, folders, policies..."
@@ -824,7 +1071,35 @@ const styles = StyleSheet.create({
   headerCenter: { alignItems: 'center' },
   headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
   headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
-  body: { flex: 1, padding: 16 },
+  body: { flex: 1 },
+  segTabBar: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  segTabBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+  },
+  segTabBtnActive: { backgroundColor: '#2F5FD0' },
+  segTabText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13, color: '#475569' },
+  segTabTextActive: { color: '#FFFFFF' },
+  presetChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  presetChipText: { fontFamily: 'Nunito-Bold', fontSize: 11.5, color: '#2F5FD0' },
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,

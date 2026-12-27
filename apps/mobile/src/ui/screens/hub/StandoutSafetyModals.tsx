@@ -11,11 +11,13 @@ import {
   StatusBar,
   Share,
   Linking,
+  Image,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import { useGuardian } from '../../../context/GuardianContext';
-import { FamilyHubService, FamilyIceCard } from '../../../core/FamilyHubService';
+import { FamilyHubService, FamilyIceCard, FamilyPrescription } from '../../../core/FamilyHubService';
 import { useAppDialog } from '../../components/AppDialog';
 
 /* ============================================================================
@@ -112,7 +114,7 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 14 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14, flexGrow: 1 }}>
           {activeTimers.map((timer) => {
             const isEsc = timer.status === 'ESCALATED';
             return (
@@ -302,7 +304,7 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 14 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14, flexGrow: 1 }}>
           <View style={styles.card}>
             <Text style={styles.cardTitle}>My Location Privacy Mode</Text>
             <Text style={styles.cardSub}>
@@ -404,12 +406,22 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
 };
 
 /* ============================================================================
- * 3. PROACTIVE ELDERLY CARE / PROOF-OF-LIFE CHECK-IN
+ * 3. PROACTIVE ELDERLY CARE: CHECK-INS & PRESCRIPTIONS
  * ==========================================================================*/
-export const ElderlyCareModal: React.FC<{ visible: boolean; onClose: () => void }> = ({
-  visible,
-  onClose,
-}) => {
+const RX_FREQUENCIES: FamilyPrescription['frequency'][] = [
+  'Daily',
+  'Twice Daily',
+  'With Meals',
+  'Weekly',
+  'As Needed',
+];
+
+export const ElderlyCareModal: React.FC<{
+  visible: boolean;
+  circleId?: string;
+  prescriptions?: FamilyPrescription[];
+  onClose: () => void;
+}> = ({ visible, circleId = '', prescriptions = [], onClose }) => {
   const {
     elderlyCheckIns,
     saveElderlyCheckIn,
@@ -418,10 +430,24 @@ export const ElderlyCareModal: React.FC<{ visible: boolean; onClose: () => void 
     deleteElderlyCheckIn,
     userProfile,
   } = useGuardian();
+  const { showDialog } = useAppDialog();
+  const [activeSection, setActiveSection] = useState<'checkins' | 'prescriptions'>('checkins');
   const [memberName, setMemberName] = useState('Grandma');
   const [cutoffHour, setCutoffHour] = useState(10);
   const [graceMin, setGraceMin] = useState(30);
   const [isAdding, setIsAdding] = useState(false);
+
+  // Prescription form state
+  const [isAddingRx, setIsAddingRx] = useState(false);
+  const [rxMember, setRxMember] = useState('Grandma');
+  const [rxMedName, setRxMedName] = useState('');
+  const [rxDosage, setRxDosage] = useState('');
+  const [rxTimes, setRxTimes] = useState('8:00 AM, 8:00 PM');
+  const [rxFreq, setRxFreq] = useState<FamilyPrescription['frequency']>('Daily');
+  const [rxDoctor, setRxDoctor] = useState('');
+  const [rxNotes, setRxNotes] = useState('');
+  const [rxPhotoUri, setRxPhotoUri] = useState<string | undefined>(undefined);
+  const [viewingPhotoUri, setViewingPhotoUri] = useState<string | null>(null);
 
   if (!visible) return null;
 
@@ -439,6 +465,78 @@ export const ElderlyCareModal: React.FC<{ visible: boolean; onClose: () => void 
     setIsAdding(false);
   };
 
+  const handlePickRxPhoto = async (source: 'camera' | 'gallery') => {
+    try {
+      if (source === 'camera') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          showDialog({ title: 'Permission Needed', message: 'Camera permission is required to photograph prescriptions.', type: 'warning' });
+          return;
+        }
+        const res = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.7 });
+        if (!res.canceled && res.assets?.[0]?.uri) setRxPhotoUri(res.assets[0].uri);
+      } else {
+        const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7 });
+        if (!res.canceled && res.assets?.[0]?.uri) setRxPhotoUri(res.assets[0].uri);
+      }
+    } catch {}
+  };
+
+  const handleSavePrescription = async () => {
+    if (!rxMedName.trim()) {
+      showDialog({ title: 'Medication Required', message: 'Enter the medication or prescription name.', type: 'warning' });
+      return;
+    }
+    if (!circleId) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const newRx: FamilyPrescription = {
+      id: `rx-${Date.now()}`,
+      memberName: rxMember.trim() || 'Grandma',
+      medicationName: rxMedName.trim(),
+      dosage: rxDosage.trim() || '1 dose',
+      scheduleTimes: rxTimes.trim() || '8:00 AM',
+      frequency: rxFreq,
+      doctorName: rxDoctor.trim() || undefined,
+      notes: rxNotes.trim() || undefined,
+      photoUri: rxPhotoUri,
+      takenToday: false,
+      updatedAt: Date.now(),
+    };
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      prescriptions: [newRx, ...(prev.prescriptions || [])],
+    }));
+    setRxMedName('');
+    setRxDosage('');
+    setRxDoctor('');
+    setRxNotes('');
+    setRxPhotoUri(undefined);
+    setIsAddingRx(false);
+  };
+
+  const handleToggleRxTaken = async (rx: FamilyPrescription) => {
+    if (!circleId) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const nextTaken = !rx.takenToday;
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      prescriptions: (prev.prescriptions || []).map((item) =>
+        item.id === rx.id
+          ? { ...item, takenToday: nextTaken, lastTakenAt: nextTaken ? Date.now() : item.lastTakenAt, updatedAt: Date.now() }
+          : item
+      ),
+    }));
+  };
+
+  const handleDeleteRx = async (id: string) => {
+    if (!circleId) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      prescriptions: (prev.prescriptions || []).filter((item) => item.id !== id),
+    }));
+  };
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <View style={styles.container}>
@@ -450,105 +548,301 @@ export const ElderlyCareModal: React.FC<{ visible: boolean; onClose: () => void 
             </Svg>
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Senior Check-In</Text>
-            <Text style={styles.headerSub}>Gentle daily proof-of-life routines</Text>
+            <Text style={styles.headerTitle}>Senior Care</Text>
+            <Text style={styles.headerSub}>Check-ins &amp; prescriptions</Text>
           </View>
-          <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#DCFCE7' }]} onPress={() => setIsAdding(!isAdding)}>
+          <TouchableOpacity
+            style={[styles.iconCircleBtn, { backgroundColor: '#DCFCE7' }]}
+            onPress={() => {
+              if (activeSection === 'checkins') setIsAdding(!isAdding);
+              else setIsAddingRx(!isAddingRx);
+            }}
+          >
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.5}>
-              <Path d={isAdding ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
+              <Path d={(activeSection === 'checkins' ? isAdding : isAddingRx) ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
             </Svg>
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 14 }}>
-          {isAdding && (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Add Daily Check-In Routine</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Loved one's name (e.g. Grandma, Grandpa)"
-                placeholderTextColor="#94A3B8"
-                value={memberName}
-                onChangeText={setMemberName}
-              />
-              <Text style={styles.fieldLabel}>DAILY CUTOFF HOUR</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {[8, 9, 10, 11, 12].map((h) => (
-                  <TouchableOpacity
-                    key={h}
-                    style={[styles.chip, cutoffHour === h && styles.chipActive]}
-                    onPress={() => setCutoffHour(h)}
-                  >
-                    <Text style={[styles.chipText, cutoffHour === h && styles.chipTextActive]}>{h}:00 AM</Text>
+        {/* Segmented Tabs */}
+        <View style={styles.segTabBar}>
+          <TouchableOpacity
+            style={[styles.segTabBtn, activeSection === 'checkins' && styles.segTabBtnActive]}
+            onPress={() => setActiveSection('checkins')}
+          >
+            <Text style={[styles.segTabText, activeSection === 'checkins' && styles.segTabTextActive]}>
+              Check-Ins ({elderlyCheckIns.length})
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.segTabBtn, activeSection === 'prescriptions' && styles.segTabBtnActive]}
+            onPress={() => setActiveSection('prescriptions')}
+          >
+            <Text style={[styles.segTabText, activeSection === 'prescriptions' && styles.segTabTextActive]}>
+              Prescriptions ({prescriptions.length})
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <ScrollView
+          style={styles.body}
+          nestedScrollEnabled={true}
+          keyboardShouldPersistTaps="handled"
+           contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14, flexGrow: 1 }}>
+          {activeSection === 'checkins' ? (
+            <>
+              {isAdding && (
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Add Daily Check-In Routine</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Loved one's name (e.g. Grandma, Grandpa)"
+                    placeholderTextColor="#94A3B8"
+                    value={memberName}
+                    onChangeText={setMemberName}
+                  />
+                  <Text style={styles.fieldLabel}>DAILY CUTOFF HOUR</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {[8, 9, 10, 11, 12].map((h) => (
+                      <TouchableOpacity
+                        key={h}
+                        style={[styles.chip, cutoffHour === h && styles.chipActive]}
+                        onPress={() => setCutoffHour(h)}
+                      >
+                        <Text style={[styles.chipText, cutoffHour === h && styles.chipTextActive]}>{h}:00 AM</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={styles.fieldLabel}>GRACE PERIOD BEFORE CAREGIVER ALERT</Text>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    {[15, 30, 60].map((g) => (
+                      <TouchableOpacity
+                        key={g}
+                        style={[styles.chip, graceMin === g && styles.chipActive]}
+                        onPress={() => setGraceMin(g)}
+                      >
+                        <Text style={[styles.chipText, graceMin === g && styles.chipTextActive]}>{g} min</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: '#059669' }]} onPress={handleAddSchedule}>
+                    <Text style={styles.primaryBtnText}>Save Routine</Text>
                   </TouchableOpacity>
-                ))}
-              </View>
-              <Text style={styles.fieldLabel}>GRACE PERIOD BEFORE CAREGIVER ALERT</Text>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                {[15, 30, 60].map((g) => (
-                  <TouchableOpacity
-                    key={g}
-                    style={[styles.chip, graceMin === g && styles.chipActive]}
-                    onPress={() => setGraceMin(g)}
-                  >
-                    <Text style={[styles.chipText, graceMin === g && styles.chipTextActive]}>{g} min</Text>
+                </View>
+              )}
+
+              {elderlyCheckIns.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Text style={styles.cardSub}>No daily check-ins scheduled yet. Tap + to add one.</Text>
+                </View>
+              ) : (
+                elderlyCheckIns.map((ci) => {
+                  const color = ci.status === 'OVERDUE' ? '#EF4444' : ci.status === 'NUDGE_SENT' ? '#F59E0B' : '#10B981';
+                  const lastStr = ci.lastCheckInAt
+                    ? new Date(ci.lastCheckInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : 'Not yet today';
+                  return (
+                    <View key={ci.id} style={styles.card}>
+                      <View style={styles.rowBetween}>
+                        <Text style={styles.cardTitle}>{ci.memberName}</Text>
+                        <View style={[styles.badge, { backgroundColor: color }]}>
+                          <Text style={styles.badgeText}>{ci.status === 'OK' ? 'OK' : ci.status === 'NUDGE_SENT' ? 'NUDGED' : 'OVERDUE'}</Text>
+                        </View>
+                      </View>
+                      <Text style={styles.cardSub}>
+                        Daily cutoff: {ci.cutoffHour}:{String(ci.cutoffMinute).padStart(2, '0')} AM (+{ci.graceMinutes}m grace)
+                      </Text>
+                      <Text style={styles.cardSub}>
+                        Last activity: {lastStr} ({ci.lastActivitySource || 'MANUAL_TAP'})
+                      </Text>
+
+                      <TouchableOpacity
+                        style={[styles.primaryBtn, { backgroundColor: '#10B981', minHeight: 48 }]}
+                        onPress={() => {
+                          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                          confirmElderlyCheckIn(ci.id, 'MANUAL_TAP');
+                        }}
+                      >
+                        <Text style={[styles.primaryBtnText, { fontSize: 15 }]}>I&apos;m OK — Confirm Check-In</Text>
+                      </TouchableOpacity>
+
+                      <View style={styles.btnRow}>
+                        <TouchableOpacity
+                          style={[styles.secondaryBtn, { flex: 1, backgroundColor: '#FEF3C7' }]}
+                          onPress={() => nudgeElderlyCheckIn(ci.id, false)}
+                        >
+                          <Text style={[styles.secondaryBtnText, { color: '#92400E' }]}>Send Gentle Nudge</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.secondaryBtn, { paddingHorizontal: 14 }]}
+                          onPress={() => deleteElderlyCheckIn(ci.id)}
+                        >
+                          <Text style={[styles.secondaryBtnText, { color: '#DC2626' }]}>Remove</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </>
+          ) : (
+            <>
+              {isAddingRx && (
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Add Prescription / Medicine</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="For (e.g. Grandma, Grandpa)"
+                    placeholderTextColor="#94A3B8"
+                    value={rxMember}
+                    onChangeText={setRxMember}
+                  />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Medication name (e.g. Metformin, Aspirin)"
+                    placeholderTextColor="#94A3B8"
+                    value={rxMedName}
+                    onChangeText={setRxMedName}
+                  />
+                  <View style={styles.btnRow}>
+                    <TextInput
+                      style={[styles.input, { flex: 1 }]}
+                      placeholder="Dosage (e.g. 500mg)"
+                      placeholderTextColor="#94A3B8"
+                      value={rxDosage}
+                      onChangeText={setRxDosage}
+                    />
+                    <TextInput
+                      style={[styles.input, { flex: 1 }]}
+                      placeholder="Times (e.g. 8 AM, 8 PM)"
+                      placeholderTextColor="#94A3B8"
+                      value={rxTimes}
+                      onChangeText={setRxTimes}
+                    />
+                  </View>
+                  <Text style={styles.fieldLabel}>FREQUENCY</Text>
+                  <View style={styles.chipWrapRow}>
+                    {RX_FREQUENCIES.map((freq) => (
+                      <TouchableOpacity
+                        key={freq}
+                        style={[styles.chip, rxFreq === freq && styles.chipActive]}
+                        onPress={() => setRxFreq(freq)}
+                      >
+                        <Text style={[styles.chipText, rxFreq === freq && styles.chipTextActive]}>{freq}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Doctor / Pharmacy (optional)"
+                    placeholderTextColor="#94A3B8"
+                    value={rxDoctor}
+                    onChangeText={setRxDoctor}
+                  />
+                  <TextInput
+                    style={[styles.input, { height: 68, paddingTop: 10, textAlignVertical: 'top' }]}
+                    placeholder="Instructions, food notes or refill date..."
+                    placeholderTextColor="#94A3B8"
+                    multiline
+                    value={rxNotes}
+                    onChangeText={setRxNotes}
+                  />
+
+                  <Text style={styles.fieldLabel}>PRESCRIPTION / BOTTLE PHOTO</Text>
+                  <View style={styles.btnRow}>
+                    <TouchableOpacity
+                      style={[styles.secondaryBtn, { flex: 1, backgroundColor: '#EFF6FF' }]}
+                      onPress={() => handlePickRxPhoto('camera')}
+                    >
+                      <Text style={[styles.secondaryBtnText, { color: '#2F5FD0' }]}>Take Photo</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.secondaryBtn, { flex: 1, backgroundColor: '#ECFDF5' }]}
+                      onPress={() => handlePickRxPhoto('gallery')}
+                    >
+                      <Text style={[styles.secondaryBtnText, { color: '#059669' }]}>Upload Photo</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {!!rxPhotoUri && (
+                    <Image source={{ uri: rxPhotoUri }} style={styles.rxPhotoPreview} resizeMode="cover" />
+                  )}
+
+                  <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: '#059669' }]} onPress={handleSavePrescription}>
+                    <Text style={styles.primaryBtnText}>Save Prescription</Text>
                   </TouchableOpacity>
-                ))}
-              </View>
-              <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: '#059669' }]} onPress={handleAddSchedule}>
-                <Text style={styles.primaryBtnText}>Save Routine</Text>
+                </View>
+              )}
+
+              {prescriptions.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Text style={styles.cardSub}>
+                    No prescriptions saved yet. Tap + to store medicines, dosage times, doctor details, and bottle photos.
+                  </Text>
+                </View>
+              ) : (
+                prescriptions.map((rx) => (
+                  <View key={rx.id} style={styles.card}>
+                    <View style={styles.rowBetween}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.cardTitle}>{rx.medicationName}</Text>
+                        <Text style={styles.cardSub}>
+                          {rx.memberName} · {rx.dosage} · {rx.frequency}
+                        </Text>
+                      </View>
+                      <View style={[styles.badge, { backgroundColor: rx.takenToday ? '#10B981' : '#2F5FD0' }]}>
+                        <Text style={styles.badgeText}>{rx.takenToday ? 'TAKEN' : rx.scheduleTimes}</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.rxMetaRow}>
+                      <Text style={styles.rxTimePill}>Time: {rx.scheduleTimes}</Text>
+                      {!!rx.doctorName && <Text style={styles.rxTimePill}>Dr. {rx.doctorName}</Text>}
+                    </View>
+
+                    {!!rx.notes && <Text style={styles.cardSub}>{rx.notes}</Text>}
+
+                    {!!rx.photoUri && (
+                      <TouchableOpacity onPress={() => setViewingPhotoUri(rx.photoUri!)} activeOpacity={0.85}>
+                        <Image source={{ uri: rx.photoUri }} style={styles.rxPhotoThumb} resizeMode="cover" />
+                      </TouchableOpacity>
+                    )}
+
+                    <View style={styles.btnRow}>
+                      <TouchableOpacity
+                        style={[
+                          styles.primaryBtn,
+                          { flex: 1, backgroundColor: rx.takenToday ? '#E2E8F0' : '#059669' },
+                        ]}
+                        onPress={() => handleToggleRxTaken(rx)}
+                      >
+                        <Text style={[styles.primaryBtnText, rx.takenToday && { color: '#334155' }]}>
+                          {rx.takenToday ? '✓ Taken Today' : 'Mark as Taken'}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.secondaryBtn, { paddingHorizontal: 14, backgroundColor: '#FEE2E2' }]}
+                        onPress={() => handleDeleteRx(rx.id)}
+                      >
+                        <Text style={[styles.secondaryBtnText, { color: '#DC2626' }]}>Remove</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))
+              )}
+            </>
+          )}
+        </ScrollView>
+
+        {!!viewingPhotoUri && (
+          <Modal visible={true} transparent animationType="fade" onRequestClose={() => setViewingPhotoUri(null)}>
+            <View style={styles.photoLightbox}>
+              <Image source={{ uri: viewingPhotoUri }} style={styles.photoLightboxImg} resizeMode="contain" />
+              <TouchableOpacity style={styles.photoCloseBtn} onPress={() => setViewingPhotoUri(null)}>
+                <Text style={styles.primaryBtnText}>Close</Text>
               </TouchableOpacity>
             </View>
-          )}
-
-          {elderlyCheckIns.map((ci) => {
-            const color = ci.status === 'OVERDUE' ? '#EF4444' : ci.status === 'NUDGE_SENT' ? '#F59E0B' : '#10B981';
-            const lastStr = ci.lastCheckInAt
-              ? new Date(ci.lastCheckInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-              : 'Not yet today';
-            return (
-              <View key={ci.id} style={styles.card}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.cardTitle}>{ci.memberName}</Text>
-                  <View style={[styles.badge, { backgroundColor: color }]}>
-                    <Text style={styles.badgeText}>{ci.status === 'OK' ? 'OK' : ci.status === 'NUDGE_SENT' ? 'NUDGED' : 'OVERDUE'}</Text>
-                  </View>
-                </View>
-                <Text style={styles.cardSub}>
-                  Daily cutoff: {ci.cutoffHour}:{String(ci.cutoffMinute).padStart(2, '0')} AM (+{ci.graceMinutes}m grace)
-                </Text>
-                <Text style={styles.cardSub}>
-                  Last activity: {lastStr} ({ci.lastActivitySource || 'MANUAL_TAP'})
-                </Text>
-
-                <TouchableOpacity
-                  style={[styles.primaryBtn, { backgroundColor: '#10B981', minHeight: 48 }]}
-                  onPress={() => {
-                    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                    confirmElderlyCheckIn(ci.id, 'MANUAL_TAP');
-                  }}
-                >
-                  <Text style={[styles.primaryBtnText, { fontSize: 15 }]}>I&apos;m OK — Confirm Check-In</Text>
-                </TouchableOpacity>
-
-                <View style={styles.btnRow}>
-                  <TouchableOpacity
-                    style={[styles.secondaryBtn, { flex: 1, backgroundColor: '#FEF3C7' }]}
-                    onPress={() => nudgeElderlyCheckIn(ci.id, false)}
-                  >
-                    <Text style={[styles.secondaryBtnText, { color: '#92400E' }]}>Send Gentle Nudge</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.secondaryBtn, { paddingHorizontal: 14 }]}
-                    onPress={() => deleteElderlyCheckIn(ci.id)}
-                  >
-                    <Text style={[styles.secondaryBtnText, { color: '#DC2626' }]}>Remove</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            );
-          })}
-        </ScrollView>
+          </Modal>
+        )}
       </View>
     </Modal>
   );
@@ -632,7 +926,7 @@ export const IceMedicalCardModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 14 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14, flexGrow: 1 }}>
           {!isEditing && iceCards.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {iceCards.map((c) => {
@@ -729,7 +1023,48 @@ const styles = StyleSheet.create({
   headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
   headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
   iconCircleBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
-  body: { flex: 1, padding: 16 },
+  body: { flex: 1 },
+  segTabBar: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  segTabBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+  },
+  segTabBtnActive: { backgroundColor: '#059669' },
+  segTabText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13, color: '#475569' },
+  segTabTextActive: { color: '#FFFFFF' },
+  rxMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  rxTimePill: {
+    backgroundColor: '#EFF6FF',
+    color: '#1E40AF',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+  },
+  rxPhotoPreview: { width: '100%', height: 150, borderRadius: 12 },
+  rxPhotoThumb: { width: '100%', height: 140, borderRadius: 12 },
+  photoLightbox: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.94)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+    gap: 16,
+  },
+  photoLightboxImg: { width: '100%', height: '72%', borderRadius: 16 },
+  photoCloseBtn: { backgroundColor: '#2F5FD0', paddingHorizontal: 28, paddingVertical: 12, borderRadius: 14 },
   card: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 16, gap: 10, borderWidth: 1, borderColor: '#E2E8F0' },
   emptyCard: { backgroundColor: '#FFFFFF', borderRadius: 18, padding: 18, alignItems: 'center' },
   rowCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 13, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: '#E2E8F0' },

@@ -131,7 +131,7 @@ export const TimetableModal: React.FC<
           </ScrollView>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
           <View style={styles.segmentRow}>
             {(['day', 'week'] as const).map((m) => (
               <TouchableOpacity
@@ -442,7 +442,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
           <TextInput
             style={styles.fullInput}
             placeholder="Search recipes or ingredients..."
@@ -570,7 +570,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
                 </View>
                 <View style={{ width: 38 }} />
               </View>
-              <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+              <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
                 <View style={styles.card}>
                   <Text style={styles.cardTitle}>Ingredients ({cookRecipe.ingredients.length})</Text>
                   {cookRecipe.ingredients.map((ing, i) => {
@@ -796,7 +796,7 @@ export const GalleryModal: React.FC<
           </ScrollView>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
           {uploaders.length > 2 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {uploaders.map((u) => (
@@ -941,7 +941,7 @@ const styles = StyleSheet.create({
   segmentBtnActive: { backgroundColor: '#FFFFFF', elevation: 2 },
   segmentText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' },
   segmentTextActive: { color: '#17203A', fontFamily: 'Nunito-ExtraBold' },
-  body: { flex: 1, padding: 16 },
+  body: { flex: 1 },
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,

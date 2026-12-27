@@ -43,6 +43,17 @@ const PANTRY_CATEGORIES: PantryCategory[] = [
 
 const PANTRY_UNITS = ['pcs', 'kg', 'g', 'L', 'pack', 'bottles', 'cups'];
 
+const SHELF_META: Record<PantryCategory, { label: string; emoji: string; jarColor: string }> = {
+  Produce: { label: 'Produce Basket', emoji: '🥬', jarColor: '#DCFCE7' },
+  'Dairy & Eggs': { label: 'Dairy & Fridge', emoji: '🥛', jarColor: '#E0F2FE' },
+  'Grains & Pasta': { label: 'Grains & Pasta Shelf', emoji: '🍝', jarColor: '#FEF3C7' },
+  Proteins: { label: 'Proteins Crate', emoji: '🍗', jarColor: '#FFEDD5' },
+  'Spices & Oils': { label: 'Spice Rack', emoji: '🧂', jarColor: '#FCE7F3' },
+  'Snacks & Drinks': { label: 'Snacks & Drinks', emoji: '🍿', jarColor: '#EDE9FE' },
+  Frozen: { label: 'Freezer Drawer', emoji: '🧊', jarColor: '#CFFAFE' },
+  Other: { label: 'Pantry Staples', emoji: '📦', jarColor: '#F1F5F9' },
+};
+
 const STAPLE_PRESETS: Array<{ name: string; category: PantryCategory; unit: string; qty: number; low: number }> = [
   { name: 'Rice', category: 'Grains & Pasta', unit: 'kg', qty: 2, low: 1 },
   { name: 'Eggs', category: 'Dairy & Eggs', unit: 'pcs', qty: 12, low: 4 },
@@ -251,6 +262,8 @@ export const PantryModal: React.FC<PantryModalProps> = ({
 
         <ScrollView
           style={styles.body}
+          nestedScrollEnabled={true}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
             { maxWidth: modalMaxWidth, alignSelf: 'center', width: '100%' },
@@ -439,75 +452,93 @@ export const PantryModal: React.FC<PantryModalProps> = ({
               )}
             </View>
           ) : (
-            <View style={[styles.gridWrap, twoCol && styles.gridWrapTwoCol]}>
-              {filteredItems.map((item) => {
-                const qty = Number(item.quantity);
-                const low = Number(item.lowThreshold ?? 1);
-                const isOut = qty <= 0;
-                const isLow = qty > 0 && qty <= low;
-                const statusLabel = isOut ? 'Out' : isLow ? 'Running Low' : 'In Stock';
-                const statusBg = isOut ? '#FEE2E2' : isLow ? '#FEF3C7' : '#DCFCE7';
-                const statusColor = isOut ? '#DC2626' : isLow ? '#B45309' : '#059669';
-
+            <View style={{ gap: 16 }}>
+              {PANTRY_CATEGORIES.map((cat) => {
+                const shelfItems = filteredItems.filter((it) => it.category === cat);
+                if (shelfItems.length === 0) return null;
+                const meta = SHELF_META[cat];
                 return (
-                  <View
-                    key={item.id}
-                    style={[
-                      styles.itemCard,
-                      twoCol && { width: '48.8%' },
-                      isOut && { borderColor: '#FECACA', backgroundColor: '#FFF5F5' },
-                      isLow && { borderColor: '#FDE68A' },
-                    ]}
-                  >
-                    <View style={styles.itemTopRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.itemName}>{item.name}</Text>
-                        <Text style={styles.itemMeta}>
-                          {item.category}
-                          {item.expiryDate ? ` · Exp ${item.expiryDate}` : ''}
-                        </Text>
-                      </View>
-                      <View style={[styles.statusPill, { backgroundColor: statusBg }]}>
-                        <Text style={[styles.statusPillText, { color: statusColor }]}>{statusLabel}</Text>
-                      </View>
+                  <View key={cat} style={styles.shelfUnit}>
+                    <View style={styles.shelfHeaderRow}>
+                      <Text style={styles.shelfTitle}>{meta.emoji} {meta.label}</Text>
+                      <Text style={styles.shelfCount}>{shelfItems.length} item{shelfItems.length === 1 ? '' : 's'}</Text>
                     </View>
+                    <View style={[styles.jarRow, twoCol && { justifyContent: 'flex-start' }]}>
+                      {shelfItems.map((item) => {
+                        const qty = Number(item.quantity);
+                        const low = Number(item.lowThreshold ?? 1);
+                        const isOut = qty <= 0;
+                        const isLow = qty > 0 && qty <= low;
+                        const fillPct = isOut ? 6 : Math.min(100, Math.round((qty / Math.max(low * 2.5, qty)) * 100));
+                        const barColor = isOut ? '#DC2626' : isLow ? '#D97706' : '#059669';
 
-                    <View style={styles.itemBottomRow}>
-                      <View style={styles.stepper}>
-                        <TouchableOpacity
-                          style={styles.stepBtn}
-                          onPress={() => handleAdjustQuantity(item, -1)}
-                        >
-                          <Text style={styles.stepBtnText}>−</Text>
-                        </TouchableOpacity>
-                        <Text style={styles.qtyText}>
-                          {qty} {item.unit}
-                        </Text>
-                        <TouchableOpacity
-                          style={styles.stepBtn}
-                          onPress={() => handleAdjustQuantity(item, 1)}
-                        >
-                          <Text style={styles.stepBtnText}>+</Text>
-                        </TouchableOpacity>
-                      </View>
+                        return (
+                          <View
+                            key={item.id}
+                            style={[
+                              styles.jarCard,
+                              isOut && { borderColor: '#FCA5A5', backgroundColor: '#FFF5F5' },
+                              isLow && { borderColor: '#FCD34D' },
+                            ]}
+                          >
+                            <View style={[styles.jarLid, { backgroundColor: barColor }]} />
+                            <View style={styles.jarBody}>
+                              <View style={styles.itemTopRow}>
+                                <View style={[styles.jarBadge, { backgroundColor: meta.jarColor }]}>
+                                  <Text style={{ fontSize: 15 }}>{meta.emoji}</Text>
+                                </View>
+                                <TouchableOpacity
+                                  onPress={() => handleDeleteItem(item.id)}
+                                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                >
+                                  <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.4}>
+                                    <Path d="M18 6L6 18M6 6l12 12" />
+                                  </Svg>
+                                </TouchableOpacity>
+                              </View>
+                              <Text style={styles.itemName} numberOfLines={1}>{item.name}</Text>
+                              {!!item.expiryDate && (
+                                <Text style={styles.itemMeta} numberOfLines={1}>Exp {item.expiryDate}</Text>
+                              )}
 
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                        <TouchableOpacity
-                          style={styles.groceryMiniBtn}
-                          onPress={() => handleSendSingleToGrocery(item)}
-                        >
-                          <Text style={styles.groceryMiniText}>+ Grocery</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={() => handleDeleteItem(item.id)}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        >
-                          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.2}>
-                            <Path d="M18 6L6 18M6 6l12 12" />
-                          </Svg>
-                        </TouchableOpacity>
-                      </View>
+                              <View style={styles.fillTrack}>
+                                <View style={[styles.fillBar, { width: `${fillPct}%`, backgroundColor: barColor }]} />
+                              </View>
+
+                              <View style={styles.stepperCompact}>
+                                <TouchableOpacity
+                                  style={styles.stepBtnCompact}
+                                  onPress={() => handleAdjustQuantity(item, -1)}
+                                >
+                                  <Text style={styles.stepBtnText}>−</Text>
+                                </TouchableOpacity>
+                                <Text style={styles.qtyTextCompact} numberOfLines={1}>
+                                  {qty} {item.unit}
+                                </Text>
+                                <TouchableOpacity
+                                  style={styles.stepBtnCompact}
+                                  onPress={() => handleAdjustQuantity(item, 1)}
+                                >
+                                  <Text style={styles.stepBtnText}>+</Text>
+                                </TouchableOpacity>
+                              </View>
+
+                              {(isLow || isOut) && (
+                                <TouchableOpacity
+                                  style={styles.restockBtn}
+                                  onPress={() => handleSendSingleToGrocery(item)}
+                                >
+                                  <Text style={styles.restockBtnText}>+ Grocery</Text>
+                                </TouchableOpacity>
+                              )}
+                            </View>
+                          </View>
+                        );
+                      })}
                     </View>
+                    {/* Wooden Shelf Plank */}
+                    <View style={styles.shelfPlank} />
+                    <View style={styles.shelfLip} />
                   </View>
                 );
               })}
@@ -520,7 +551,7 @@ export const PantryModal: React.FC<PantryModalProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F3F7FF' },
+  container: { flex: 1, backgroundColor: '#FBF6EE' },
   header: {
     paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 18,
@@ -544,7 +575,76 @@ const styles = StyleSheet.create({
   headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
   headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
   body: { flex: 1 },
-  scrollContent: { padding: 16, paddingBottom: 40, gap: 12 },
+  scrollContent: { padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 },
+  shelfUnit: { marginTop: 4 },
+  shelfHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 4, marginBottom: 8 },
+  shelfTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 16, color: '#5B3A1E' },
+  shelfCount: { fontFamily: 'Nunito-Bold', fontSize: 11.5, color: '#8C6239' },
+  jarRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10, paddingHorizontal: 6 },
+  jarCard: {
+    width: '48%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: '#E8D9C5',
+    shadowColor: '#5B3A1E',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  jarLid: { height: 6, width: '100%' },
+  jarBody: { padding: 10, gap: 6 },
+  jarBadge: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  fillTrack: { height: 6, borderRadius: 3, backgroundColor: '#F1E8DC', overflow: 'hidden' },
+  fillBar: { height: '100%', borderRadius: 3 },
+  stepperCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FBF6EE',
+    borderRadius: 10,
+    padding: 3,
+    borderWidth: 1,
+    borderColor: '#E8D9C5',
+  },
+  stepBtnCompact: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qtyTextCompact: { fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#4A3018', flex: 1, textAlign: 'center' },
+  restockBtn: {
+    backgroundColor: '#FEF3C7',
+    borderRadius: 8,
+    paddingVertical: 5,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+  },
+  restockBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 11, color: '#B45309' },
+  shelfPlank: {
+    height: 12,
+    backgroundColor: '#D6AE7B',
+    borderRadius: 4,
+    marginTop: 4,
+  },
+  shelfLip: {
+    height: 6,
+    backgroundColor: '#B88B58',
+    borderBottomLeftRadius: 6,
+    borderBottomRightRadius: 6,
+    marginHorizontal: 6,
+    shadowColor: '#3E2712',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.18,
+    shadowRadius: 4,
+    elevation: 3,
+  },
   summaryRow: { flexDirection: 'row', gap: 10 },
   summaryBox: {
     flex: 1,

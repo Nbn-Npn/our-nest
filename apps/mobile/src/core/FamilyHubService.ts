@@ -36,9 +36,21 @@ export interface FamilyBudgetTransaction {
   memberName: string;
 }
 
+export interface FamilySubscription {
+  id: string;
+  name: string;
+  amount: number;
+  billingCycle: 'monthly' | 'yearly' | 'weekly';
+  nextBillingDate: string; // YYYY-MM-DD
+  category: string;
+  active: boolean;
+  notes?: string;
+}
+
 export interface FamilyBudgetData {
   monthlyLimit: number;
   transactions: FamilyBudgetTransaction[];
+  subscriptions?: FamilySubscription[];
 }
 
 export interface FamilyDocument {
@@ -191,6 +203,21 @@ export interface FamilyPantryItem {
   updatedAt: number;
 }
 
+export interface FamilyPrescription {
+  id: string;
+  memberName: string;
+  medicationName: string;
+  dosage: string;
+  scheduleTimes: string; // e.g. '8:00 AM, 8:00 PM'
+  frequency: 'Daily' | 'Twice Daily' | 'With Meals' | 'Weekly' | 'As Needed';
+  doctorName?: string;
+  notes?: string;
+  photoUri?: string;
+  takenToday?: boolean;
+  lastTakenAt?: number;
+  updatedAt: number;
+}
+
 export interface CircleHubData {
   lists: FamilyList[];
   calendar: FamilyCalendarEvent[];
@@ -208,6 +235,7 @@ export interface CircleHubData {
   tasks: FamilyTaskItem[];
   kidAppControls: KidAppControlProfile[];
   iceCards: FamilyIceCard[];
+  prescriptions: FamilyPrescription[];
 }
 
 export const DEFAULT_DOCUMENT_FOLDERS = [
@@ -235,6 +263,7 @@ function createInitialHubData(): CircleHubData {
     budget: {
       monthlyLimit: 2500,
       transactions: [],
+      subscriptions: [],
     },
     documents: [],
     documentFolders: [...DEFAULT_DOCUMENT_FOLDERS],
@@ -248,6 +277,7 @@ function createInitialHubData(): CircleHubData {
     notes: [],
     tasks: [],
     iceCards: [],
+    prescriptions: [],
     kidAppControls: [],
   };
 }
@@ -295,6 +325,7 @@ export class FamilyHubService {
         ? {
             monthlyLimit: Number(raw.budget.monthlyLimit) || base.budget.monthlyLimit,
             transactions: Array.isArray(raw.budget.transactions) ? raw.budget.transactions : [],
+            subscriptions: Array.isArray(raw.budget.subscriptions) ? raw.budget.subscriptions : [],
           }
         : base.budget,
       documents: Array.isArray(raw.documents) ? raw.documents : base.documents,
@@ -314,6 +345,7 @@ export class FamilyHubService {
       tasks: Array.isArray(raw.tasks) ? raw.tasks : base.tasks,
       kidAppControls: Array.isArray(raw.kidAppControls) ? raw.kidAppControls : base.kidAppControls,
       iceCards: Array.isArray(raw.iceCards) ? raw.iceCards : base.iceCards,
+      prescriptions: Array.isArray(raw.prescriptions) ? raw.prescriptions : base.prescriptions,
     };
   }
 

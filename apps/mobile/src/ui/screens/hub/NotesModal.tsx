@@ -246,7 +246,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} contentContainerStyle={{ paddingBottom: 40, gap: 12 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
           <TextInput
             style={styles.fullInput}
             placeholder="Search notes..."
@@ -409,7 +409,7 @@ const styles = StyleSheet.create({
   headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
   headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
   iconCircleBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
-  body: { flex: 1, padding: 16 },
+  body: { flex: 1 },
   fullInput: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
