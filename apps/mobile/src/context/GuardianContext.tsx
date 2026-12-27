@@ -739,6 +739,9 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
     try {
       await AsyncStorage.setItem('@safefamily_app_settings', JSON.stringify(updated));
+      if (deviceId) {
+        FirebaseService.saveUserNotificationSettings(deviceId, updated).catch(() => {});
+      }
     } catch {}
   };
 
@@ -2143,7 +2146,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     setMessages((prev) =>
       threadId ? prev.filter((m) => (m.threadId || 'group') !== threadId) : []
     );
-    await ApiService.clearMessages(circleId, threadId).catch(() => {});
+    await FirebaseService.clearChatMessages(circleId, threadId).catch(() => {});
   };
 
   // Paired Devices CRUD

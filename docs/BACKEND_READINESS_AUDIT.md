@@ -1,5 +1,20 @@
 # OUR NEST — End-to-End Backend Readiness Audit
 
+> [!NOTE]
+> **Implementation Status (Updated after Phase 1 & Phase 2 deploys to `safefamily-safety-app`):**
+> **Completed & Live in Production:**
+> - **Security Rules (`firestore.rules`, `storage.rules`):** Unblocked Family Hub/Senior Care (`prescriptions`, `seniorSuggestions`, `seniorHistory`, `budget.subscriptions`), VoIP `restartedAt`, `drivingTrips` (`distanceMiles`, `highSpeed`, `accidents`, `routePoints`), restricted `/users/{uid}` read to owner, blocked member `isOrganizer` self-escalation, fixed hazard merge updates, added `isCircleMember` checks + `avatars`/`documents`/`gallery`/`recipes`/`prescriptions`/`notes` Storage folders, added `fcmTokens`, `routeDays`, `memberStates`, `settings` (w/ strict schema validator), and `entitlements` (server write-only).
+> - **Cloud Storage Uploads:** Wired for Profile Avatars (no base64), Prescriptions, Documents Vault, Recipes, Gallery, and Note attachments.
+> - **Live Cloud Functions v2 (17 deployed on Node.js 22, `us-central1`):** `onEmergencyCreated`, `onCallCreated`, `onAlertCreated` (SOS deduped + preference-filtered + APNs), `onMessageCreated`, `onLocationUpdated` (live Guest Pass fan-out + server-side Geofence enter/exit alerts), `joinCircleByInviteCode`, `leaveCircle`, `deleteCircle`, `deleteUserAccountData`, `checkOverdueSafetyTimers`, `checkOverdueElderlyCheckIns` (timezone-aware), `cleanupExpiredData` (daily TTL), `aiFamilyAssistant` (multimodal Gemini 2.5 Flash), `getSubscriptionEntitlements`, `getWeatherAndAlerts` (cached proxy), `getRoadRoute` (cached proxy), and `getTurnCredentials`.
+> - **Client Reliability:** Dead `192.168.110.152:8080` LAN API gated off by default; headless `BackgroundLocationTask` enforces Ghost Mode; Firestore `clearChatMessages` replaces dead LAN clear; multi-device `fcmTokens`, `routeDays` cloud sync, and notification preference/timezone sync active; `guest.html` upgraded to real-time `onSnapshot`; `VoipCallEngine` wired to `getTurnCredentials`.
+>
+> **Remaining External / Optional Configuration:**
+> - Set `GEMINI_API_KEY` secret on Functions for live cloud Gemini voice/text AI (`firebase functions:secrets:set GEMINI_API_KEY`).
+> - Provision dedicated production TURN credentials (`TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`).
+> - Connect Google Play Billing / RevenueCat webhook to write `/users/{uid}/entitlements/subscription`.
+> - Enable Firebase App Check (Play Integrity / App Attest) before Play Store production rollout.
+> - Optional: migrate monolithic `/circles/{circleId}/hub/state` doc into per-feature subcollections once approaching 1 MiB scale.
+
 ## Executive Summary & Architecture Snapshot
 
 The repository (`d:\project\safe family`) currently has **two competing backend layers**:

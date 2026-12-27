@@ -25,7 +25,7 @@ function buildApnsPayload(isCritical, isHigh) {
   };
 }
 
-async function getTargetTokens(circleId, excludeUid, onlyUid) {
+async function getTargetTokens(circleId, excludeUid, onlyUid, prefKey) {
   if (!circleId) return [];
   let uids = [];
   if (onlyUid) {
@@ -46,10 +46,15 @@ async function getTargetTokens(circleId, excludeUid, onlyUid) {
   await Promise.all(
     filtered.map(async (uid) => {
       try {
-        const [userSnap, tokenDocsSnap] = await Promise.all([
+        const [userSnap, tokenDocsSnap, settingsSnap] = await Promise.all([
           db.doc(`users/${uid}`).get().catch(() => null),
           db.collection(`users/${uid}/fcmTokens`).limit(10).get().catch(() => null),
+          prefKey ? db.doc(`users/${uid}/settings/notifications`).get().catch(() => null) : Promise.resolve(null),
         ]);
+        // Respect recipient's notification preferences (never suppress critical SOS unless explicitly disabled)
+        if (prefKey && settingsSnap?.exists && settingsSnap.data()?.[prefKey] === false) {
+          return;
+        }
         if (tokenDocsSnap && !tokenDocsSnap.empty) {
           tokenDocsSnap.forEach((td) => {
             const tok = td.data()?.token;
@@ -180,7 +185,18 @@ exports.onAlertCreated = onDocumentCreated(
       return;
     }
 
-    const targets = await getTargetTokens(circleId, data.userId || null);
+    const prefKey =
+      ['arrival', 'departure', 'geofence'].includes(alertType)
+        ? 'notifyPlaces'
+        : alertType === 'battery'
+        ? 'notifyBattery'
+        : ['driving', 'speed'].includes(alertType)
+        ? 'notifyDriving'
+        : ['sos', 'crash', 'emergency', 'danger'].includes(alertType)
+        ? 'notifySOS'
+        : null;
+
+    const targets = await getTargetTokens(circleId, data.userId || null, null, prefKey);
     if (targets.length === 0) return;
 
     const isCritical = ['sos', 'crash', 'emergency'].includes(alertType);
@@ -608,7 +624,33 @@ exports.checkOverdueSafetyTimers = onSchedule('every 1 minutes', async () => {
   }
 });
 
-// Scheduled Elderly Care Overdue Check-In Monitor (runs every 15 minutes)
+function getLocalTimeInfo(dateObj, timeZone) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone || 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(dateObj);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '00';
+    const hour = parseInt(get('hour'), 10) % 24;
+    const minute = parseInt(get('minute'), 10);
+    return {
+      dateKey: `${get('year')}-${get('month')}-${get('day')}`,
+      minutesOfDay: hour * 60 + minute,
+    };
+  } catch {
+    return {
+      dateKey: dateObj.toISOString().split('T')[0],
+      minutesOfDay: dateObj.getUTCHours() * 60 + dateObj.getUTCMinutes(),
+    };
+  }
+}
+
+// Scheduled Elderly Care Overdue Check-In Monitor (timezone-aware, runs every 15 minutes)
 exports.checkOverdueElderlyCheckIns = onSchedule('every 15 minutes', async () => {
   const snap = await db
     .collectionGroup('elderlyCheckIns')
@@ -620,17 +662,22 @@ exports.checkOverdueElderlyCheckIns = onSchedule('every 15 minutes', async () =>
   if (!snap || snap.empty) return;
 
   const now = new Date();
-  const nowMin = now.getUTCHours() * 60 + now.getUTCMinutes();
-  const todayStartMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
 
   for (const docSnap of snap.docs) {
     const ci = docSnap.data() || {};
     const circleId = ci.circleId || docSnap.ref.parent?.parent?.id;
     if (!circleId) continue;
 
+    // Resolve senior member's local IANA timezone (defaults to UTC)
+    let tz = ci.timezone || 'UTC';
+    if (ci.memberUserId && (!ci.timezone || ci.timezone === 'UTC')) {
+      const sSnap = await db.doc(`users/${ci.memberUserId}/settings/notifications`).get().catch(() => null);
+      if (sSnap?.exists && sSnap.data()?.timezone) tz = String(sSnap.data().timezone);
+    }
+    const localNow = getLocalTimeInfo(now, tz);
     const cutoffMin = Number(ci.cutoffHour ?? 10) * 60 + Number(ci.cutoffMinute ?? 0);
     const graceMin = Number(ci.graceMinutes ?? 30);
-    if (nowMin < cutoffMin + graceMin) continue;
+    if (localNow.minutesOfDay < cutoffMin + graceMin) continue;
 
     const lastRaw = ci.lastCheckInAt;
     const lastMs =
@@ -639,7 +686,10 @@ exports.checkOverdueElderlyCheckIns = onSchedule('every 15 minutes', async () =>
         : lastRaw
         ? new Date(lastRaw).getTime()
         : 0;
-    if (lastMs >= todayStartMs) continue;
+    if (lastMs > 0) {
+      const localLast = getLocalTimeInfo(new Date(lastMs), tz);
+      if (localLast.dateKey === localNow.dateKey) continue;
+    }
 
     await docSnap.ref.update({
       status: 'OVERDUE',
@@ -776,6 +826,140 @@ exports.aiFamilyAssistant = onCall(async (request) => {
   } catch {
     return { fallbackToLocal: true };
   }
+});
+
+// Atomic Account Data Deletion (cleans up all circle memberships, locations, subcollections & avatar Storage)
+exports.deleteUserAccountData = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Sign in required.');
+  }
+  const uid = request.auth.uid;
+  const passedCircleIds = Array.isArray(request.data?.circleIds) ? request.data.circleIds.map(String) : [];
+
+  const userCirclesSnap = await db.collection(`users/${uid}/circles`).get().catch(() => null);
+  const circleIdSet = new Set(passedCircleIds.filter(Boolean));
+  if (userCirclesSnap) {
+    userCirclesSnap.forEach((d) => {
+      const cid = d.data()?.circleId || d.id;
+      if (cid) circleIdSet.add(String(cid));
+    });
+  }
+
+  await Promise.all(
+    [...circleIdSet].map(async (cid) => {
+      const batch = db.batch();
+      batch.delete(db.doc(`circles/${cid}/members/${uid}`));
+      batch.delete(db.doc(`circles/${cid}/locations/${uid}`));
+      batch.delete(db.doc(`circles/${cid}/memberStates/${uid}`));
+      batch.update(db.doc(`circles/${cid}`), {
+        memberIds: admin.firestore.FieldValue.arrayRemove(uid),
+        organizerIds: admin.firestore.FieldValue.arrayRemove(uid),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await batch.commit().catch(() => {});
+    })
+  );
+
+  // Recursively delete /users/{uid} and all subcollections (circles, fcmTokens, settings, entitlements)
+  await db.recursiveDelete(db.doc(`users/${uid}`)).catch(() => {});
+
+  // Delete avatar files from Firebase Storage
+  try {
+    await admin.storage().bucket().deleteFiles({ prefix: `users/${uid}/avatar/` });
+  } catch {}
+
+  return { ok: true, cleanedCircles: circleIdSet.size };
+});
+
+// Subscription Entitlements Read Endpoint (Admin SDK / billing webhook writes /entitlements/subscription)
+exports.getSubscriptionEntitlements = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Sign in required.');
+  }
+  const uid = request.auth.uid;
+  const snap = await db.doc(`users/${uid}/entitlements/subscription`).get().catch(() => null);
+  const d = snap?.exists ? snap.data() || {} : {};
+  const plan = String(d.plan || 'free').toLowerCase();
+  const active = d.active !== false;
+  const isPro = active && (plan === 'pro' || plan === 'family_plus' || plan === 'premium');
+  return {
+    plan: isPro ? plan : 'free',
+    active: true,
+    historyDays: isPro ? 30 : 15,
+    maxGeofences: isPro ? 50 : 5,
+    aiDailyLimit: isPro ? 500 : 25,
+    expiresAt: d.expiresAt || null,
+  };
+});
+
+// Cached server-side Open-Meteo weather proxy (10-min cache per rounded coordinate cell)
+const weatherCache = new Map();
+exports.getWeatherAndAlerts = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Sign in required.');
+  }
+  const lat = Number(request.data?.latitude);
+  const lng = Number(request.data?.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new HttpsError('invalid-argument', 'Valid latitude and longitude required.');
+  }
+  const key = `${lat.toFixed(2)},${lng.toFixed(2)}`;
+  const cached = weatherCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m&timezone=auto`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new HttpsError('unavailable', 'Weather service temporarily unavailable.');
+  }
+  const json = await res.json();
+  const cur = json.current || {};
+  const wcode = Number(cur.weather_code || 0);
+  const isSevere = wcode >= 80 || Number(cur.wind_speed_10m || 0) >= 55;
+  const payload = {
+    temperatureC: Math.round(Number(cur.temperature_2m ?? 0)),
+    feelsLikeC: Math.round(Number(cur.apparent_temperature ?? cur.temperature_2m ?? 0)),
+    humidityPct: Math.round(Number(cur.relative_humidity_2m ?? 0)),
+    windKmh: Math.round(Number(cur.wind_speed_10m ?? 0)),
+    precipitationMm: Number(cur.precipitation ?? 0),
+    weatherCode: wcode,
+    isSevere,
+    fetchedAt: Date.now(),
+  };
+  weatherCache.set(key, { data: payload, expiresAt: Date.now() + 10 * 60 * 1000 });
+  return payload;
+});
+
+// Cached server-side road routing proxy (supports custom ROUTING_API_URL env var)
+const routeCache = new Map();
+exports.getRoadRoute = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Sign in required.');
+  }
+  const coords = Array.isArray(request.data?.coords) ? request.data.coords : [];
+  const profile = request.data?.profile === 'walking' ? 'foot' : 'driving';
+  if (coords.length < 2) {
+    throw new HttpsError('invalid-argument', 'At least 2 coordinates are required.');
+  }
+  const trimmed = coords.slice(0, 25);
+  const coordStr = trimmed.map((c) => `${Number(c.lng).toFixed(5)},${Number(c.lat).toFixed(5)}`).join(';');
+  const cacheKey = `${profile}:${coordStr}`;
+  const cached = routeCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+  const baseUrl = (process.env.ROUTING_API_URL || 'https://router.project-osrm.org').replace(/\/+$/, '');
+  const url = `${baseUrl}/route/v1/${profile}/${coordStr}?overview=full&geometries=geojson`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new HttpsError('unavailable', 'Routing service temporarily unavailable.');
+  }
+  const json = await res.json();
+  const points = (json?.routes?.[0]?.geometry?.coordinates || []).map(([lng, lat]) => ({ lat, lng }));
+  const payload = { points, distanceMeters: json?.routes?.[0]?.distance || 0, durationSec: json?.routes?.[0]?.duration || 0 };
+  routeCache.set(cacheKey, { data: payload, expiresAt: Date.now() + 30 * 60 * 1000 });
+  return payload;
 });
 
 exports.getTurnCredentials = onCall((request) => {

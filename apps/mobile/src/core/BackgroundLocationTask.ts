@@ -140,16 +140,45 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) =>
   }
 
   if (newestPing) {
+    // Respect Ghost Mode even during headless background execution
+    let shouldPublish = true;
+    let publishPing = newestPing;
+    try {
+      const ghostRaw = await AsyncStorage.getItem('@safefamily_ghost_mode');
+      if (ghostRaw) {
+        const ghost = JSON.parse(ghostRaw);
+        const notExpired = !ghost?.expiresAt || ghost.expiresAt > Date.now();
+        if (ghost?.enabled && notExpired) {
+          if (ghost.mode === 'paused') {
+            shouldPublish = false;
+          } else {
+            const radiusM = Math.max(200, Number(ghost.diameterMeters || 1000) / 2);
+            const seed = Math.floor(Date.now() / 600000); // stable offset per 10-min window
+            const angle = ((seed * 2654435761) % 360) * (Math.PI / 180);
+            const dLat = (Math.cos(angle) * radiusM * 0.65) / 111320;
+            const dLng = (Math.sin(angle) * radiusM * 0.65) / (111320 * Math.max(0.2, Math.cos((newestPing.latitude * Math.PI) / 180)));
+            publishPing = {
+              ...newestPing,
+              latitude: newestPing.latitude + dLat,
+              longitude: newestPing.longitude + dLng,
+            };
+          }
+        }
+      }
+    } catch {}
+
     await AsyncStorage.setItem('@safefamily_last_gps_ping', JSON.stringify(newestPing)).catch(() => {});
-    await FirebaseService.publishLocation(
-      ctx.circleId,
-      ctx.userId,
-      newestPing,
-      ctx.userName,
-      ctx.role || 'Member',
-      ctx.avatarUrl,
-      ctx.avatarColor
-    ).catch(() => {});
+    if (shouldPublish) {
+      await FirebaseService.publishLocation(
+        ctx.circleId,
+        ctx.userId,
+        publishPing,
+        ctx.userName,
+        ctx.role || 'Member',
+        ctx.avatarUrl,
+        ctx.avatarColor
+      ).catch(() => {});
+    }
   }
 });
 

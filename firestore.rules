@@ -39,6 +39,26 @@ rules_version = '2';
 //      - token: string (required, 1-500 chars)
 //      - updatedAt: timestamp (optional)
 //
+// 1c. Subcollection: per-user notification preferences & timezone
+//    Path: /users/{userId}/settings/{settingId}
+//    Access: Owner only (doc ID 1-64 chars)
+//    Fields:
+//      - notifyPlaces: bool (optional)
+//      - notifyBattery: bool (optional)
+//      - notifyDriving: bool (optional)
+//      - notifySOS: bool (optional)
+//      - emergencyAlerts: bool (optional)
+//      - timezone: string (optional, 1-100 chars, IANA timezone)
+//      - updatedAt: timestamp (optional)
+//
+// 1d. Subcollection: server-managed subscription entitlements
+//    Path: /users/{userId}/entitlements/{entitlementId}
+//    Access: Owner read-only; Admin SDK / billing webhook write-only (client writes denied)
+//    Fields (server-managed):
+//      - plan: string (e.g. free | pro | family_plus | premium)
+//      - active: bool
+//      - expiresAt: timestamp or null
+//
 // 2. Collection: circles
 //    Path: /circles/{circleId}
 //    Fields:
@@ -1124,6 +1144,23 @@ service cloud.firestore {
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    // Domain Validator: User Notification & Timezone Settings (/users/{userId}/settings/{settingId})
+    function isValidUserSettings(data) {
+      let allowedKeys = [
+        'notifyPlaces', 'notifyBattery', 'notifyDriving',
+        'notifySOS', 'emergencyAlerts', 'timezone', 'updatedAt'
+      ];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        (!('notifyPlaces' in data) || data.notifyPlaces is bool) &&
+        (!('notifyBattery' in data) || data.notifyBattery is bool) &&
+        (!('notifyDriving' in data) || data.notifyDriving is bool) &&
+        (!('notifySOS' in data) || data.notifySOS is bool) &&
+        (!('emergencyAlerts' in data) || data.emergencyAlerts is bool) &&
+        (!('timezone' in data) || (data.timezone is string && data.timezone.size() > 0 && data.timezone.size() <= 100)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
     // Domain Validator: Daily Activity Route Summary Document (/circles/{circleId}/routeDays/{routeDayId})
     function isValidRouteDay(data, circleId) {
       let allowedKeys = ['id', 'circleId', 'userId', 'dateKey', 'activities', 'updatedAt'];
@@ -1195,6 +1232,31 @@ service cloud.firestore {
           tokenId.size() > 0 &&
           tokenId.size() <= 160 &&
           isValidFcmToken(request.resource.data);
+      }
+
+      // =============================================================
+      // Subcollection 1c: Per-User Notification Preferences & Timezone
+      // Path: /users/{userId}/settings/{settingId}
+      // =============================================================
+      match /settings/{settingId} {
+        // Read / Delete: Only the authenticated account owner
+        allow read, delete: if isOwner(userId);
+
+        // Create / Update: Owner only, bounded doc ID and validated settings schema
+        allow create, update: if isOwner(userId) &&
+          settingId.size() > 0 &&
+          settingId.size() <= 64 &&
+          isValidUserSettings(request.resource.data);
+      }
+
+      // =============================================================
+      // Subcollection 1d: Server-Managed Subscription Entitlements
+      // Path: /users/{userId}/entitlements/{entitlementId}
+      // =============================================================
+      match /entitlements/{entitlementId} {
+        // Read: Only the authenticated account owner; writes are Admin SDK / billing webhook only
+        allow read: if isOwner(userId);
+        allow write: if false;
       }
     }
 

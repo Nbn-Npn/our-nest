@@ -291,30 +291,82 @@ export const FirebaseService = {
     if (!user) throw new Error('No signed-in user found.');
     const uid = user.uid;
 
-    // Remove memberships & user-circle links first while still authenticated
-    for (const cid of circleIds) {
-      if (!cid) continue;
-      await deleteDoc(doc(db, 'circles', cid, 'members', uid)).catch(() => {});
-      await deleteDoc(doc(db, 'users', uid, 'circles', cid)).catch(() => {});
+    // 1. Prefer atomic server-side account data cleanup Cloud Function
+    try {
+      const cleanupFn = httpsCallable(functions, 'deleteUserAccountData');
+      await cleanupFn({ circleIds });
+    } catch {
+      // Fallback client cleanup if Cloud Function is unreachable
+      for (const cid of circleIds) {
+        if (!cid) continue;
+        await deleteDoc(doc(db, 'circles', cid, 'members', uid)).catch(() => {});
+        await deleteDoc(doc(db, 'users', uid, 'circles', cid)).catch(() => {});
+      }
+      const userCirclesSnap = await getDocs(collection(db, 'users', uid, 'circles')).catch(() => null);
+      if (userCirclesSnap) {
+        await Promise.all(
+          userCirclesSnap.docs.map(async (d) => {
+            const cid = d.data().circleId || d.id;
+            if (cid) {
+              await deleteDoc(doc(db, 'circles', cid, 'members', uid)).catch(() => {});
+            }
+            await deleteDoc(d.ref).catch(() => {});
+          })
+        );
+      }
+      await deleteDoc(doc(db, 'users', uid)).catch(() => {});
     }
-    // Delete any remaining docs in /users/{uid}/circles
-    const userCirclesSnap = await getDocs(collection(db, 'users', uid, 'circles')).catch(() => null);
-    if (userCirclesSnap) {
-      await Promise.all(
-        userCirclesSnap.docs.map(async (d) => {
-          const cid = d.data().circleId || d.id;
-          if (cid) {
-            await deleteDoc(doc(db, 'circles', cid, 'members', uid)).catch(() => {});
-          }
-          await deleteDoc(d.ref).catch(() => {});
-        })
-      );
-    }
-    // Delete user profile document
-    await deleteDoc(doc(db, 'users', uid)).catch(() => {});
 
-    // Finally delete the Firebase Auth account
+    // 2. Finally delete the Firebase Auth account
     await deleteUser(user);
+  },
+
+  // Sync per-user notification preferences & IANA timezone to /users/{uid}/settings/notifications
+  async saveUserNotificationSettings(userId: string, settings: Record<string, any>) {
+    if (!userId || !settings) return;
+    let timezone = 'UTC';
+    try {
+      timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {}
+    await setDoc(
+      doc(db, 'users', userId, 'settings', 'notifications'),
+      stripUndefined({
+        notifyPlaces: settings.notifyPlaces !== false,
+        notifyBattery: settings.notifyBattery !== false,
+        notifyDriving: settings.notifyDriving !== false,
+        notifySOS: settings.notifySOS !== false,
+        emergencyAlerts: settings.emergencyAlerts !== false,
+        timezone,
+        updatedAt: serverTimestamp(),
+      }),
+      { merge: true }
+    ).catch(() => {});
+  },
+
+  // Clear messages in Firestore for a circle (optionally scoped to a single threadId)
+  async clearChatMessages(circleId: string, threadId?: string) {
+    if (!circleId) return;
+    const msgCol = collection(db, 'circles', circleId, 'messages');
+    const q = threadId ? query(msgCol, where('threadId', '==', threadId), limit(200)) : query(msgCol, limit(200));
+    const snap = await getDocs(q).catch(() => null);
+    if (!snap || snap.empty) return;
+    await Promise.all(snap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+  },
+
+  // Fetch normalized subscription entitlements (falls back cleanly to Free tier)
+  async getSubscriptionEntitlements(): Promise<{
+    plan: string;
+    active: boolean;
+    historyDays: number;
+    maxGeofences: number;
+    aiDailyLimit: number;
+  }> {
+    try {
+      const fn = httpsCallable(functions, 'getSubscriptionEntitlements');
+      const res: any = await fn({});
+      if (res?.data?.plan) return res.data;
+    } catch {}
+    return { plan: 'free', active: true, historyDays: 15, maxGeofences: 5, aiDailyLimit: 25 };
   },
 
   // User Profile
