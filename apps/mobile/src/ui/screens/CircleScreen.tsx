@@ -32,11 +32,11 @@ import { SpecialDaysModal, MealsModal } from './hub/SpecialDaysAndMealsModals';
 import { PantryModal } from './hub/PantryModal';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import { TimetableModal, RecipesModal, GalleryModal } from './hub/TimetableRecipesGalleryModals';
-import { AppControlModal, TasksModal } from './hub/AppControlAndTasksModals';
+import { TasksModal } from './hub/AppControlAndTasksModals';
 import { NotesModal } from './hub/NotesModal';
 import { WidgetsModal } from './hub/WidgetsModal';
 import { WidgetSyncService } from '../../core/WidgetSyncService';
-import { ElderlyCareModal } from './hub/StandoutSafetyModals';
+import { ElderlyCareModal } from './hub/ElderlyCareModal';
 import { AiAssistantModal } from './hub/AiAndWeatherModals';
 import { FunGamesModal } from './hub/FunGamesModal';
 
@@ -139,7 +139,6 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     | 'timetable'
     | 'recipes'
     | 'gallery'
-    | 'appControl'
     | 'tasks'
     | 'notes'
     | 'widgets'
@@ -661,20 +660,6 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                 <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#EA580C" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M4 12h16v2a7 7 0 0 1-14 0v-2z" />
                   <Path d="M8 5c0 2 1 2 1 4M12 4c0 2 1 2 1 5M16 5c0 2 1 2 1 4" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'appControl',
-              title: 'App Control',
-              subtitle: `${hubData?.kidAppControls?.[0]?.apps.filter((a) => !a.isAllowed).length ?? 0} blocked · Screen time`,
-              iconBg: '#EDE9FE',
-              stroke: '#7C3AED',
-              onPress: () => setActiveHubTool('appControl'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="5" y="2" width="14" height="20" rx="3" />
-                  <Path d="M12 18h.01M9 9l2 2 4-4" />
                 </Svg>
               ),
             },
@@ -1331,13 +1316,6 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
             albums={hubData.galleryAlbums || []}
             onClose={() => setActiveHubTool(null)}
           />
-          <AppControlModal
-            visible={activeHubTool === 'appControl'}
-            circleId={circleId}
-            profiles={hubData.kidAppControls || []}
-            memberNames={members.map((m) => m.name).filter(Boolean)}
-            onClose={() => setActiveHubTool(null)}
-          />
           <TasksModal
             visible={activeHubTool === 'tasks'}
             circleId={circleId}
@@ -1416,6 +1394,11 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         visible={activeHubTool === 'elderlyCare'}
         circleId={circleId}
         prescriptions={hubData?.prescriptions || []}
+        suggestions={hubData?.seniorSuggestions || []}
+        history={hubData?.seniorHistory || []}
+        memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
+        currentUserName={userProfile.name || 'YOU'}
+        currentUserId={deviceId || 'me'}
         onClose={() => setActiveHubTool(null)}
       />
       <AiAssistantModal

@@ -39,6 +39,13 @@ async function ensureChannels() {
       importance: Notifications.AndroidImportance.DEFAULT,
       lightColor: '#2F5FD0',
     }).catch(() => {}),
+    Notifications.setNotificationChannelAsync('reminders', {
+      name: 'Tasks & Medicine Alarms',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 350, 200, 350],
+      lightColor: '#059669',
+      sound: 'default',
+    }).catch(() => {}),
   ]);
 }
 
@@ -114,5 +121,130 @@ export const NotificationService = {
         trigger: null,
       });
     } catch {}
+  },
+
+  async ensureReminderPermission(): Promise<boolean> {
+    try {
+      await ensureChannels();
+      const existing = await Notifications.getPermissionsAsync();
+      if (existing.status === 'granted') return true;
+      const req = await Notifications.requestPermissionsAsync();
+      return req.status === 'granted';
+    } catch {
+      return false;
+    }
+  },
+
+  async scheduleTaskReminder(params: {
+    title: string;
+    assignedTo: string;
+    triggerDate: Date;
+    repeatRule?: 'none' | 'daily' | 'weekdays' | 'weekly';
+  }): Promise<string | null> {
+    try {
+      const ok = await this.ensureReminderPermission();
+      if (!ok) return null;
+      const { title, assignedTo, triggerDate, repeatRule = 'none' } = params;
+      const hour = triggerDate.getHours();
+      const minute = triggerDate.getMinutes();
+
+      let trigger: any;
+      if (repeatRule === 'daily' || repeatRule === 'weekdays') {
+        trigger = {
+          type: Notifications.SchedulableTriggerInputTypes.DAILY,
+          hour,
+          minute,
+          channelId: Platform.OS === 'android' ? 'reminders' : undefined,
+        };
+      } else if (repeatRule === 'weekly') {
+        trigger = {
+          type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+          weekday: triggerDate.getDay() + 1,
+          hour,
+          minute,
+          channelId: Platform.OS === 'android' ? 'reminders' : undefined,
+        };
+      } else {
+        const diffSec = Math.max(5, Math.round((triggerDate.getTime() - Date.now()) / 1000));
+        trigger = {
+          type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+          seconds: diffSec,
+          repeats: false,
+          channelId: Platform.OS === 'android' ? 'reminders' : undefined,
+        };
+      }
+
+      const id = await Notifications.scheduleNotificationAsync({
+        content: {
+          title: `Task Reminder: ${title}`,
+          body: `Assigned to ${assignedTo}${repeatRule !== 'none' ? ` · Repeats ${repeatRule}` : ''}`,
+          sound: true,
+          ...(Platform.OS === 'android' ? { channelId: 'reminders' } : {}),
+        } as any,
+        trigger,
+      });
+      return id;
+    } catch {
+      return null;
+    }
+  },
+
+  async scheduleMedicineReminders(params: {
+    memberName: string;
+    medicationName: string;
+    dosage: string;
+    scheduleTimes: string;
+  }): Promise<string[]> {
+    try {
+      const ok = await this.ensureReminderPermission();
+      if (!ok) return [];
+      const tokens = params.scheduleTimes
+        .split(/[,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const ids: string[] = [];
+
+      for (const tok of tokens) {
+        const m = tok.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?/i);
+        if (!m) continue;
+        let hr = parseInt(m[1], 10);
+        const min = m[2] ? parseInt(m[2], 10) : 0;
+        const ap = m[3]?.toUpperCase();
+        if (ap === 'PM' && hr < 12) hr += 12;
+        if (ap === 'AM' && hr === 12) hr = 0;
+        if (hr < 0 || hr > 23 || min < 0 || min > 59) continue;
+
+        const id = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: `Medicine Alarm: ${params.medicationName}`,
+            body: `Time for ${params.memberName}'s dose (${params.dosage}). Open Senior Care to confirm taken.`,
+            sound: true,
+            ...(Platform.OS === 'android' ? { channelId: 'reminders' } : {}),
+          } as any,
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DAILY,
+            hour: hr,
+            minute: min,
+            channelId: Platform.OS === 'android' ? 'reminders' : undefined,
+          } as any,
+        });
+        ids.push(id);
+      }
+      return ids;
+    } catch {
+      return [];
+    }
+  },
+
+  async cancelScheduledNotification(id?: string | null) {
+    if (!id) return;
+    try {
+      await Notifications.cancelScheduledNotificationAsync(id);
+    } catch {}
+  },
+
+  async cancelScheduledNotifications(ids?: string[]) {
+    if (!ids || ids.length === 0) return;
+    await Promise.all(ids.map((id) => this.cancelScheduledNotification(id)));
   },
 };

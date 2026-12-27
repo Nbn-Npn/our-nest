@@ -1115,6 +1115,8 @@ export const FirebaseService = {
       kidAppControls: hub.kidAppControls || [],
       iceCards: hub.iceCards || [],
       prescriptions: hub.prescriptions || [],
+      seniorSuggestions: hub.seniorSuggestions || [],
+      seniorHistory: hub.seniorHistory || [],
       updatedBy: updatedBy || auth.currentUser?.uid,
       updatedAt: serverTimestamp(),
     });

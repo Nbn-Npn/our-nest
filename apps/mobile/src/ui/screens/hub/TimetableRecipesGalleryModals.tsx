@@ -88,9 +88,9 @@ export const TimetableModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
@@ -131,7 +131,7 @@ export const TimetableModal: React.FC<
           </ScrollView>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           <View style={styles.segmentRow}>
             {(['day', 'week'] as const).map((m) => (
               <TouchableOpacity
@@ -419,9 +419,9 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
@@ -442,7 +442,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           <TextInput
             style={styles.fullInput}
             placeholder="Search recipes or ingredients..."
@@ -570,7 +570,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
                 </View>
                 <View style={{ width: 38 }} />
               </View>
-              <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
+              <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
                 <View style={styles.card}>
                   <Text style={styles.cardTitle}>Ingredients ({cookRecipe.ingredients.length})</Text>
                   {cookRecipe.ingredients.map((ing, i) => {
@@ -746,9 +746,9 @@ export const GalleryModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
@@ -796,7 +796,7 @@ export const GalleryModal: React.FC<
           </ScrollView>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           {uploaders.length > 2 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {uploaders.map((u) => (
@@ -909,7 +909,7 @@ export const GalleryModal: React.FC<
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
+    paddingTop: Platform.OS === 'ios' ? 52 : 14,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

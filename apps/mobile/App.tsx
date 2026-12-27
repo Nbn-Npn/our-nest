@@ -103,6 +103,7 @@ const MainNavigation: React.FC = () => {
     messages,
     circleId,
     circleName,
+    activeInviteCode,
     userCircles,
     switchCircle,
     createCircle,
@@ -356,6 +357,8 @@ const MainNavigation: React.FC = () => {
         visible={isCircleSelectorOpen}
         onClose={() => setIsCircleSelectorOpen(false)}
         currentCircle={circleName || 'Our Family'}
+        currentCircleId={circleId}
+        inviteCode={activeInviteCode}
         circles={userCircles.map((c) => ({
           id: c.id,
           name: c.name,

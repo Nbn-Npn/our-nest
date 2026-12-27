@@ -130,6 +130,11 @@ export interface FamilyTaskItem {
   assignedTo: string;
   assignedBy?: string;
   dueTime: string;
+  dueDate?: string; // YYYY-MM-DD
+  dueTimestamp?: number;
+  repeatRule?: 'none' | 'daily' | 'weekdays' | 'weekly';
+  reminderEnabled?: boolean;
+  notificationId?: string;
   done: boolean;
   priority: 'normal' | 'urgent';
   rewardType?: 'none' | 'allowance' | 'screen_time';
@@ -206,6 +211,7 @@ export interface FamilyPantryItem {
 export interface FamilyPrescription {
   id: string;
   memberName: string;
+  assignedTo?: string; // Caregiver / member alerted when taken
   medicationName: string;
   dosage: string;
   scheduleTimes: string; // e.g. '8:00 AM, 8:00 PM'
@@ -213,9 +219,29 @@ export interface FamilyPrescription {
   doctorName?: string;
   notes?: string;
   photoUri?: string;
+  reminderEnabled?: boolean;
+  reminderIds?: string[];
   takenToday?: boolean;
   lastTakenAt?: number;
   updatedAt: number;
+}
+
+export interface SeniorCareSuggestion {
+  id: string;
+  memberName: string;
+  text: string;
+  category: 'Health' | 'Meal' | 'Activity' | 'Reminder' | 'General';
+  createdAt: number;
+}
+
+export interface SeniorCareHistoryEntry {
+  id: string;
+  type: 'check_in' | 'medication';
+  title: string;
+  memberName: string;
+  actorName?: string;
+  timestamp: number;
+  notes?: string;
 }
 
 export interface CircleHubData {
@@ -236,6 +262,8 @@ export interface CircleHubData {
   kidAppControls: KidAppControlProfile[];
   iceCards: FamilyIceCard[];
   prescriptions: FamilyPrescription[];
+  seniorSuggestions: SeniorCareSuggestion[];
+  seniorHistory: SeniorCareHistoryEntry[];
 }
 
 export const DEFAULT_DOCUMENT_FOLDERS = [
@@ -278,6 +306,8 @@ function createInitialHubData(): CircleHubData {
     tasks: [],
     iceCards: [],
     prescriptions: [],
+    seniorSuggestions: [],
+    seniorHistory: [],
     kidAppControls: [],
   };
 }
@@ -346,6 +376,8 @@ export class FamilyHubService {
       kidAppControls: Array.isArray(raw.kidAppControls) ? raw.kidAppControls : base.kidAppControls,
       iceCards: Array.isArray(raw.iceCards) ? raw.iceCards : base.iceCards,
       prescriptions: Array.isArray(raw.prescriptions) ? raw.prescriptions : base.prescriptions,
+      seniorSuggestions: Array.isArray(raw.seniorSuggestions) ? raw.seniorSuggestions : base.seniorSuggestions,
+      seniorHistory: Array.isArray(raw.seniorHistory) ? raw.seniorHistory : base.seniorHistory,
     };
   }
 

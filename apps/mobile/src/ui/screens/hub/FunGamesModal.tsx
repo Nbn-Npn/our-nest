@@ -317,9 +317,9 @@ export const FunGamesModal: React.FC<FunGamesModalProps> = React.memo(({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
         {/* Header */}
         <View style={styles.header}>
@@ -407,7 +407,7 @@ export const FunGamesModal: React.FC<FunGamesModalProps> = React.memo(({
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
+    paddingTop: Platform.OS === 'ios' ? 52 : 14,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',
@@ -429,7 +429,7 @@ const styles = StyleSheet.create({
   headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
   headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
   body: { flex: 1 },
-  scrollContent: { padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 },
+  scrollContent: { padding: 16, paddingBottom: 64, gap: 12 },
   searchInput: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,

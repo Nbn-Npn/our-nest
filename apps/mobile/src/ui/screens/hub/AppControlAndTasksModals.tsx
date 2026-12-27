@@ -26,6 +26,7 @@ import {
   InstalledAppInfo,
   resolveKnownPackageName,
 } from '../../../core/AppBlockerService';
+import { NotificationService } from '../../../core/NotificationService';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -298,9 +299,9 @@ export const AppControlModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
@@ -321,7 +322,7 @@ export const AppControlModal: React.FC<
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           {/* Kid Switcher Pills + Add Kid */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
             {profiles.map((k) => {
@@ -745,7 +746,12 @@ export const TasksModal: React.FC<
   }
 > = ({ visible, circleId, tasks, memberNames, currentUserName = 'YOU', onClose }) => {
   const [title, setTitle] = useState('');
-  const [dueTime, setDueTime] = useState('Today · 6:00 PM');
+  const [dayOffset, setDayOffset] = useState(0); // 0=Today, 1=Tomorrow, etc.
+  const [selHour, setSelHour] = useState(6);
+  const [selMin, setSelMin] = useState(0);
+  const [selAmPm, setSelAmPm] = useState<'AM' | 'PM'>('PM');
+  const [repeatRule, setRepeatRule] = useState<'none' | 'daily' | 'weekdays' | 'weekly'>('none');
+  const [reminderEnabled, setReminderEnabled] = useState(true);
   const [assignedTo, setAssignedTo] = useState(memberNames[0] || currentUserName || 'All Family');
   const [priority, setPriority] = useState<'normal' | 'urgent'>('normal');
   const [rewardType, setRewardType] = useState<'none' | 'allowance' | 'screen_time'>('none');
@@ -753,6 +759,25 @@ export const TasksModal: React.FC<
   const [filterMode, setFilterMode] = useState<'all' | 'mine' | 'others'>('all');
 
   if (!visible) return null;
+
+  const targetDateObj = (() => {
+    const d = new Date();
+    d.setDate(d.getDate() + dayOffset);
+    let h24 = selHour % 12;
+    if (selAmPm === 'PM') h24 += 12;
+    d.setHours(h24, selMin, 0, 0);
+    return d;
+  })();
+
+  const formattedDateStr = targetDateObj.toISOString().split('T')[0];
+  const formattedTimeStr = `${selHour}:${String(selMin).padStart(2, '0')} ${selAmPm}`;
+  const dateDisplayLabel =
+    dayOffset === 0
+      ? 'Today'
+      : dayOffset === 1
+      ? 'Tomorrow'
+      : targetDateObj.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const dueDisplay = `${dateDisplayLabel} · ${formattedTimeStr}`;
 
   const isMineOrByMe = (t: FamilyTaskItem) => {
     const me = currentUserName.trim().toLowerCase();
@@ -766,6 +791,15 @@ export const TasksModal: React.FC<
   const handleAddTask = async () => {
     if (!title.trim()) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const notifId = reminderEnabled
+      ? await NotificationService.scheduleTaskReminder({
+          title: title.trim(),
+          assignedTo,
+          triggerDate: targetDateObj,
+          repeatRule,
+        })
+      : null;
+
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
       ...prev,
       tasks: [
@@ -774,7 +808,12 @@ export const TasksModal: React.FC<
           title: title.trim(),
           assignedTo,
           assignedBy: currentUserName,
-          dueTime: dueTime.trim() || 'Today',
+          dueTime: dueDisplay,
+          dueDate: formattedDateStr,
+          dueTimestamp: targetDateObj.getTime(),
+          repeatRule,
+          reminderEnabled,
+          notificationId: notifId || undefined,
           done: false,
           priority,
           rewardType,
@@ -801,6 +840,10 @@ export const TasksModal: React.FC<
   };
 
   const handleDeleteTask = async (id: string) => {
+    const existing = tasks.find((t) => t.id === id);
+    if (existing?.notificationId) {
+      await NotificationService.cancelScheduledNotification(existing.notificationId);
+    }
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
       ...prev,
       tasks: prev.tasks.filter((t) => t.id !== id),
@@ -808,9 +851,9 @@ export const TasksModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
@@ -824,7 +867,7 @@ export const TasksModal: React.FC<
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Assign New Task / Reminder</Text>
             <TextInput
@@ -834,13 +877,87 @@ export const TasksModal: React.FC<
               value={title}
               onChangeText={setTitle}
             />
-            <TextInput
-              style={styles.fullInput}
-              placeholder="When (e.g. Today · 5:00 PM)"
-              placeholderTextColor="#94A3B8"
-              value={dueTime}
-              onChangeText={setDueTime}
-            />
+            <Text style={styles.subLabel}>DATE ({formattedDateStr})</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+              {[
+                { label: 'Today', offset: 0 },
+                { label: 'Tomorrow', offset: 1 },
+                { label: '+2 Days', offset: 2 },
+              ].map((d) => (
+                <TouchableOpacity
+                  key={d.offset}
+                  style={[styles.chip, dayOffset === d.offset && styles.chipActive]}
+                  onPress={() => setDayOffset(d.offset)}
+                >
+                  <Text style={[styles.chipText, dayOffset === d.offset && styles.chipTextActive]}>{d.label}</Text>
+                </TouchableOpacity>
+              ))}
+              <TouchableOpacity style={styles.chip} onPress={() => setDayOffset((v) => Math.max(0, v - 1))}>
+                <Text style={styles.chipText}>−1d</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.chip} onPress={() => setDayOffset((v) => v + 1)}>
+                <Text style={styles.chipText}>+1d</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.subLabel}>TIME ({dueDisplay})</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#F8FAFC', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 6, paddingVertical: 4, gap: 6 }}>
+                <TouchableOpacity style={styles.chip} onPress={() => setSelHour((h) => (h <= 1 ? 12 : h - 1))}>
+                  <Text style={styles.chipText}>−</Text>
+                </TouchableOpacity>
+                <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: '#17203A', minWidth: 26, textAlign: 'center' }}>{selHour}</Text>
+                <TouchableOpacity style={styles.chip} onPress={() => setSelHour((h) => (h >= 12 ? 1 : h + 1))}>
+                  <Text style={styles.chipText}>+</Text>
+                </TouchableOpacity>
+              </View>
+              {[0, 15, 30, 45].map((m) => (
+                <TouchableOpacity
+                  key={m}
+                  style={[styles.chip, selMin === m && styles.chipActive]}
+                  onPress={() => setSelMin(m)}
+                >
+                  <Text style={[styles.chipText, selMin === m && styles.chipTextActive]}>:{String(m).padStart(2, '0')}</Text>
+                </TouchableOpacity>
+              ))}
+              {(['AM', 'PM'] as const).map((ap) => (
+                <TouchableOpacity
+                  key={ap}
+                  style={[styles.chip, selAmPm === ap && styles.chipActive]}
+                  onPress={() => setSelAmPm(ap)}
+                >
+                  <Text style={[styles.chipText, selAmPm === ap && styles.chipTextActive]}>{ap}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.subLabel}>REPEAT CHORE</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {([
+                { key: 'none' as const, label: 'Once' },
+                { key: 'daily' as const, label: 'Daily' },
+                { key: 'weekdays' as const, label: 'Weekdays' },
+                { key: 'weekly' as const, label: 'Weekly' },
+              ]).map((r) => (
+                <TouchableOpacity
+                  key={r.key}
+                  style={[styles.chip, repeatRule === r.key && styles.chipActive]}
+                  onPress={() => setRepeatRule(r.key)}
+                >
+                  <Text style={[styles.chipText, repeatRule === r.key && styles.chipTextActive]}>{r.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 }}>
+              <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 13, color: '#17203A' }}>Send Notification Reminder</Text>
+              <Switch
+                value={reminderEnabled}
+                onValueChange={setReminderEnabled}
+                trackColor={{ false: '#CBD5E1', true: '#93C5FD' }}
+                thumbColor={reminderEnabled ? '#2F5FD0' : '#FFFFFF'}
+              />
+            </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {memberNames.map((m) => (
                 <TouchableOpacity
@@ -941,7 +1058,10 @@ export const TasksModal: React.FC<
                     <View style={{ flex: 1, gap: 3 }}>
                       <Text style={[styles.rowTitle, t.done && styles.taskDoneText]}>{t.title}</Text>
                       <Text style={styles.rowSub}>
-                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime} {t.priority === 'urgent' ? '· Urgent' : ''}
+                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime}
+                        {t.repeatRule && t.repeatRule !== 'none' ? ` · Repeats ${t.repeatRule}` : ''}
+                        {t.reminderEnabled ? ' · Reminder On' : ''}
+                        {t.priority === 'urgent' ? ' · Urgent' : ''}
                       </Text>
                       {(t.rewardType === 'allowance' || t.rewardType === 'screen_time') && (t.rewardAmount || 0) > 0 && (
                         <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: t.rewardClaimed ? '#059669' : '#7C3AED' }}>
@@ -982,7 +1102,10 @@ export const TasksModal: React.FC<
                     <View style={{ flex: 1, gap: 3 }}>
                       <Text style={[styles.rowTitle, t.done && styles.taskDoneText]}>{t.title}</Text>
                       <Text style={styles.rowSub}>
-                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime} {t.priority === 'urgent' ? '· Urgent' : ''}
+                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime}
+                        {t.repeatRule && t.repeatRule !== 'none' ? ` · Repeats ${t.repeatRule}` : ''}
+                        {t.reminderEnabled ? ' · Reminder On' : ''}
+                        {t.priority === 'urgent' ? ' · Urgent' : ''}
                       </Text>
                       {(t.rewardType === 'allowance' || t.rewardType === 'screen_time') && (t.rewardAmount || 0) > 0 && (
                         <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: t.rewardClaimed ? '#059669' : '#7C3AED' }}>
@@ -1010,7 +1133,7 @@ export const TasksModal: React.FC<
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
+    paddingTop: Platform.OS === 'ios' ? 52 : 14,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

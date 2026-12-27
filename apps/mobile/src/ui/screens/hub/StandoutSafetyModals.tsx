@@ -98,9 +98,9 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
@@ -114,7 +114,7 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14, flexGrow: 1 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}>
           {activeTimers.map((timer) => {
             const isEsc = timer.status === 'ESCALATED';
             return (
@@ -288,9 +288,9 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
@@ -304,7 +304,7 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14, flexGrow: 1 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}>
           <View style={styles.card}>
             <Text style={styles.cardTitle}>My Location Privacy Mode</Text>
             <Text style={styles.cardSub}>
@@ -538,9 +538,9 @@ export const ElderlyCareModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
@@ -588,7 +588,7 @@ export const ElderlyCareModal: React.FC<{
           style={styles.body}
           nestedScrollEnabled={true}
           keyboardShouldPersistTaps="handled"
-           contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14, flexGrow: 1 }}>
+           contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}>
           {activeSection === 'checkins' ? (
             <>
               {isAdding && (
@@ -906,9 +906,9 @@ export const IceMedicalCardModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
@@ -926,7 +926,7 @@ export const IceMedicalCardModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14, flexGrow: 1 }}>
+        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}>
           {!isEditing && iceCards.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {iceCards.map((c) => {
@@ -1009,7 +1009,7 @@ export const IceMedicalCardModal: React.FC<{
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
+    paddingTop: Platform.OS === 'ios' ? 52 : 14,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

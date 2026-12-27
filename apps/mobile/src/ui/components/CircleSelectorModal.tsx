@@ -1,16 +1,17 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
   Modal,
   StyleSheet,
   TouchableOpacity,
-  TouchableWithoutFeedback,
+  Share,
   Platform,
   StatusBar as RNStatusBar,
 } from 'react-native';
-import Svg, { Path, Circle as SvgCircle } from 'react-native-svg';
+import Svg, { Path, Circle as SvgCircle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
+import { QrCodeSvg } from './QrCodeSvg';
 
 export interface CircleItem {
   id: string;
@@ -23,6 +24,8 @@ interface CircleSelectorModalProps {
   visible: boolean;
   onClose: () => void;
   currentCircle: string;
+  currentCircleId?: string;
+  inviteCode?: string;
   circles?: CircleItem[];
   onSelectCircle: (circleId: string, circleName: string) => void;
   onCreateCircle: () => void;
@@ -39,45 +42,99 @@ export const CircleSelectorModal: React.FC<CircleSelectorModalProps> = ({
   visible,
   onClose,
   currentCircle,
+  currentCircleId,
+  inviteCode,
   circles,
   onSelectCircle,
   onCreateCircle,
   onJoinCircle,
 }) => {
+  const [showShareView, setShowShareView] = useState(false);
   const displayCircles = circles && circles.length > 0 ? circles : [];
+  const activeCode = (inviteCode || currentCircleId || 'OUR-NEST').toUpperCase();
+  const qrPayload = `ournest://join?code=${encodeURIComponent(activeCode)}&name=${encodeURIComponent(currentCircle || 'Our Nest')}`;
+
+  const handleClose = () => {
+    setShowShareView(false);
+    onClose();
+  };
+
+  const handleSystemShare = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      await Share.share({
+        title: `Join ${currentCircle} on OUR NEST`,
+        message: `Join our family nest "${currentCircle}" on OUR NEST!\n\nInvite Code: ${activeCode}\nDeep Link: ${qrPayload}`,
+      });
+    } catch {}
+  };
 
   return (
     <Modal
       visible={visible}
       transparent={true}
       animationType="fade"
-      statusBarTranslucent={true}
-      onRequestClose={onClose}
+      onRequestClose={handleClose}
     >
       <View style={styles.overlay}>
         <TouchableOpacity
           style={StyleSheet.absoluteFillObject}
           activeOpacity={1}
-          onPress={onClose}
+          onPress={handleClose}
         />
         <View style={styles.cardContainer}>
           {/* Header */}
           <View style={styles.header}>
             <View style={styles.headerLeft}>
-              <Text style={styles.title}>Switch Nest</Text>
-              <Text style={styles.subtitle}>Select active family network</Text>
+              <Text style={styles.title}>{showShareView ? 'Share Nest' : 'Switch Nest'}</Text>
+              <Text style={styles.subtitle}>
+                {showShareView ? `Scan QR or enter code to join ${currentCircle}` : 'Select active family network'}
+              </Text>
             </View>
             <TouchableOpacity
               style={styles.closeBtn}
-              onPress={onClose}
+              onPress={() => (showShareView ? setShowShareView(false) : handleClose())}
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
               activeOpacity={0.7}
             >
               <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
-                <Path d="M18 6L6 18M6 6l12 12" />
+                <Path d={showShareView ? 'M15 18l-6-6 6-6' : 'M18 6L6 18M6 6l12 12'} />
               </Svg>
             </TouchableOpacity>
           </View>
+
+          {showShareView ? (
+            <View style={styles.shareBody}>
+              <View style={styles.qrFrame}>
+                <QrCodeSvg value={qrPayload} size={184} color="#17203A" backgroundColor="#FFFFFF" />
+              </View>
+              <View style={styles.codeBox}>
+                <Text style={styles.codeLabel}>INVITE CODE</Text>
+                <Text style={styles.codeValue}>{activeCode}</Text>
+              </View>
+              <View style={styles.actionsRow}>
+                <TouchableOpacity
+                  style={styles.actionBtnSecondary}
+                  onPress={() => setShowShareView(false)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.actionBtnSecondaryText}>Back</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.actionBtnPrimary}
+                  onPress={handleSystemShare}
+                  activeOpacity={0.8}
+                >
+                  <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                    <Path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                    <Path d="M16 6l-4-4-4 4M12 2v13" />
+                  </Svg>
+                  <Text style={styles.actionBtnPrimaryText}>Share Code</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <>
 
           {/* Circle List */}
           <View style={styles.list}>
@@ -131,6 +188,24 @@ export const CircleSelectorModal: React.FC<CircleSelectorModalProps> = ({
             })}
           </View>
 
+          {/* Share Active Nest Button */}
+          <TouchableOpacity
+            style={styles.shareNestBtn}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setShowShareView(true);
+            }}
+            activeOpacity={0.82}
+          >
+            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+              <Rect x="3" y="3" width="7" height="7" rx="1" />
+              <Rect x="14" y="3" width="7" height="7" rx="1" />
+              <Rect x="3" y="14" width="7" height="7" rx="1" />
+              <Path d="M14 14h3v3h-3zM20 14v3M14 20h7M20 20v0" />
+            </Svg>
+            <Text style={styles.shareNestBtnText}>Share Nest (Code &amp; QR)</Text>
+          </TouchableOpacity>
+
           <View style={styles.divider} />
 
           {/* Bottom Actions: Join or Create */}
@@ -138,7 +213,7 @@ export const CircleSelectorModal: React.FC<CircleSelectorModalProps> = ({
             <TouchableOpacity
               style={styles.actionBtnSecondary}
               onPress={() => {
-                onClose();
+                handleClose();
                 onJoinCircle();
               }}
               activeOpacity={0.8}
@@ -153,7 +228,7 @@ export const CircleSelectorModal: React.FC<CircleSelectorModalProps> = ({
             <TouchableOpacity
               style={styles.actionBtnPrimary}
               onPress={() => {
-                onClose();
+                handleClose();
                 onCreateCircle();
               }}
               activeOpacity={0.8}
@@ -164,6 +239,8 @@ export const CircleSelectorModal: React.FC<CircleSelectorModalProps> = ({
               <Text style={styles.actionBtnPrimaryText}>Create New</Text>
             </TouchableOpacity>
           </View>
+            </>
+          )}
         </View>
       </View>
     </Modal>
@@ -343,5 +420,61 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  shareNestBtn: {
+    marginTop: 12,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1.5,
+    borderColor: '#BFDBFE',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  shareNestBtnText: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#2F5FD0',
+  },
+  shareBody: {
+    alignItems: 'center',
+    gap: 14,
+    paddingTop: 4,
+  },
+  qrFrame: {
+    padding: 12,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  codeBox: {
+    width: '100%',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  codeLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#64748B',
+    letterSpacing: 1,
+  },
+  codeValue: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: '#17203A',
+    letterSpacing: 3,
+    marginTop: 2,
   },
 });

@@ -282,9 +282,9 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={() => (editing ? setEditing(null) : onClose())} statusBarTranslucent>
+    <Modal visible={visible} animationType="slide" onRequestClose={() => (editing ? setEditing(null) : onClose())}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
           <TouchableOpacity
             style={styles.iconCircleBtn}
@@ -316,7 +316,7 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
             style={styles.body}
             nestedScrollEnabled={true}
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14, flexGrow: 1 }}
+            contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}
           >
             {/* Live Preview Stage */}
             <View style={styles.previewStage}>
@@ -433,7 +433,7 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
             style={styles.body}
             nestedScrollEnabled={true}
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14, flexGrow: 1 }}
+            contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}
           >
             <TouchableOpacity style={styles.createBannerBtn} onPress={handleCreateNew} activeOpacity={0.86}>
               <Text style={styles.createBannerTitle}>+ Create Custom Widget</Text>
@@ -484,7 +484,7 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
+    paddingTop: Platform.OS === 'ios' ? 52 : 14,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

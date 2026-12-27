@@ -82,6 +82,7 @@ export const PantryModal: React.FC<PantryModalProps> = ({
   const twoCol = isTablet || isLandscape;
 
   const [isAdding, setIsAdding] = useState(false);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<'All' | 'Low' | PantryCategory>('All');
   const [autoRestock, setAutoRestock] = useState(true);
@@ -117,17 +118,54 @@ export const PantryModal: React.FC<PantryModalProps> = ({
       return a.name.localeCompare(b.name);
     });
 
-  const handleAddItem = async (preset?: { name: string; category: PantryCategory; unit: string; qty: number; low: number }) => {
-    const cleanName = (preset?.name ?? newName).trim();
-    if (!cleanName) return;
+  const handleFillPreset = (preset: { name: string; category: PantryCategory; unit: string; qty: number; low: number }) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setEditingItemId(null);
+    setNewName(preset.name);
+    setNewCategory(preset.category);
+    setNewUnit(preset.unit);
+    setNewQty(String(preset.qty));
+    setNewLow(String(preset.low));
+    setNewExpiry('');
+  };
+
+  const handleStartEdit = (item: FamilyPantryItem) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setEditingItemId(item.id);
+    setNewName(item.name);
+    setNewCategory(item.category);
+    setNewUnit(item.unit);
+    setNewQty(String(item.quantity));
+    setNewLow(String(item.lowThreshold ?? 1));
+    setNewExpiry(item.expiryDate || '');
+    setIsAdding(true);
+  };
+
+  const handleAddItem = async () => {
+    const cleanName = newName.trim();
+    if (!cleanName) {
+      showDialog({ title: 'Name Required', message: 'Enter an item name before saving to your pantry.', type: 'warning' });
+      return;
+    }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-    const qty = preset ? preset.qty : Math.max(0, parseFloat(newQty) || 1);
-    const low = preset ? preset.low : Math.max(0, parseFloat(newLow) || 1);
-    const unit = preset ? preset.unit : newUnit;
-    const category = preset ? preset.category : newCategory;
+    const qty = Math.max(0, parseFloat(newQty) || 0);
+    const low = Math.max(0, parseFloat(newLow) || 1);
+    const unit = newUnit;
+    const category = newCategory;
+    const expiry = newExpiry.trim() || undefined;
 
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => {
+      if (editingItemId) {
+        return {
+          ...prev,
+          pantry: (prev.pantry || []).map((p) =>
+            p.id === editingItemId
+              ? { ...p, name: cleanName, category, quantity: qty, unit, lowThreshold: low, expiryDate: expiry, updatedAt: Date.now() }
+              : p
+          ),
+        };
+      }
       const existingIdx = (prev.pantry || []).findIndex(
         (p) => p.name.trim().toLowerCase() === cleanName.toLowerCase()
       );
@@ -136,7 +174,7 @@ export const PantryModal: React.FC<PantryModalProps> = ({
           ...prev,
           pantry: prev.pantry.map((p, idx) =>
             idx === existingIdx
-              ? { ...p, quantity: Number((Number(p.quantity) + qty).toFixed(2)), updatedAt: Date.now() }
+              ? { ...p, quantity: Number((Number(p.quantity) + qty).toFixed(2)), category, unit, lowThreshold: low, expiryDate: expiry || p.expiryDate, updatedAt: Date.now() }
               : p
           ),
         };
@@ -148,7 +186,7 @@ export const PantryModal: React.FC<PantryModalProps> = ({
         quantity: qty,
         unit,
         lowThreshold: low,
-        expiryDate: newExpiry.trim() || undefined,
+        expiryDate: expiry,
         addedBy: currentUserName,
         updatedAt: Date.now(),
       };
@@ -158,13 +196,12 @@ export const PantryModal: React.FC<PantryModalProps> = ({
       };
     });
 
-    if (!preset) {
-      setNewName('');
-      setNewQty('2');
-      setNewLow('1');
-      setNewExpiry('');
-      setIsAdding(false);
-    }
+    setEditingItemId(null);
+    setNewName('');
+    setNewQty('2');
+    setNewLow('1');
+    setNewExpiry('');
+    setIsAdding(false);
   };
 
   const handleAdjustQuantity = async (item: FamilyPantryItem, delta: number) => {
@@ -237,9 +274,9 @@ export const PantryModal: React.FC<PantryModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
@@ -317,22 +354,26 @@ export const PantryModal: React.FC<PantryModalProps> = ({
             />
           </View>
 
-          {/* Add Item Card */}
+          {/* Add / Edit Item Card */}
           {isAdding && (
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>Add Pantry Item</Text>
-              <Text style={styles.subLabel}>Quick-add common staples</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                {STAPLE_PRESETS.map((preset) => (
-                  <TouchableOpacity
-                    key={preset.name}
-                    style={styles.presetChip}
-                    onPress={() => handleAddItem(preset)}
-                  >
-                    <Text style={styles.presetChipText}>+ {preset.name}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
+              <Text style={styles.cardTitle}>{editingItemId ? 'Edit Pantry Item' : 'Add Pantry Item'}</Text>
+              {!editingItemId && (
+                <>
+                  <Text style={styles.subLabel}>Tap a staple to fill the form, adjust, then save</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                    {STAPLE_PRESETS.map((preset) => (
+                      <TouchableOpacity
+                        key={preset.name}
+                        style={styles.presetChip}
+                        onPress={() => handleFillPreset(preset)}
+                      >
+                        <Text style={styles.presetChipText}>{preset.name}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </>
+              )}
 
               <TextInput
                 style={styles.fullInput}
@@ -399,9 +440,21 @@ export const PantryModal: React.FC<PantryModalProps> = ({
                 onChangeText={setNewExpiry}
               />
 
-              <TouchableOpacity style={styles.primaryBtn} onPress={() => handleAddItem()}>
-                <Text style={styles.primaryBtnText}>Save to Pantry</Text>
+              <TouchableOpacity style={styles.primaryBtn} onPress={handleAddItem}>
+                <Text style={styles.primaryBtnText}>{editingItemId ? 'Update Item' : 'Save to Pantry'}</Text>
               </TouchableOpacity>
+              {editingItemId && (
+                <TouchableOpacity
+                  style={styles.secondaryBtn}
+                  onPress={() => {
+                    setEditingItemId(null);
+                    setIsAdding(false);
+                    setNewName('');
+                  }}
+                >
+                  <Text style={styles.secondaryBtnText}>Cancel Edit</Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
 
@@ -487,14 +540,25 @@ export const PantryModal: React.FC<PantryModalProps> = ({
                                 <View style={[styles.jarBadge, { backgroundColor: meta.jarColor }]}>
                                   <Text style={{ fontSize: 15 }}>{meta.emoji}</Text>
                                 </View>
-                                <TouchableOpacity
-                                  onPress={() => handleDeleteItem(item.id)}
-                                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                >
-                                  <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.4}>
-                                    <Path d="M18 6L6 18M6 6l12 12" />
-                                  </Svg>
-                                </TouchableOpacity>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                  <TouchableOpacity
+                                    onPress={() => handleStartEdit(item)}
+                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                  >
+                                    <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                                      <Path d="M12 20h9" />
+                                      <Path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                    </Svg>
+                                  </TouchableOpacity>
+                                  <TouchableOpacity
+                                    onPress={() => handleDeleteItem(item.id)}
+                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                  >
+                                    <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.4}>
+                                      <Path d="M18 6L6 18M6 6l12 12" />
+                                    </Svg>
+                                  </TouchableOpacity>
+                                </View>
                               </View>
                               <Text style={styles.itemName} numberOfLines={1}>{item.name}</Text>
                               {!!item.expiryDate && (
@@ -553,7 +617,7 @@ export const PantryModal: React.FC<PantryModalProps> = ({
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FBF6EE' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
+    paddingTop: Platform.OS === 'ios' ? 52 : 14,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',
@@ -575,7 +639,7 @@ const styles = StyleSheet.create({
   headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
   headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
   body: { flex: 1 },
-  scrollContent: { padding: 16, paddingBottom: 64, gap: 12, flexGrow: 1 },
+  scrollContent: { padding: 16, paddingBottom: 64, gap: 12 },
   shelfUnit: { marginTop: 4 },
   shelfHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 4, marginBottom: 8 },
   shelfTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 16, color: '#5B3A1E' },
