@@ -22,6 +22,7 @@ import {
   DAYS_OF_WEEK,
   FamilyHubService,
 } from '../../../core/FamilyHubService';
+import { FirebaseService } from '../../../core/firebase';
 import { useAppDialog } from '../../components/AppDialog';
 
 interface HubModalBaseProps {
@@ -271,8 +272,125 @@ export const TimetableModal: React.FC<
 };
 
 /* ============================================================================
- * 8. FAMILY RECIPES MODAL (SEARCH, SERVINGS, COOK MODE, ADD TO DINNER, SHARE)
+ * 8. FAMILY RECIPES MODAL (PINTEREST CAROUSEL, SEARCH, COOK MODE, DINNER, SHARE)
  * ==========================================================================*/
+interface FamousRecipeItem extends FamilyRecipe {
+  cuisine: string;
+}
+
+const FAMOUS_RECIPES: FamousRecipeItem[] = [
+  {
+    id: 'famous-carbonara',
+    title: 'Spaghetti alla Carbonara',
+    cuisine: 'Italian',
+    prepTime: '25 mins',
+    servings: '4',
+    imageUri: 'https://www.themealdb.com/images/media/meals/llcbn01574260722.jpg',
+    ingredients: ['400g spaghetti', '150g pancetta', '3 eggs', '75g parmesan', 'Black pepper', '2 cloves garlic'],
+    steps: '1. Boil spaghetti in salted water until al dente.\n2. Crisp diced pancetta with garlic in a skillet.\n3. Whisk eggs, grated parmesan, and generous black pepper.\n4. Toss hot pasta with pancetta off the heat, pour in egg mixture with a splash of pasta water, and stir until silky.',
+    addedBy: 'World Classics',
+  },
+  {
+    id: 'famous-pad-thai',
+    title: 'Classic Pad Thai',
+    cuisine: 'Thai',
+    prepTime: '30 mins',
+    servings: '4',
+    imageUri: 'https://www.themealdb.com/images/media/meals/rg9ze01763479093.jpg',
+    ingredients: ['250g rice noodles', '200g shrimp or chicken', '2 eggs', 'Bean sprouts', 'Tamarind paste', 'Fish sauce', 'Crushed peanuts', 'Lime'],
+    steps: '1. Soak rice noodles in warm water until pliable.\n2. Stir-fry protein, push aside, and scramble eggs.\n3. Add noodles, tamarind, fish sauce, and a touch of sugar.\n4. Toss with bean sprouts and scallions, then top with crushed peanuts and fresh lime.',
+    addedBy: 'World Classics',
+  },
+  {
+    id: 'famous-sushi',
+    title: 'Fresh Maki Sushi Rolls',
+    cuisine: 'Japanese',
+    prepTime: '45 mins',
+    servings: '4',
+    imageUri: 'https://www.themealdb.com/images/media/meals/g046bb1663960946.jpg',
+    ingredients: ['2 cups sushi rice', 'Rice vinegar', '4 nori sheets', 'Avocado', 'Cucumber', 'Fresh salmon or crab', 'Soy sauce & wasabi'],
+    steps: '1. Cook sushi rice and season gently with rice vinegar, sugar, and salt.\n2. Spread cooled rice evenly over nori leaving a 1cm border.\n3. Layer strips of avocado, cucumber, and filling along the edge.\n4. Roll tightly with a bamboo mat, slice cleanly, and serve with soy sauce.',
+    addedBy: 'World Classics',
+  },
+  {
+    id: 'famous-biryani',
+    title: 'Hyderabadi Lamb Biryani',
+    cuisine: 'Indian',
+    prepTime: '60 mins',
+    servings: '6',
+    imageUri: 'https://www.themealdb.com/images/media/meals/xrttsx1487339558.jpg',
+    ingredients: ['500g basmati rice', '500g lamb', '1 cup yogurt', 'Fried onions', 'Garam masala', 'Saffron milk', 'Fresh mint & cilantro'],
+    steps: '1. Marinate lamb in yogurt, ginger-garlic paste, and warm spices.\n2. Par-boil soaked basmati rice with whole spices until 70% cooked.\n3. Layer spiced lamb, half-cooked rice, herbs, fried onions, and saffron milk.\n4. Seal pot tightly and steam on low heat for 25 minutes before fluffing.',
+    addedBy: 'World Classics',
+  },
+  {
+    id: 'famous-green-curry',
+    title: 'Thai Green Curry',
+    cuisine: 'Thai',
+    prepTime: '30 mins',
+    servings: '4',
+    imageUri: 'https://www.themealdb.com/images/media/meals/sstssx1487349585.jpg',
+    ingredients: ['2 tbsp green curry paste', '400ml coconut milk', 'Chicken or tofu', 'Bell peppers', 'Thai basil', 'Jasmine rice', 'Lime juice'],
+    steps: '1. Fry green curry paste in thick coconut cream until fragrant.\n2. Add protein and cook until sealed.\n3. Pour in remaining coconut milk and sliced vegetables; simmer 12 minutes.\n4. Finish with fresh Thai basil and lime juice over steamed jasmine rice.',
+    addedBy: 'World Classics',
+  },
+  {
+    id: 'famous-lasagne',
+    title: 'Classic Beef Lasagne',
+    cuisine: 'Italian',
+    prepTime: '65 mins',
+    servings: '6',
+    imageUri: 'https://www.themealdb.com/images/media/meals/wtsvxx1511296896.jpg',
+    ingredients: ['Lasagne sheets', '500g ground beef', 'Tomato passata', 'Onion & garlic', 'Béchamel sauce', 'Mozzarella', 'Parmesan'],
+    steps: '1. Simmer beef with sautéed onion, garlic, herbs, and tomato sauce.\n2. In a baking dish, alternate layers of ragù, pasta sheets, and creamy béchamel.\n3. Top generously with mozzarella and parmesan.\n4. Bake at 190°C for 35–40 minutes until golden and bubbling; rest 10 mins.',
+    addedBy: 'World Classics',
+  },
+  {
+    id: 'famous-ramen',
+    title: 'Comfort Ramen & Egg',
+    cuisine: 'Asian',
+    prepTime: '25 mins',
+    servings: '2',
+    imageUri: 'https://www.themealdb.com/images/media/meals/ip5xtp1769779958.jpg',
+    ingredients: ['2 packs ramen noodles', '4 cups chicken broth', '2 eggs', 'Soy sauce', 'Sesame oil', 'Garlic & ginger', 'Spring onions'],
+    steps: '1. Simmer broth with grated ginger, garlic, soy sauce, and sesame oil.\n2. Soft-boil eggs for 6.5 minutes, chill, peel, and halve.\n3. Cook ramen noodles directly in the hot broth for 3 minutes.\n4. Ladle into bowls and top with eggs, scallions, and chili oil.',
+    addedBy: 'World Classics',
+  },
+  {
+    id: 'famous-kofta',
+    title: 'Spiced Kofta Burgers',
+    cuisine: 'Turkish',
+    prepTime: '30 mins',
+    servings: '4',
+    imageUri: 'https://www.themealdb.com/images/media/meals/lgmnff1763789847.jpg',
+    ingredients: ['500g ground lamb or beef', '1 tsp cumin', '1 tsp paprika', 'Parsley', '4 brioche buns', 'Yogurt sauce', 'Tomato & lettuce'],
+    steps: '1. Mix meat with grated onion, cumin, paprika, salt, and chopped parsley.\n2. Shape into thick patties and grill or pan-sear 4 minutes per side.\n3. Toast buns lightly and spread garlicky yogurt sauce.\n4. Stack with crisp lettuce, tomato, and juicy kofta patty.',
+    addedBy: 'World Classics',
+  },
+  {
+    id: 'famous-pancakes',
+    title: 'Fluffy Buttermilk Pancakes',
+    cuisine: 'American',
+    prepTime: '20 mins',
+    servings: '4',
+    imageUri: 'https://www.themealdb.com/images/media/meals/rwuyqx1511383174.jpg',
+    ingredients: ['1.5 cups flour', '2 tbsp sugar', '2 tsp baking powder', '1 egg', '1.25 cups milk', '3 tbsp melted butter', 'Maple syrup'],
+    steps: '1. Whisk dry ingredients together in a large bowl.\n2. Combine milk, egg, and melted butter; fold gently into dry mix until just combined.\n3. Pour ladles onto a lightly buttered griddle over medium heat.\n4. Flip when bubbles form on top and serve stacked with butter and maple syrup.',
+    addedBy: 'World Classics',
+  },
+  {
+    id: 'famous-choc-cake',
+    title: 'Rich Chocolate Cake',
+    cuisine: 'Dessert',
+    prepTime: '45 mins',
+    servings: '8',
+    imageUri: 'https://www.themealdb.com/images/media/meals/qxutws1486978099.jpg',
+    ingredients: ['1.5 cups flour', '1 cup sugar', '1/2 cup cocoa powder', '1 tsp baking soda', '1/3 cup oil', '1 cup warm water', 'Dark chocolate ganache'],
+    steps: '1. Whisk flour, sugar, cocoa, baking soda, and a pinch of salt.\n2. Stir in oil, vanilla, and warm water until smooth.\n3. Bake in a greased round tin at 180°C for 30–35 minutes.\n4. Cool completely before glazing with glossy chocolate ganache.',
+    addedBy: 'World Classics',
+  },
+];
+
 export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[] }> = ({
   visible,
   circleId,
@@ -294,14 +412,59 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
 
   if (!visible) return null;
 
+  const q = search.trim().toLowerCase();
+  const visibleFamous = FAMOUS_RECIPES.filter((r) => {
+    if (!q) return true;
+    return (
+      r.title.toLowerCase().includes(q) ||
+      r.cuisine.toLowerCase().includes(q) ||
+      r.ingredients.some((i) => i.toLowerCase().includes(q))
+    );
+  });
+
   const visibleRecipes = recipes.filter((r) => {
-    const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
       r.title.toLowerCase().includes(q) ||
       r.ingredients.some((i) => i.toLowerCase().includes(q))
     );
   });
+
+  const isRecipeSaved = (rec: FamilyRecipe) =>
+    recipes.some((r) => r.id === rec.id || r.title.toLowerCase() === rec.title.toLowerCase());
+
+  const handleSaveFamousRecipe = async (rec: FamilyRecipe) => {
+    if (isRecipeSaved(rec)) {
+      showDialog({
+        title: 'Already Saved',
+        message: `"${rec.title}" is already in your Family Recipes.`,
+        type: 'info',
+      });
+      return;
+    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+      ...prev,
+      recipes: [
+        {
+          id: `rec-${Date.now()}`,
+          title: rec.title,
+          prepTime: rec.prepTime,
+          servings: rec.servings,
+          ingredients: [...rec.ingredients],
+          steps: rec.steps,
+          imageUri: rec.imageUri,
+          addedBy: userName,
+        },
+        ...prev.recipes,
+      ],
+    }));
+    showDialog({
+      title: 'Saved to Family Recipes',
+      message: `"${rec.title}" has been added to your family cookbook!`,
+      type: 'success',
+    });
+  };
 
   const handleSendIngredientsToGroceries = async (rec: FamilyRecipe) => {
     if (!rec.ingredients || rec.ingredients.length === 0) return;
@@ -388,6 +551,9 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
   const handleSave = async () => {
     if (!title.trim()) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const uploadedImageUri = imageUri
+      ? await FirebaseService.uploadCircleMedia(circleId, 'recipes', imageUri)
+      : undefined;
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
       ...prev,
       recipes: [
@@ -398,7 +564,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
           servings,
           ingredients: ingredients.split(',').map((s) => s.trim()).filter(Boolean),
           steps: steps.trim(),
-          imageUri,
+          imageUri: uploadedImageUri,
           addedBy: userName,
         },
         ...prev.recipes,
@@ -442,14 +608,70 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ScrollView style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           <TextInput
             style={styles.fullInput}
-            placeholder="Search recipes or ingredients..."
+            placeholder="Search recipes, cuisines, or ingredients..."
             placeholderTextColor="#94A3B8"
             value={search}
             onChangeText={setSearch}
           />
+
+          {/* Pinterest-Style Famous Dishes Carousel */}
+          {visibleFamous.length > 0 && !isAdding && (
+            <View style={{ gap: 8 }}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.carouselHeading}>Discover Famous Dishes</Text>
+                <Text style={styles.carouselCount}>{visibleFamous.length} ideas</Text>
+              </View>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                nestedScrollEnabled={true}
+                contentContainerStyle={{ gap: 12, paddingRight: 4 }}
+              >
+                {visibleFamous.map((dish) => {
+                  const saved = isRecipeSaved(dish);
+                  return (
+                    <TouchableOpacity
+                      key={dish.id}
+                      style={styles.pinterestCard}
+                      activeOpacity={0.88}
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                        setCheckedIngs({});
+                        setCookRecipe(dish);
+                      }}
+                    >
+                      <Image
+                        source={{ uri: dish.imageUri }}
+                        style={styles.pinterestImg}
+                        resizeMode="cover"
+                      />
+                      <View style={styles.pinterestTopPillRow}>
+                        <View style={styles.pinterestPill}>
+                          <Text style={styles.pinterestPillText}>{dish.cuisine} · {dish.prepTime}</Text>
+                        </View>
+                        {saved && (
+                          <View style={[styles.pinterestPill, { backgroundColor: '#10B981' }]}>
+                            <Text style={styles.pinterestPillText}>Saved</Text>
+                          </View>
+                        )}
+                      </View>
+                      <View style={styles.pinterestScrim}>
+                        <Text style={styles.pinterestTitle} numberOfLines={2}>
+                          {dish.title}
+                        </Text>
+                        <Text style={styles.pinterestMeta}>
+                          Serves {dish.servings} · Tap to cook
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
 
           {isAdding && (
             <View style={styles.card}>
@@ -554,7 +776,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
           )}
         </ScrollView>
 
-        {/* Interactive Cook Mode Modal */}
+        {/* Interactive Cook Mode / Recipe Detail Modal */}
         {cookRecipe && (
           <Modal visible animationType="slide" onRequestClose={() => setCookRecipe(null)}>
             <View style={styles.container}>
@@ -565,12 +787,55 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
                   </Svg>
                 </TouchableOpacity>
                 <View style={styles.headerCenter}>
-                  <Text style={styles.headerTitle}>{cookRecipe.title}</Text>
-                  <Text style={styles.headerSub}>Cook Mode · Check off ingredients</Text>
+                  <Text style={styles.headerTitle} numberOfLines={1}>{cookRecipe.title}</Text>
+                  <Text style={styles.headerSub}>
+                    {cookRecipe.prepTime} · Serves {cookRecipe.servings || '4'} · Cook Mode
+                  </Text>
                 </View>
-                <View style={{ width: 38 }} />
+                <TouchableOpacity
+                  style={[styles.iconCircleBtn, { backgroundColor: '#EFF6FF' }]}
+                  onPress={() => handleShareRecipe(cookRecipe)}
+                >
+                  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.3}>
+                    <Path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13" />
+                  </Svg>
+                </TouchableOpacity>
               </View>
-              <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+              <ScrollView style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+                {!!cookRecipe.imageUri && (
+                  <Image
+                    source={{ uri: cookRecipe.imageUri }}
+                    style={{ width: '100%', height: 220, borderRadius: 20, backgroundColor: '#E2E8F0' }}
+                    resizeMode="cover"
+                  />
+                )}
+
+                {/* Quick Action Buttons */}
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {!isRecipeSaved(cookRecipe) && (
+                    <TouchableOpacity
+                      style={[styles.primaryBtn, { width: '100%' }]}
+                      onPress={() => handleSaveFamousRecipe(cookRecipe)}
+                    >
+                      <Text style={styles.primaryBtnText}>Save to Family Recipes</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity
+                    style={[styles.groceryBtn, { flex: 1, marginTop: 0 }]}
+                    onPress={() => handleAddToTonight(cookRecipe)}
+                  >
+                    <Text style={styles.groceryBtnText}>Set Dinner</Text>
+                  </TouchableOpacity>
+                  {cookRecipe.ingredients.length > 0 && (
+                    <TouchableOpacity
+                      style={[styles.groceryBtn, { flex: 1, marginTop: 0, backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}
+                      onPress={() => handleSendIngredientsToGroceries(cookRecipe)}
+                    >
+                      <Text style={[styles.groceryBtnText, { color: '#2F5FD0' }]}>Add to Groceries</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+
                 <View style={styles.card}>
                   <Text style={styles.cardTitle}>Ingredients ({cookRecipe.ingredients.length})</Text>
                   {cookRecipe.ingredients.map((ing, i) => {
@@ -720,9 +985,12 @@ export const GalleryModal: React.FC<
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         const targetAlbum = selectedAlbum !== 'All' && selectedAlbum !== 'Favorites' ? selectedAlbum : 'Everyday';
         const now = Date.now();
-        const items: FamilyGalleryItem[] = res.assets.map((asset, i) => ({
+        const uploadedUris = await Promise.all(
+          res.assets.map((asset) => FirebaseService.uploadCircleMedia(circleId, 'gallery', asset.uri))
+        );
+        const items: FamilyGalleryItem[] = uploadedUris.map((uri, i) => ({
           id: `gal-${now}-${i}`,
-          uri: asset.uri,
+          uri,
           caption: `Shared by ${userName}`,
           album: targetAlbum,
           favorite: false,
@@ -1040,4 +1308,62 @@ const styles = StyleSheet.create({
     borderColor: '#A7F3D0',
   },
   groceryBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13, color: '#059669' },
+  carouselHeading: { fontFamily: 'Fredoka-SemiBold', fontSize: 17, color: '#17203A' },
+  carouselCount: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
+  pinterestCard: {
+    width: 176,
+    height: 235,
+    borderRadius: 20,
+    overflow: 'hidden',
+    backgroundColor: '#1E293B',
+    elevation: 4,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+  },
+  pinterestImg: { width: '100%', height: '100%' },
+  pinterestTopPillRow: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 10,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 6,
+  },
+  pinterestPill: {
+    backgroundColor: 'rgba(15, 23, 42, 0.7)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
+  },
+  pinterestPillText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 10.5,
+    color: '#FFFFFF',
+  },
+  pinterestScrim: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 12,
+    paddingTop: 22,
+    paddingBottom: 12,
+    backgroundColor: 'rgba(15, 23, 42, 0.62)',
+    gap: 2,
+  },
+  pinterestTitle: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 15.5,
+    color: '#FFFFFF',
+    lineHeight: 19,
+  },
+  pinterestMeta: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: 'rgba(255, 255, 255, 0.85)',
+  },
 });

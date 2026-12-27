@@ -2,18 +2,76 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isCircleMember(circleId) {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/circles/$(circleId)/members/$(request.auth.uid));
+    }
+
+    // User profile avatars (publicly readable to signed-in app users, owner write-only, max 2 MB)
+    match /users/{userId}/avatar/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn()
+                   && request.auth.uid == userId
+                   && request.resource.size < 2 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Circle chat images
     match /circles/{circleId}/chat_media/{fileName} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
+      allow read: if isCircleMember(circleId);
+      allow write: if isCircleMember(circleId)
                    && request.resource.size < 10 * 1024 * 1024
                    && request.resource.contentType.matches('image/.*');
     }
 
+    // Circle chat voice notes
     match /circles/{circleId}/chat_audio/{fileName} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
+      allow read: if isCircleMember(circleId);
+      allow write: if isCircleMember(circleId)
                    && request.resource.size < 10 * 1024 * 1024
                    && request.resource.contentType.matches('audio/.*');
+    }
+
+    // Circle documents vault (images & PDFs)
+    match /circles/{circleId}/documents/{fileName} {
+      allow read: if isCircleMember(circleId);
+      allow write: if isCircleMember(circleId)
+                   && request.resource.size < 10 * 1024 * 1024
+                   && (request.resource.contentType.matches('image/.*')
+                       || request.resource.contentType == 'application/pdf');
+      allow delete: if isCircleMember(circleId);
+    }
+
+    // Circle family gallery photos
+    match /circles/{circleId}/gallery/{fileName} {
+      allow read: if isCircleMember(circleId);
+      allow write: if isCircleMember(circleId)
+                   && request.resource.size < 10 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+      allow delete: if isCircleMember(circleId);
+    }
+
+    // Circle recipe photos
+    match /circles/{circleId}/recipes/{fileName} {
+      allow read: if isCircleMember(circleId);
+      allow write: if isCircleMember(circleId)
+                   && request.resource.size < 10 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+      allow delete: if isCircleMember(circleId);
+    }
+
+    // Circle Senior Care prescription photos
+    match /circles/{circleId}/prescriptions/{fileName} {
+      allow read: if isCircleMember(circleId);
+      allow write: if isCircleMember(circleId)
+                   && request.resource.size < 10 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+      allow delete: if isCircleMember(circleId);
     }
 
     match /{allPaths=**} {

@@ -15,7 +15,8 @@ import {
   updateDoc,
   serverTimestamp,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { httpsCallable } from 'firebase/functions';
+import { db, functions } from './firebase';
 
 export type VoipConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'failed' | 'closed';
 
@@ -63,11 +64,27 @@ async function resolveIceServers(): Promise<IceServerConfig[]> {
     return servers;
   }
 
+  if (cachedDynamicIce && Date.now() < cachedDynamicIce.expiresAt) {
+    return [...servers, ...cachedDynamicIce.servers];
+  }
+
+  // Primary: authenticated Firebase Cloud Function getTurnCredentials
+  try {
+    const getTurnFn = httpsCallable(functions, 'getTurnCredentials');
+    const res: any = await Promise.race([
+      getTurnFn({}),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('TURN timeout')), 3500)),
+    ]);
+    const rawList = Array.isArray(res?.data?.iceServers) ? res.data.iceServers : [];
+    const valid = rawList.filter((s: any) => s && s.urls);
+    if (valid.length > 0) {
+      cachedDynamicIce = { servers: valid, expiresAt: Date.now() + 10 * 60 * 1000 };
+      return [...servers, ...valid];
+    }
+  } catch {}
+
   const endpoint = process.env.EXPO_PUBLIC_TURN_ENDPOINT?.trim();
   if (endpoint) {
-    if (cachedDynamicIce && Date.now() < cachedDynamicIce.expiresAt) {
-      return [...servers, ...cachedDynamicIce.servers];
-    }
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 3000);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -11,7 +11,10 @@ import {
   Platform,
   Share,
   Switch,
+  Animated,
+  PanResponder,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useGuardian } from '../../context/GuardianContext';
@@ -69,6 +72,44 @@ const PRESET_DIAMETERS = [
   { label: '800m', radius: 400 },
   { label: '1200m', radius: 600 },
 ];
+
+const DEFAULT_NEST_TILE_ORDER: string[] = [
+  'people',
+  'places',
+  'lists',
+  'calendar',
+  'budget',
+  'documents',
+  'specialDays',
+  'pantry',
+  'meals',
+  'timetable',
+  'recipes',
+  'gallery',
+  'devices',
+  'pets',
+  'elderlyCare',
+  'notes',
+  'widgets',
+  'funGames',
+];
+
+const normalizeTileOrder = (saved?: string[] | null): string[] => {
+  if (!Array.isArray(saved) || saved.length === 0) return [...DEFAULT_NEST_TILE_ORDER];
+  const validSet = new Set(DEFAULT_NEST_TILE_ORDER);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const k of saved) {
+    if (validSet.has(k) && !seen.has(k)) {
+      seen.add(k);
+      result.push(k);
+    }
+  }
+  for (const k of DEFAULT_NEST_TILE_ORDER) {
+    if (!seen.has(k)) result.push(k);
+  }
+  return result;
+};
 
 interface CircleScreenProps {
   onSelectMember?: (member: CircleMember) => void;
@@ -406,10 +447,464 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   const petMembers = members.filter(isPetMember);
   const activePlacesCount = geofences.filter((g) => g.is_active !== false).length;
 
+  // Nest Tile Reordering & Drag-Arrange State
+  const orderStorageKey = `@ournest_nest_tile_order_${circleId || 'default'}`;
+  const [tileOrder, setTileOrder] = useState<string[]>(DEFAULT_NEST_TILE_ORDER);
+  const [arrangeMode, setArrangeMode] = useState(false);
+  const [selectedSwapKey, setSelectedSwapKey] = useState<string | null>(null);
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [dragCardSize, setDragCardSize] = useState<{ width: number; height: number }>({ width: 160, height: 112 });
+
+  const tileOrderRef = useRef<string[]>(tileOrder);
+  const draggingKeyRef = useRef<string | null>(null);
+  const dragOriginRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
+  const tileRectsRef = useRef<Record<string, { x: number; y: number; width: number; height: number }>>({});
+  const lastSwapTargetRef = useRef<string | null>(null);
+  const dragPos = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
+
+  useEffect(() => {
+    tileOrderRef.current = tileOrder;
+  }, [tileOrder]);
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(orderStorageKey)
+      .then((raw) => {
+        if (!active || !raw) return;
+        const parsed = JSON.parse(raw);
+        const normalized = normalizeTileOrder(parsed);
+        tileOrderRef.current = normalized;
+        setTileOrder(normalized);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [orderStorageKey]);
+
+  const persistTileOrder = (nextOrder: string[]) => {
+    AsyncStorage.setItem(orderStorageKey, JSON.stringify(nextOrder)).catch(() => {});
+  };
+
+  const handleRadioTap = (key: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (!arrangeMode) {
+      setArrangeMode(true);
+      setSelectedSwapKey(key);
+      return;
+    }
+    if (!selectedSwapKey) {
+      setSelectedSwapKey(key);
+      return;
+    }
+    if (selectedSwapKey === key) {
+      setSelectedSwapKey(null);
+      return;
+    }
+    // Swap positions immediately
+    const current = [...tileOrderRef.current];
+    const fromIdx = current.indexOf(selectedSwapKey);
+    const toIdx = current.indexOf(key);
+    if (fromIdx !== -1 && toIdx !== -1) {
+      const tmp = current[fromIdx];
+      current[fromIdx] = current[toIdx];
+      current[toIdx] = tmp;
+      tileOrderRef.current = current;
+      setTileOrder(current);
+      persistTileOrder(current);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    }
+    setSelectedSwapKey(null);
+  };
+
+  const handleResetTileOrder = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const reset = [...DEFAULT_NEST_TILE_ORDER];
+    tileOrderRef.current = reset;
+    setTileOrder(reset);
+    setSelectedSwapKey(null);
+    persistTileOrder(reset);
+  };
+
+  const createRadioPanResponder = (tileKey: string) =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, gs) =>
+        Math.abs(gs.dx) > 5 || Math.abs(gs.dy) > 5,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        const rect = tileRectsRef.current[tileKey];
+        if (!rect) return;
+        dragOriginRef.current = rect;
+        lastSwapTargetRef.current = null;
+        draggingKeyRef.current = tileKey;
+        setArrangeMode(true);
+        setSelectedSwapKey(tileKey);
+        setDraggingKey(tileKey);
+        setDragCardSize({ width: rect.width, height: rect.height });
+        dragPos.setValue({ x: rect.x, y: rect.y });
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      },
+      onPanResponderMove: (_, gs) => {
+        const origin = dragOriginRef.current;
+        if (!origin || draggingKeyRef.current !== tileKey) return;
+        const curX = origin.x + gs.dx;
+        const curY = origin.y + gs.dy;
+        dragPos.setValue({ x: curX, y: curY });
+        const cx = curX + origin.width / 2;
+        const cy = curY + origin.height / 2;
+
+        const rects = tileRectsRef.current;
+        let hoveredKey: string | null = null;
+        for (const otherKey of Object.keys(rects)) {
+          if (otherKey === tileKey) continue;
+          const r = rects[otherKey];
+          if (cx >= r.x && cx <= r.x + r.width && cy >= r.y && cy <= r.y + r.height) {
+            hoveredKey = otherKey;
+            break;
+          }
+        }
+        if (hoveredKey && hoveredKey !== lastSwapTargetRef.current) {
+          lastSwapTargetRef.current = hoveredKey;
+          const curr = [...tileOrderRef.current];
+          const fromIdx = curr.indexOf(tileKey);
+          const toIdx = curr.indexOf(hoveredKey);
+          if (fromIdx !== -1 && toIdx !== -1 && fromIdx !== toIdx) {
+            const [moved] = curr.splice(fromIdx, 1);
+            curr.splice(toIdx, 0, moved);
+            tileOrderRef.current = curr;
+            setTileOrder(curr);
+            Haptics.selectionAsync();
+          }
+        } else if (!hoveredKey) {
+          lastSwapTargetRef.current = null;
+        }
+      },
+      onPanResponderRelease: () => {
+        draggingKeyRef.current = null;
+        dragOriginRef.current = null;
+        lastSwapTargetRef.current = null;
+        setDraggingKey(null);
+        persistTileOrder(tileOrderRef.current);
+      },
+      onPanResponderTerminate: () => {
+        draggingKeyRef.current = null;
+        dragOriginRef.current = null;
+        lastSwapTargetRef.current = null;
+        setDraggingKey(null);
+        persistTileOrder(tileOrderRef.current);
+      },
+    });
+
+  const panRespondersMap = useMemo(() => {
+    const map: Record<string, ReturnType<typeof PanResponder.create>> = {};
+    for (const k of DEFAULT_NEST_TILE_ORDER) {
+      map[k] = createRadioPanResponder(k);
+    }
+    return map;
+  }, []);
+
+  const allNestTiles = [
+    {
+      key: 'people',
+      title: 'People',
+      subtitle: `${peopleMembers.length + 1} ${peopleMembers.length + 1 === 1 ? 'nest member' : 'nest members'}`,
+      iconBg: '#DBEAFE',
+      cardBg: '#EFF6FF',
+      cardBorder: '#BFDBFE',
+      subColor: '#1E40AF',
+      badge: 'CORE',
+      badgeBg: '#2F5FD0',
+      stroke: '#2F5FD0',
+      onPress: () => setActiveHubTool('people'),
+      icon: (
+        <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+          <Circle cx="9" cy="7" r="4" />
+          <Path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+          <Path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'places',
+      title: 'Places',
+      subtitle: `${activePlacesCount} of ${geofences.length} active`,
+      iconBg: '#D1FAE5',
+      cardBg: '#ECFDF5',
+      cardBorder: '#A7F3D0',
+      subColor: '#065F46',
+      badge: 'ZONES',
+      badgeBg: '#059669',
+      stroke: '#059669',
+      onPress: () => setActiveHubTool('places'),
+      icon: (
+        <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11z" />
+          <Circle cx="12" cy="10" r="2.5" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'lists',
+      title: 'Lists',
+      subtitle: `${hubData?.lists.length ?? 2} lists`,
+      iconBg: '#E0F2FE',
+      stroke: '#0EA5E9',
+      onPress: () => setActiveHubTool('lists'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0EA5E9" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Rect x="3" y="4" width="18" height="16" rx="3" />
+          <Path d="M8 9h8M8 13h8M8 17h5" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'calendar',
+      title: 'Calendar',
+      subtitle: `${hubData?.calendar.length ?? 1} event${(hubData?.calendar.length ?? 1) === 1 ? '' : 's'} this month`,
+      iconBg: '#DCFCE7',
+      stroke: '#10B981',
+      onPress: () => setActiveHubTool('calendar'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Rect x="3" y="5" width="18" height="16" rx="3" />
+          <Path d="M16 3v4M8 3v4M3 10h18M9 15h6" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'budget',
+      title: 'Budget',
+      subtitle: 'Manage your Budgets',
+      iconBg: '#D1FAE5',
+      stroke: '#059669',
+      onPress: () => setActiveHubTool('budget'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M19 5c-1.5 0-2.8 1.4-3 2-3.5-1.5-11-.3-11 5 0 1.8 0 3 2 4.5V20h4v-2h3v2h4v-4c1-.5 1.7-1 2-2h2v-4h-2c0-1-.5-1.5-1-2V5z" />
+          <Circle cx="11" cy="11" r="1" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'documents',
+      title: 'Documents',
+      subtitle: 'Store & share important documents',
+      iconBg: '#E0E7FF',
+      stroke: '#4F46E5',
+      onPress: () => setActiveHubTool('documents'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#4F46E5" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+          <Path d="M8 14h8" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'specialDays',
+      title: 'Special Days',
+      subtitle: 'Countdown to milestones',
+      iconBg: '#FEF3C7',
+      stroke: '#F59E0B',
+      onPress: () => setActiveHubTool('specialDays'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#F59E0B" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Rect x="3" y="5" width="18" height="16" rx="3" />
+          <Path d="M12 10l1.4 2.8 3.1.4-2.2 2.2.5 3.1L12 17l-2.8 1.5.5-3.1-2.2-2.2 3.1-.4z" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'pantry',
+      title: 'Pantry',
+      subtitle: (() => {
+        const total = hubData?.pantry?.length ?? 0;
+        const low = (hubData?.pantry || []).filter(
+          (p) => Number(p.quantity) <= Number(p.lowThreshold ?? 1)
+        ).length;
+        if (total === 0) return 'Track stock & auto-groceries';
+        return low > 0 ? `${total} items · ${low} running low` : `${total} items in stock`;
+      })(),
+      iconBg: '#CCFBF1',
+      stroke: '#0F7F72',
+      onPress: () => setActiveHubTool('pantry'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Rect x="4" y="4" width="16" height="16" rx="3" />
+          <Path d="M4 10h16M9 4v6M15 10v10" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'meals',
+      title: 'Meals',
+      subtitle: 'Plan week & pantry ideas',
+      iconBg: '#DBEAFE',
+      stroke: '#0284C7',
+      onPress: () => {
+        setMealsInitialMode('day');
+        setActiveHubTool('meals');
+      },
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0284C7" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Circle cx="12" cy="12" r="5" />
+          <Path d="M4 5v14M20 5v8a2 2 0 0 1-2 2h-1v4" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'timetable',
+      title: 'Timetable',
+      subtitle: 'Share your schedules',
+      iconBg: '#FCE7F3',
+      stroke: '#EC4899',
+      onPress: () => setActiveHubTool('timetable'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#EC4899" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Rect x="3" y="4" width="14" height="14" rx="2" />
+          <Path d="M7 4v14M11 4v14" />
+          <Circle cx="17.5" cy="17.5" r="4" />
+          <Path d="M17.5 16v1.5l1 1" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'recipes',
+      title: 'Recipes',
+      subtitle:
+        (hubData?.recipes.length ?? 0) > 0
+          ? `${hubData!.recipes.length} recipes`
+          : 'No recipes',
+      iconBg: '#FFEDD5',
+      stroke: '#EA580C',
+      onPress: () => setActiveHubTool('recipes'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#EA580C" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M4 12h16v2a7 7 0 0 1-14 0v-2z" />
+          <Path d="M8 5c0 2 1 2 1 4M12 4c0 2 1 2 1 5M16 5c0 2 1 2 1 4" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'gallery',
+      title: 'Gallery',
+      subtitle:
+        (hubData?.gallery.length ?? 0) > 0
+          ? `${hubData!.gallery.length} photos`
+          : 'No photos or videos',
+      iconBg: '#FEF9C3',
+      stroke: '#EAB308',
+      onPress: () => setActiveHubTool('gallery'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#EAB308" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+          <Circle cx="12" cy="13" r="4" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'devices',
+      title: 'Devices',
+      subtitle: `${devices.length} connected`,
+      iconBg: '#E0E7FF',
+      stroke: '#4F46E5',
+      onPress: () => setActiveHubTool('devices'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#4F46E5" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Rect x="7" y="6" width="10" height="12" rx="3" />
+          <Path d="M9 2h6v4H9zM9 18h6v4H9z" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'pets',
+      title: 'Pets',
+      subtitle: `${petMembers.length} GPS collar${petMembers.length === 1 ? '' : 's'}`,
+      iconBg: '#D1FAE5',
+      stroke: '#059669',
+      onPress: () => setActiveHubTool('pets'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Circle cx="11" cy="4" r="2" />
+          <Circle cx="18" cy="8" r="2" />
+          <Circle cx="20" cy="16" r="2" />
+          <Path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'elderlyCare',
+      title: 'Senior Care',
+      subtitle: `${elderlyCheckIns.length} check-in${elderlyCheckIns.length === 1 ? '' : 's'} · ${hubData?.prescriptions?.length ?? 0} Rx`,
+      iconBg: '#DCFCE7',
+      stroke: '#059669',
+      onPress: () => setActiveHubTool('elderlyCare'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'notes',
+      title: 'Notes',
+      subtitle: `${hubData?.notes?.length ?? 0} shared & private`,
+      iconBg: '#FEF3C7',
+      stroke: '#D97706',
+      onPress: () => setActiveHubTool('notes'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <Path d="M14 2v6h6M8 13h8M8 17h5" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'widgets',
+      title: 'Widgets',
+      subtitle: 'Design & preview widgets',
+      iconBg: '#E0F2FE',
+      stroke: '#0284C7',
+      onPress: () => setActiveHubTool('widgets'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0284C7" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <Rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <Rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <Rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </Svg>
+      ),
+    },
+    {
+      key: 'funGames',
+      title: 'Fun & Games',
+      subtitle: 'Party & multiplayer fun',
+      iconBg: '#FCE7F3',
+      stroke: '#DB2777',
+      onPress: () => setActiveHubTool('funGames'),
+      icon: (
+        <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#DB2777" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+          <Rect x="2" y="6" width="20" height="12" rx="4" />
+          <Path d="M6 12h4M8 10v4" />
+          <Circle cx="15" cy="11" r="1" fill="#DB2777" />
+          <Circle cx="18" cy="13" r="1" fill="#DB2777" />
+        </Svg>
+      ),
+    },
+  ];
+
+  const tileByKey = new Map(allNestTiles.map((t) => [t.key, t]));
+  const orderedNestTiles = tileOrder
+    .map((k) => tileByKey.get(k))
+    .filter((t): t is (typeof allNestTiles)[number] => Boolean(t));
+  const draggingTile = draggingKey ? tileByKey.get(draggingKey) : null;
+
   return (
     <View style={styles.container}>
       <ScrollView
         style={{ flex: 1 }}
+        scrollEnabled={!draggingKey}
         contentContainerStyle={[
           styles.scrollContent,
           {
@@ -460,338 +955,159 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         />
 
         {/* ============================================================ */}
-        {/* 1. FEATURED PRIORITY BLOCKS: PEOPLE & PLACES                 */}
+        {/* 1. REORDERABLE NEST TILES (RADIO BUTTON & DRAG TO ARRANGE)   */}
         {/* ============================================================ */}
-        <View style={styles.featuredRow}>
-          <TouchableOpacity
-            style={[styles.featuredCard, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setActiveHubTool('people');
-            }}
-            activeOpacity={0.84}
-          >
-            <View style={styles.featuredTopRow}>
-              <View style={[styles.featuredBadge, { backgroundColor: '#2F5FD0' }]}>
-                <Text style={styles.featuredBadgeText}>CORE</Text>
-              </View>
-              <View style={[styles.featuredIconCircle, { backgroundColor: '#DBEAFE' }]}>
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                  <Circle cx="9" cy="7" r="4" />
-                  <Path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                  <Path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                </Svg>
-              </View>
-            </View>
-            <View>
-              <Text style={styles.featuredTitle}>People</Text>
-              <Text style={[styles.featuredSub, { color: '#1E40AF' }]}>
-                {peopleMembers.length + 1} {peopleMembers.length + 1 === 1 ? 'nest member' : 'nest members'}
+        {arrangeMode && (
+          <View style={styles.arrangeBar}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.arrangeBarTitle}>Arrange Nest Order</Text>
+              <Text style={styles.arrangeBarSub}>
+                {selectedSwapKey
+                  ? 'Tap another radio button to swap, or drag a radio dot'
+                  : 'Drag any radio button or tap two to swap tiles'}
               </Text>
             </View>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.featuredCard, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setActiveHubTool('places');
-            }}
-            activeOpacity={0.84}
-          >
-            <View style={styles.featuredTopRow}>
-              <View style={[styles.featuredBadge, { backgroundColor: '#059669' }]}>
-                <Text style={styles.featuredBadgeText}>ZONES</Text>
-              </View>
-              <View style={[styles.featuredIconCircle, { backgroundColor: '#D1FAE5' }]}>
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11z" />
-                  <Circle cx="12" cy="10" r="2.5" />
-                </Svg>
-              </View>
-            </View>
-            <View>
-              <Text style={styles.featuredTitle}>Places</Text>
-              <Text style={[styles.featuredSub, { color: '#065F46' }]}>
-                {activePlacesCount} of {geofences.length} active
-              </Text>
-            </View>
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity style={styles.arrangeResetBtn} onPress={handleResetTileOrder}>
+              <Text style={styles.arrangeResetText}>Reset</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.arrangeDoneBtn}
+              onPress={() => {
+                setArrangeMode(false);
+                setSelectedSwapKey(null);
+                persistTileOrder(tileOrderRef.current);
+              }}
+            >
+              <Text style={styles.arrangeDoneText}>Done</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         <View style={styles.hubGrid}>
-          {[
-            {
-              key: 'lists',
-              title: 'Lists',
-              subtitle: `${hubData?.lists.length ?? 2} lists`,
-              iconBg: '#E0F2FE',
-              stroke: '#0EA5E9',
-              onPress: () => setActiveHubTool('lists'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0EA5E9" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="3" y="4" width="18" height="16" rx="3" />
-                  <Path d="M8 9h8M8 13h8M8 17h5" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'calendar',
-              title: 'Calendar',
-              subtitle: `${hubData?.calendar.length ?? 1} event${(hubData?.calendar.length ?? 1) === 1 ? '' : 's'} this month`,
-              iconBg: '#DCFCE7',
-              stroke: '#10B981',
-              onPress: () => setActiveHubTool('calendar'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="3" y="5" width="18" height="16" rx="3" />
-                  <Path d="M16 3v4M8 3v4M3 10h18M9 15h6" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'budget',
-              title: 'Budget',
-              subtitle: 'Manage your Budgets',
-              iconBg: '#D1FAE5',
-              stroke: '#059669',
-              onPress: () => setActiveHubTool('budget'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M19 5c-1.5 0-2.8 1.4-3 2-3.5-1.5-11-.3-11 5 0 1.8 0 3 2 4.5V20h4v-2h3v2h4v-4c1-.5 1.7-1 2-2h2v-4h-2c0-1-.5-1.5-1-2V5z" />
-                  <Circle cx="11" cy="11" r="1" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'documents',
-              title: 'Documents',
-              subtitle: 'Store & share important documents',
-              iconBg: '#E0E7FF',
-              stroke: '#4F46E5',
-              onPress: () => setActiveHubTool('documents'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#4F46E5" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                  <Path d="M8 14h8" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'specialDays',
-              title: 'Special Days',
-              subtitle: 'Countdown to milestones',
-              iconBg: '#FEF3C7',
-              stroke: '#F59E0B',
-              onPress: () => setActiveHubTool('specialDays'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#F59E0B" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="3" y="5" width="18" height="16" rx="3" />
-                  <Path d="M12 10l1.4 2.8 3.1.4-2.2 2.2.5 3.1L12 17l-2.8 1.5.5-3.1-2.2-2.2 3.1-.4z" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'pantry',
-              title: 'Pantry',
-              subtitle: (() => {
-                const total = hubData?.pantry?.length ?? 0;
-                const low = (hubData?.pantry || []).filter(
-                  (p) => Number(p.quantity) <= Number(p.lowThreshold ?? 1)
-                ).length;
-                if (total === 0) return 'Track stock & auto-groceries';
-                return low > 0 ? `${total} items · ${low} running low` : `${total} items in stock`;
-              })(),
-              iconBg: '#CCFBF1',
-              stroke: '#0F7F72',
-              onPress: () => setActiveHubTool('pantry'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="4" y="4" width="16" height="16" rx="3" />
-                  <Path d="M4 10h16M9 4v6M15 10v10" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'meals',
-              title: 'Meals',
-              subtitle: 'Plan week & pantry ideas',
-              iconBg: '#DBEAFE',
-              stroke: '#0284C7',
-              onPress: () => {
-                setMealsInitialMode('day');
-                setActiveHubTool('meals');
-              },
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0284C7" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Circle cx="12" cy="12" r="5" />
-                  <Path d="M4 5v14M20 5v8a2 2 0 0 1-2 2h-1v4" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'timetable',
-              title: 'Timetable',
-              subtitle: 'Share your schedules',
-              iconBg: '#FCE7F3',
-              stroke: '#EC4899',
-              onPress: () => setActiveHubTool('timetable'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#EC4899" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="3" y="4" width="14" height="14" rx="2" />
-                  <Path d="M7 4v14M11 4v14" />
-                  <Circle cx="17.5" cy="17.5" r="4" />
-                  <Path d="M17.5 16v1.5l1 1" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'recipes',
-              title: 'Recipes',
-              subtitle:
-                (hubData?.recipes.length ?? 0) > 0
-                  ? `${hubData!.recipes.length} recipes`
-                  : 'No recipes',
-              iconBg: '#FFEDD5',
-              stroke: '#EA580C',
-              onPress: () => setActiveHubTool('recipes'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#EA580C" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M4 12h16v2a7 7 0 0 1-14 0v-2z" />
-                  <Path d="M8 5c0 2 1 2 1 4M12 4c0 2 1 2 1 5M16 5c0 2 1 2 1 4" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'gallery',
-              title: 'Gallery',
-              subtitle:
-                (hubData?.gallery.length ?? 0) > 0
-                  ? `${hubData!.gallery.length} photos`
-                  : 'No photos or videos',
-              iconBg: '#FEF9C3',
-              stroke: '#EAB308',
-              onPress: () => setActiveHubTool('gallery'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#EAB308" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                  <Circle cx="12" cy="13" r="4" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'devices',
-              title: 'Devices',
-              subtitle: `${devices.length} connected`,
-              iconBg: '#E0E7FF',
-              stroke: '#4F46E5',
-              onPress: () => setActiveHubTool('devices'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#4F46E5" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="7" y="6" width="10" height="12" rx="3" />
-                  <Path d="M9 2h6v4H9zM9 18h6v4H9z" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'pets',
-              title: 'Pets',
-              subtitle: `${petMembers.length} GPS collar${petMembers.length === 1 ? '' : 's'}`,
-              iconBg: '#D1FAE5',
-              stroke: '#059669',
-              onPress: () => setActiveHubTool('pets'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Circle cx="11" cy="4" r="2" />
-                  <Circle cx="18" cy="8" r="2" />
-                  <Circle cx="20" cy="16" r="2" />
-                  <Path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'elderlyCare',
-              title: 'Senior Care',
-              subtitle: `${elderlyCheckIns.length} check-in${elderlyCheckIns.length === 1 ? '' : 's'} · ${hubData?.prescriptions?.length ?? 0} Rx`,
-              iconBg: '#DCFCE7',
-              stroke: '#059669',
-              onPress: () => setActiveHubTool('elderlyCare'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'notes',
-              title: 'Notes',
-              subtitle: `${hubData?.notes?.length ?? 0} shared & private`,
-              iconBg: '#FEF3C7',
-              stroke: '#D97706',
-              onPress: () => setActiveHubTool('notes'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <Path d="M14 2v6h6M8 13h8M8 17h5" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'widgets',
-              title: 'Widgets',
-              subtitle: 'Design & preview widgets',
-              iconBg: '#E0F2FE',
-              stroke: '#0284C7',
-              onPress: () => setActiveHubTool('widgets'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#0284C7" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="3" y="3" width="7" height="7" rx="1.5" />
-                  <Rect x="14" y="3" width="7" height="7" rx="1.5" />
-                  <Rect x="3" y="14" width="7" height="7" rx="1.5" />
-                  <Rect x="14" y="14" width="7" height="7" rx="1.5" />
-                </Svg>
-              ),
-            },
-            {
-              key: 'funGames',
-              title: 'Fun & Games',
-              subtitle: 'Party & multiplayer fun',
-              iconBg: '#FCE7F3',
-              stroke: '#DB2777',
-              onPress: () => setActiveHubTool('funGames'),
-              icon: (
-                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#DB2777" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                  <Rect x="2" y="6" width="20" height="12" rx="4" />
-                  <Path d="M6 12h4M8 10v4" />
-                  <Circle cx="15" cy="11" r="1" fill="#DB2777" />
-                  <Circle cx="18" cy="13" r="1" fill="#DB2777" />
-                </Svg>
-              ),
-            },
-          ].map((tile) => (
-            <TouchableOpacity
-              key={tile.key}
-              style={[styles.hubCard, { width: tileWidthPct }]}
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                tile.onPress();
-              }}
-              activeOpacity={0.82}
-            >
-              <View style={styles.hubCardTop}>
-                <Text style={styles.hubCardTitle}>{tile.title}</Text>
-                <Text style={styles.hubCardSub} numberOfLines={2}>
-                  {tile.subtitle}
-                </Text>
-              </View>
-              <View style={styles.hubCardBottom}>
-                <View style={[styles.hubIconBadge, { backgroundColor: tile.iconBg }]}>
-                  {tile.icon}
+          {orderedNestTiles.map((tile) => {
+            const isSelected = arrangeMode && selectedSwapKey === tile.key;
+            const isBeingDragged = draggingKey === tile.key;
+            const isFeatured = tile.key === 'people' || tile.key === 'places';
+            const pan = panRespondersMap[tile.key];
+            return (
+              <View
+                key={tile.key}
+                onLayout={(e) => {
+                  tileRectsRef.current[tile.key] = e.nativeEvent.layout;
+                }}
+                style={[
+                  styles.hubCard,
+                  { width: tileWidthPct },
+                  isFeatured && {
+                    backgroundColor: (tile as any).cardBg,
+                    borderColor: (tile as any).cardBorder,
+                    borderWidth: 1.5,
+                  },
+                  isSelected && styles.hubCardSelected,
+                  isBeingDragged && styles.hubCardDragPlaceholder,
+                ]}
+              >
+                <TouchableOpacity
+                  style={styles.hubCardInner}
+                  onPress={() => {
+                    if (arrangeMode) {
+                      handleRadioTap(tile.key);
+                      return;
+                    }
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    tile.onPress();
+                  }}
+                  onLongPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    setArrangeMode(true);
+                    setSelectedSwapKey(tile.key);
+                  }}
+                  delayLongPress={350}
+                  activeOpacity={0.82}
+                >
+                  <View style={styles.hubCardTop}>
+                    <View style={styles.hubCardTitleRow}>
+                      {isFeatured && (tile as any).badge ? (
+                        <View style={[styles.featuredBadge, { backgroundColor: (tile as any).badgeBg, marginBottom: 4 }]}>
+                          <Text style={styles.featuredBadgeText}>{(tile as any).badge}</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text style={styles.hubCardTitle} numberOfLines={1}>{tile.title}</Text>
+                    <Text
+                      style={[
+                        styles.hubCardSub,
+                        isFeatured && { color: (tile as any).subColor, fontFamily: 'Nunito-ExtraBold' },
+                      ]}
+                      numberOfLines={2}
+                    >
+                      {tile.subtitle}
+                    </Text>
+                  </View>
+                  <View style={styles.hubCardBottom}>
+                    <View style={[styles.hubIconBadge, { backgroundColor: tile.iconBg }]}>
+                      {tile.icon}
+                    </View>
+                  </View>
+                </TouchableOpacity>
+
+                {/* Small Radio Button & Drag Handle (top-right) */}
+                <View
+                  {...(pan ? pan.panHandlers : {})}
+                  style={styles.radioHitArea}
+                >
+                  <TouchableOpacity
+                    style={[
+                      styles.radioOuter,
+                      isSelected && styles.radioOuterActive,
+                      arrangeMode && !isSelected && styles.radioOuterArrange,
+                    ]}
+                    onPress={() => handleRadioTap(tile.key)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    activeOpacity={0.7}
+                  >
+                    {isSelected && <View style={styles.radioInnerDot} />}
+                  </TouchableOpacity>
                 </View>
               </View>
-            </TouchableOpacity>
-          ))}
+            );
+          })}
+
+          {/* Lifted Floating Drag Overlay */}
+          {draggingTile && (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.hubCard,
+                styles.draggingOverlayCard,
+                {
+                  width: dragCardSize.width,
+                  height: dragCardSize.height,
+                  transform: [
+                    ...dragPos.getTranslateTransform(),
+                    { scale: 1.05 },
+                  ],
+                },
+                (draggingTile.key === 'people' || draggingTile.key === 'places') && {
+                  backgroundColor: (draggingTile as any).cardBg,
+                  borderColor: (draggingTile as any).cardBorder,
+                },
+              ]}
+            >
+              <View style={styles.hubCardTop}>
+                <Text style={styles.hubCardTitle} numberOfLines={1}>{draggingTile.title}</Text>
+                <Text style={styles.hubCardSub} numberOfLines={2}>{draggingTile.subtitle}</Text>
+              </View>
+              <View style={styles.hubCardBottom}>
+                <View style={[styles.hubIconBadge, { backgroundColor: draggingTile.iconBg }]}>
+                  {draggingTile.icon}
+                </View>
+              </View>
+              <View style={[styles.radioOuter, styles.radioOuterActive, styles.radioOverlayPos]}>
+                <View style={styles.radioInnerDot} />
+              </View>
+            </Animated.View>
+          )}
         </View>
       </ScrollView>
 
@@ -2149,14 +2465,13 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'space-between',
     rowGap: 10,
+    position: 'relative',
   },
   hubCard: {
     width: '48.6%',
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
-    padding: 13,
-    minHeight: 112,
-    justifyContent: 'space-between',
+    minHeight: 116,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     shadowColor: '#17203A',
@@ -2164,9 +2479,132 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.06,
     shadowRadius: 8,
     elevation: 2,
+    position: 'relative',
+    overflow: 'visible',
+  },
+  hubCardInner: {
+    flex: 1,
+    padding: 13,
+    justifyContent: 'space-between',
+    minHeight: 116,
+  },
+  hubCardSelected: {
+    borderColor: '#2F5FD0',
+    borderWidth: 2,
+    backgroundColor: '#F5F9FF',
+  },
+  hubCardDragPlaceholder: {
+    opacity: 0.25,
+    borderStyle: 'dashed',
+    borderColor: '#2F5FD0',
+  },
+  draggingOverlayCard: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    padding: 13,
+    justifyContent: 'space-between',
+    zIndex: 99,
+    elevation: 14,
+    shadowColor: '#17203A',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.22,
+    shadowRadius: 18,
+    borderColor: '#2F5FD0',
+    borderWidth: 2,
   },
   hubCardTop: {
     gap: 2,
+    paddingRight: 24,
+  },
+  hubCardTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  radioHitArea: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+  radioOuter: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.8,
+    borderColor: '#CBD5E1',
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radioOuterArrange: {
+    borderColor: '#64748B',
+    borderWidth: 2,
+  },
+  radioOuterActive: {
+    borderColor: '#2F5FD0',
+    borderWidth: 2,
+    backgroundColor: '#EFF6FF',
+  },
+  radioInnerDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#2F5FD0',
+  },
+  radioOverlayPos: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+  },
+  arrangeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#EFF6FF',
+    borderRadius: 16,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderWidth: 1.5,
+    borderColor: '#BFDBFE',
+  },
+  arrangeBarTitle: {
+    fontFamily: 'Fredoka-SemiBold',
+    fontSize: 14.5,
+    color: '#1E3A8A',
+  },
+  arrangeBarSub: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+    color: '#3B82F6',
+  },
+  arrangeResetBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  arrangeResetText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 12,
+    color: '#2F5FD0',
+  },
+  arrangeDoneBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: '#2F5FD0',
+  },
+  arrangeDoneText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 12,
+    color: '#FFFFFF',
   },
   hubCardTitle: {
     fontFamily: 'Fredoka-SemiBold',

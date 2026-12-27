@@ -22,6 +22,7 @@ import {
   FamilyHubService,
   FamilySubscription,
 } from '../../../core/FamilyHubService';
+import { FirebaseService } from '../../../core/firebase';
 import { useAppDialog } from '../../components/AppDialog';
 
 interface HubModalBaseProps {
@@ -786,6 +787,9 @@ export const DocumentsModal: React.FC<
   const handleSaveDoc = async () => {
     if (!title.trim()) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const uploadedImageUri = imageUri
+      ? await FirebaseService.uploadCircleMedia(circleId, 'documents', imageUri)
+      : undefined;
     const fullNotes = expiryDate.trim()
       ? `${notes.trim()}${notes.trim() ? ' · ' : ''}Expiry: ${expiryDate.trim()}`
       : notes.trim();
@@ -798,7 +802,7 @@ export const DocumentsModal: React.FC<
           category,
           folder: selectedFolder || targetFolder,
           notes: fullNotes,
-          imageUri,
+          imageUri: uploadedImageUri,
           addedBy: userName,
           date: new Date().toISOString().split('T')[0],
         },

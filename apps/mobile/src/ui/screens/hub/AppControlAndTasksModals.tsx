@@ -738,6 +738,25 @@ export const AppControlModal: React.FC<
 /* ============================================================================
  * 11. DIRECTLY ASSIGNED TASKS & REMINDERS MODAL
  * ==========================================================================*/
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAY_INITIAL = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+const HOURS_12 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+const MINUTES_60 = Array.from({ length: 60 }, (_, i) => i);
+
+const formatRepeatDaysLabel = (days?: number[], legacyRule?: string): string => {
+  if (Array.isArray(days) && days.length > 0) {
+    const sorted = Array.from(new Set(days)).sort((a, b) => a - b);
+    if (sorted.length === 7) return 'Every day';
+    return sorted.map((d) => WEEKDAY_SHORT[d]).join(', ');
+  }
+  if (legacyRule && legacyRule !== 'none' && legacyRule !== 'custom') {
+    return legacyRule.charAt(0).toUpperCase() + legacyRule.slice(1);
+  }
+  return '';
+};
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
 export const TasksModal: React.FC<
   HubModalBaseProps & {
     tasks: FamilyTaskItem[];
@@ -746,11 +765,15 @@ export const TasksModal: React.FC<
   }
 > = ({ visible, circleId, tasks, memberNames, currentUserName = 'YOU', onClose }) => {
   const [title, setTitle] = useState('');
-  const [dayOffset, setDayOffset] = useState(0); // 0=Today, 1=Tomorrow, etc.
+  const [selectedDate, setSelectedDate] = useState<Date>(() => {
+    const d = new Date();
+    d.setHours(18, 0, 0, 0);
+    return d;
+  });
   const [selHour, setSelHour] = useState(6);
   const [selMin, setSelMin] = useState(0);
   const [selAmPm, setSelAmPm] = useState<'AM' | 'PM'>('PM');
-  const [repeatRule, setRepeatRule] = useState<'none' | 'daily' | 'weekdays' | 'weekly'>('none');
+  const [repeatDays, setRepeatDays] = useState<number[]>([]);
   const [reminderEnabled, setReminderEnabled] = useState(true);
   const [assignedTo, setAssignedTo] = useState(memberNames[0] || currentUserName || 'All Family');
   const [priority, setPriority] = useState<'normal' | 'urgent'>('normal');
@@ -758,26 +781,91 @@ export const TasksModal: React.FC<
   const [rewardAmount, setRewardAmount] = useState<number>(10);
   const [filterMode, setFilterMode] = useState<'all' | 'mine' | 'others'>('all');
 
+  // Picker modal states
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState<Date>(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [draftDate, setDraftDate] = useState<Date>(() => new Date());
+
+  const [showTimePicker, setShowTimePicker] = useState(false);
+  const [draftHour, setDraftHour] = useState(6);
+  const [draftMin, setDraftMin] = useState(0);
+  const [draftAmPm, setDraftAmPm] = useState<'AM' | 'PM'>('PM');
+
   if (!visible) return null;
 
   const targetDateObj = (() => {
-    const d = new Date();
-    d.setDate(d.getDate() + dayOffset);
+    const d = new Date(
+      selectedDate.getFullYear(),
+      selectedDate.getMonth(),
+      selectedDate.getDate()
+    );
     let h24 = selHour % 12;
     if (selAmPm === 'PM') h24 += 12;
     d.setHours(h24, selMin, 0, 0);
     return d;
   })();
 
-  const formattedDateStr = targetDateObj.toISOString().split('T')[0];
-  const formattedTimeStr = `${selHour}:${String(selMin).padStart(2, '0')} ${selAmPm}`;
-  const dateDisplayLabel =
-    dayOffset === 0
-      ? 'Today'
-      : dayOffset === 1
-      ? 'Tomorrow'
-      : targetDateObj.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const formattedDateStr = `${targetDateObj.getFullYear()}-${pad2(targetDateObj.getMonth() + 1)}-${pad2(targetDateObj.getDate())}`;
+  const formattedTimeStr = `${pad2(selHour)}:${pad2(selMin)} ${selAmPm}`;
+  const dateDisplayLabel = targetDateObj.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
   const dueDisplay = `${dateDisplayLabel} · ${formattedTimeStr}`;
+
+  const computedRepeatRule: FamilyTaskItem['repeatRule'] =
+    repeatDays.length === 0 ? 'none' : repeatDays.length === 7 ? 'daily' : 'custom';
+  const repeatSummaryLabel =
+    repeatDays.length === 0
+      ? 'One-time'
+      : repeatDays.length === 7
+      ? 'Every day'
+      : Array.from(new Set(repeatDays))
+          .sort((a, b) => a - b)
+          .map((d) => WEEKDAY_SHORT[d])
+          .join(', ');
+
+  const openDatePicker = () => {
+    setDraftDate(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate()));
+    setCalendarMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1));
+    setShowDatePicker(true);
+  };
+
+  const openTimePicker = () => {
+    setDraftHour(selHour);
+    setDraftMin(selMin);
+    setDraftAmPm(selAmPm);
+    setShowTimePicker(true);
+  };
+
+  const toggleRepeatDay = (dayIdx: number) => {
+    Haptics.selectionAsync();
+    setRepeatDays((prev) =>
+      prev.includes(dayIdx)
+        ? prev.filter((d) => d !== dayIdx)
+        : [...prev, dayIdx].sort((a, b) => a - b)
+    );
+  };
+
+  // Calendar grid cells for current calendarMonth
+  const calYear = calendarMonth.getFullYear();
+  const calMonthIdx = calendarMonth.getMonth();
+  const firstDayOfWeek = new Date(calYear, calMonthIdx, 1).getDay();
+  const daysInMonth = new Date(calYear, calMonthIdx + 1, 0).getDate();
+  const calendarCells: (number | null)[] = [
+    ...Array.from({ length: firstDayOfWeek }, () => null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ];
+  while (calendarCells.length % 7 !== 0) calendarCells.push(null);
+  const calendarMonthLabel = calendarMonth.toLocaleDateString(undefined, {
+    month: 'long',
+    year: 'numeric',
+  });
+  const todayRef = new Date();
 
   const isMineOrByMe = (t: FamilyTaskItem) => {
     const me = currentUserName.trim().toLowerCase();
@@ -791,14 +879,15 @@ export const TasksModal: React.FC<
   const handleAddTask = async () => {
     if (!title.trim()) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    const notifId = reminderEnabled
+    const notifIds = reminderEnabled
       ? await NotificationService.scheduleTaskReminder({
           title: title.trim(),
           assignedTo,
           triggerDate: targetDateObj,
-          repeatRule,
+          repeatRule: computedRepeatRule,
+          repeatDays,
         })
-      : null;
+      : [];
 
     await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
       ...prev,
@@ -811,9 +900,11 @@ export const TasksModal: React.FC<
           dueTime: dueDisplay,
           dueDate: formattedDateStr,
           dueTimestamp: targetDateObj.getTime(),
-          repeatRule,
+          repeatRule: computedRepeatRule,
+          repeatDays: repeatDays.length > 0 ? [...repeatDays].sort((a, b) => a - b) : undefined,
           reminderEnabled,
-          notificationId: notifId || undefined,
+          notificationId: notifIds[0] || undefined,
+          notificationIds: notifIds.length > 0 ? notifIds : undefined,
           done: false,
           priority,
           rewardType,
@@ -825,6 +916,7 @@ export const TasksModal: React.FC<
       ],
     }));
     setTitle('');
+    setRepeatDays([]);
   };
 
   const handleToggleDone = async (task: FamilyTaskItem) => {
@@ -841,6 +933,9 @@ export const TasksModal: React.FC<
 
   const handleDeleteTask = async (id: string) => {
     const existing = tasks.find((t) => t.id === id);
+    if (existing?.notificationIds && existing.notificationIds.length > 0) {
+      await NotificationService.cancelScheduledNotifications(existing.notificationIds);
+    }
     if (existing?.notificationId) {
       await NotificationService.cancelScheduledNotification(existing.notificationId);
     }
@@ -848,6 +943,44 @@ export const TasksModal: React.FC<
       ...prev,
       tasks: prev.tasks.filter((t) => t.id !== id),
     }));
+  };
+
+  const renderTaskCard = (t: FamilyTaskItem) => {
+    const repLabel = formatRepeatDaysLabel(t.repeatDays, t.repeatRule);
+    return (
+      <View key={t.id} style={styles.taskCard}>
+        <TouchableOpacity
+          style={[styles.checkbox, t.done && styles.checkboxChecked]}
+          onPress={() => handleToggleDone(t)}
+        >
+          {t.done && (
+            <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={3}>
+              <Path d="M5 12l5 5L20 7" />
+            </Svg>
+          )}
+        </TouchableOpacity>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={[styles.rowTitle, t.done && styles.taskDoneText]}>{t.title}</Text>
+          <Text style={styles.rowSub}>
+            For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime}
+            {repLabel ? ` · Repeats ${repLabel}` : ''}
+            {t.reminderEnabled ? ' · Reminder On' : ''}
+            {t.priority === 'urgent' ? ' · Urgent' : ''}
+          </Text>
+          {(t.rewardType === 'allowance' || t.rewardType === 'screen_time') && (t.rewardAmount || 0) > 0 && (
+            <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: t.rewardClaimed ? '#059669' : '#7C3AED' }}>
+              {t.rewardType === 'allowance' ? `+$${t.rewardAmount} Allowance` : `+${t.rewardAmount}m Screen Time`}
+              {t.rewardClaimed ? ' · Granted' : ' · Tap check to grant'}
+            </Text>
+          )}
+        </View>
+        <TouchableOpacity onPress={() => handleDeleteTask(t.id)}>
+          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.2}>
+            <Path d="M18 6L6 18M6 6l12 12" />
+          </Svg>
+        </TouchableOpacity>
+      </View>
+    );
   };
 
   return (
@@ -867,7 +1000,7 @@ export const TasksModal: React.FC<
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ScrollView style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Assign New Task / Reminder</Text>
             <TextInput
@@ -877,76 +1010,65 @@ export const TasksModal: React.FC<
               value={title}
               onChangeText={setTitle}
             />
-            <Text style={styles.subLabel}>DATE ({formattedDateStr})</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-              {[
-                { label: 'Today', offset: 0 },
-                { label: 'Tomorrow', offset: 1 },
-                { label: '+2 Days', offset: 2 },
-              ].map((d) => (
-                <TouchableOpacity
-                  key={d.offset}
-                  style={[styles.chip, dayOffset === d.offset && styles.chipActive]}
-                  onPress={() => setDayOffset(d.offset)}
-                >
-                  <Text style={[styles.chipText, dayOffset === d.offset && styles.chipTextActive]}>{d.label}</Text>
-                </TouchableOpacity>
-              ))}
-              <TouchableOpacity style={styles.chip} onPress={() => setDayOffset((v) => Math.max(0, v - 1))}>
-                <Text style={styles.chipText}>−1d</Text>
+
+            {/* Simple Date & Time Selector Buttons */}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                style={styles.pickerTriggerBtn}
+                onPress={openDatePicker}
+                activeOpacity={0.8}
+              >
+                <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M3 9h18M8 2v4M16 2v4" />
+                  <Path d="M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" />
+                </Svg>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pickerTriggerLabel}>DATE</Text>
+                  <Text style={styles.pickerTriggerValue} numberOfLines={1}>{dateDisplayLabel}</Text>
+                </View>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.chip} onPress={() => setDayOffset((v) => v + 1)}>
-                <Text style={styles.chipText}>+1d</Text>
+
+              <TouchableOpacity
+                style={styles.pickerTriggerBtn}
+                onPress={openTimePicker}
+                activeOpacity={0.8}
+              >
+                <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                  <Circle cx="12" cy="12" r="9" />
+                  <Path d="M12 7v5l3 2" />
+                </Svg>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pickerTriggerLabel}>TIME</Text>
+                  <Text style={styles.pickerTriggerValue} numberOfLines={1}>{formattedTimeStr}</Text>
+                </View>
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.subLabel}>TIME ({dueDisplay})</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#F8FAFC', borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 6, paddingVertical: 4, gap: 6 }}>
-                <TouchableOpacity style={styles.chip} onPress={() => setSelHour((h) => (h <= 1 ? 12 : h - 1))}>
-                  <Text style={styles.chipText}>−</Text>
-                </TouchableOpacity>
-                <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: '#17203A', minWidth: 26, textAlign: 'center' }}>{selHour}</Text>
-                <TouchableOpacity style={styles.chip} onPress={() => setSelHour((h) => (h >= 12 ? 1 : h + 1))}>
-                  <Text style={styles.chipText}>+</Text>
-                </TouchableOpacity>
+            {/* Repeat Days of the Week */}
+            <View style={{ gap: 7 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={styles.subLabel}>REPEAT ON</Text>
+                <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: repeatDays.length > 0 ? '#2F5FD0' : '#94A3B8' }}>
+                  {repeatSummaryLabel}
+                </Text>
               </View>
-              {[0, 15, 30, 45].map((m) => (
-                <TouchableOpacity
-                  key={m}
-                  style={[styles.chip, selMin === m && styles.chipActive]}
-                  onPress={() => setSelMin(m)}
-                >
-                  <Text style={[styles.chipText, selMin === m && styles.chipTextActive]}>:{String(m).padStart(2, '0')}</Text>
-                </TouchableOpacity>
-              ))}
-              {(['AM', 'PM'] as const).map((ap) => (
-                <TouchableOpacity
-                  key={ap}
-                  style={[styles.chip, selAmPm === ap && styles.chipActive]}
-                  onPress={() => setSelAmPm(ap)}
-                >
-                  <Text style={[styles.chipText, selAmPm === ap && styles.chipTextActive]}>{ap}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <Text style={styles.subLabel}>REPEAT CHORE</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-              {([
-                { key: 'none' as const, label: 'Once' },
-                { key: 'daily' as const, label: 'Daily' },
-                { key: 'weekdays' as const, label: 'Weekdays' },
-                { key: 'weekly' as const, label: 'Weekly' },
-              ]).map((r) => (
-                <TouchableOpacity
-                  key={r.key}
-                  style={[styles.chip, repeatRule === r.key && styles.chipActive]}
-                  onPress={() => setRepeatRule(r.key)}
-                >
-                  <Text style={[styles.chipText, repeatRule === r.key && styles.chipTextActive]}>{r.label}</Text>
-                </TouchableOpacity>
-              ))}
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6 }}>
+                {WEEKDAY_INITIAL.map((letter, idx) => {
+                  const active = repeatDays.includes(idx);
+                  return (
+                    <TouchableOpacity
+                      key={WEEKDAY_SHORT[idx]}
+                      style={[styles.weekdayCircle, active && styles.weekdayCircleActive]}
+                      onPress={() => toggleRepeatDay(idx)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[styles.weekdayCircleText, active && styles.weekdayCircleTextActive]}>
+                        {letter}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
             </View>
 
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 }}>
@@ -1043,40 +1165,7 @@ export const TasksModal: React.FC<
               {myTasks.length === 0 ? (
                 <Text style={[styles.rowSub, { paddingVertical: 6 }]}>No tasks assigned to you or by you yet.</Text>
               ) : (
-                myTasks.map((t) => (
-                  <View key={t.id} style={styles.taskCard}>
-                    <TouchableOpacity
-                      style={[styles.checkbox, t.done && styles.checkboxChecked]}
-                      onPress={() => handleToggleDone(t)}
-                    >
-                      {t.done && (
-                        <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={3}>
-                          <Path d="M5 12l5 5L20 7" />
-                        </Svg>
-                      )}
-                    </TouchableOpacity>
-                    <View style={{ flex: 1, gap: 3 }}>
-                      <Text style={[styles.rowTitle, t.done && styles.taskDoneText]}>{t.title}</Text>
-                      <Text style={styles.rowSub}>
-                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime}
-                        {t.repeatRule && t.repeatRule !== 'none' ? ` · Repeats ${t.repeatRule}` : ''}
-                        {t.reminderEnabled ? ' · Reminder On' : ''}
-                        {t.priority === 'urgent' ? ' · Urgent' : ''}
-                      </Text>
-                      {(t.rewardType === 'allowance' || t.rewardType === 'screen_time') && (t.rewardAmount || 0) > 0 && (
-                        <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: t.rewardClaimed ? '#059669' : '#7C3AED' }}>
-                          {t.rewardType === 'allowance' ? `+$${t.rewardAmount} Allowance` : `+${t.rewardAmount}m Screen Time`}
-                          {t.rewardClaimed ? ' · Granted' : ' · Tap check to grant'}
-                        </Text>
-                      )}
-                    </View>
-                    <TouchableOpacity onPress={() => handleDeleteTask(t.id)}>
-                      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.2}>
-                        <Path d="M18 6L6 18M6 6l12 12" />
-                      </Svg>
-                    </TouchableOpacity>
-                  </View>
-                ))
+                myTasks.map(renderTaskCard)
               )}
             </>
           )}
@@ -1087,44 +1176,216 @@ export const TasksModal: React.FC<
               {otherTasks.length === 0 ? (
                 <Text style={[styles.rowSub, { paddingVertical: 6 }]}>No tasks assigned exclusively among other members.</Text>
               ) : (
-                otherTasks.map((t) => (
-                  <View key={t.id} style={styles.taskCard}>
-                    <TouchableOpacity
-                      style={[styles.checkbox, t.done && styles.checkboxChecked]}
-                      onPress={() => handleToggleDone(t)}
-                    >
-                      {t.done && (
-                        <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={3}>
-                          <Path d="M5 12l5 5L20 7" />
-                        </Svg>
-                      )}
-                    </TouchableOpacity>
-                    <View style={{ flex: 1, gap: 3 }}>
-                      <Text style={[styles.rowTitle, t.done && styles.taskDoneText]}>{t.title}</Text>
-                      <Text style={styles.rowSub}>
-                        For {t.assignedTo}{t.assignedBy ? ` · By ${t.assignedBy}` : ''} · {t.dueTime}
-                        {t.repeatRule && t.repeatRule !== 'none' ? ` · Repeats ${t.repeatRule}` : ''}
-                        {t.reminderEnabled ? ' · Reminder On' : ''}
-                        {t.priority === 'urgent' ? ' · Urgent' : ''}
-                      </Text>
-                      {(t.rewardType === 'allowance' || t.rewardType === 'screen_time') && (t.rewardAmount || 0) > 0 && (
-                        <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: t.rewardClaimed ? '#059669' : '#7C3AED' }}>
-                          {t.rewardType === 'allowance' ? `+$${t.rewardAmount} Allowance` : `+${t.rewardAmount}m Screen Time`}
-                          {t.rewardClaimed ? ' · Granted' : ' · Tap check to grant'}
-                        </Text>
-                      )}
-                    </View>
-                    <TouchableOpacity onPress={() => handleDeleteTask(t.id)}>
-                      <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth={2.2}>
-                        <Path d="M18 6L6 18M6 6l12 12" />
-                      </Svg>
-                    </TouchableOpacity>
-                  </View>
-                ))
+                otherTasks.map(renderTaskCard)
               )}
             </>
           )}
         </ScrollView>
+
+        {/* Date Selection Modal Window */}
+        <Modal
+          visible={showDatePicker}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowDatePicker(false)}
+        >
+          <View style={styles.pickerOverlay}>
+            <View style={styles.pickerDialog}>
+              <Text style={styles.pickerDialogTitle}>Select Date</Text>
+              <View style={styles.calHeaderRow}>
+                <TouchableOpacity
+                  style={styles.calNavBtn}
+                  onPress={() => setCalendarMonth(new Date(calYear, calMonthIdx - 1, 1))}
+                >
+                  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.5}>
+                    <Path d="M15 18l-6-6 6-6" />
+                  </Svg>
+                </TouchableOpacity>
+                <Text style={styles.calMonthText}>{calendarMonthLabel}</Text>
+                <TouchableOpacity
+                  style={styles.calNavBtn}
+                  onPress={() => setCalendarMonth(new Date(calYear, calMonthIdx + 1, 1))}
+                >
+                  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.5}>
+                    <Path d="M9 18l6-6-6-6" />
+                  </Svg>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.calWeekRow}>
+                {WEEKDAY_SHORT.map((wd) => (
+                  <Text key={wd} style={styles.calWeekLabel}>{wd.slice(0, 2)}</Text>
+                ))}
+              </View>
+
+              <View style={styles.calGrid}>
+                {calendarCells.map((dayNum, i) => {
+                  if (dayNum === null) {
+                    return <View key={`blank-${i}`} style={styles.calDayCell} />;
+                  }
+                  const isSelected =
+                    draftDate.getFullYear() === calYear &&
+                    draftDate.getMonth() === calMonthIdx &&
+                    draftDate.getDate() === dayNum;
+                  const isToday =
+                    todayRef.getFullYear() === calYear &&
+                    todayRef.getMonth() === calMonthIdx &&
+                    todayRef.getDate() === dayNum;
+                  return (
+                    <TouchableOpacity
+                      key={`d-${dayNum}`}
+                      style={[
+                        styles.calDayCell,
+                        isToday && !isSelected && styles.calDayToday,
+                        isSelected && styles.calDaySelected,
+                      ]}
+                      onPress={() => {
+                        Haptics.selectionAsync();
+                        setDraftDate(new Date(calYear, calMonthIdx, dayNum));
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.calDayText,
+                          isToday && !isSelected && { color: '#2F5FD0' },
+                          isSelected && styles.calDayTextSelected,
+                        ]}
+                      >
+                        {dayNum}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <View style={styles.pickerActionRow}>
+                <TouchableOpacity
+                  style={styles.pickerCancelBtn}
+                  onPress={() => setShowDatePicker(false)}
+                >
+                  <Text style={styles.pickerCancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.pickerDoneBtn}
+                  onPress={() => {
+                    setSelectedDate(draftDate);
+                    setShowDatePicker(false);
+                  }}
+                >
+                  <Text style={styles.pickerDoneText}>Done</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+
+        {/* Time Selection Modal Window */}
+        <Modal
+          visible={showTimePicker}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowTimePicker(false)}
+        >
+          <View style={styles.pickerOverlay}>
+            <View style={styles.pickerDialog}>
+              <Text style={styles.pickerDialogTitle}>Select Time</Text>
+              <Text style={styles.timePreviewText}>
+                {pad2(draftHour)}:{pad2(draftMin)} {draftAmPm}
+              </Text>
+
+              <View style={styles.timeColumnsRow}>
+                <View style={styles.timeCol}>
+                  <Text style={styles.timeColHeader}>HOUR</Text>
+                  <ScrollView style={styles.timeScroll} showsVerticalScrollIndicator={false} nestedScrollEnabled>
+                    {HOURS_12.map((h) => {
+                      const active = draftHour === h;
+                      return (
+                        <TouchableOpacity
+                          key={`h-${h}`}
+                          style={[styles.timeItem, active && styles.timeItemActive]}
+                          onPress={() => {
+                            Haptics.selectionAsync();
+                            setDraftHour(h);
+                          }}
+                        >
+                          <Text style={[styles.timeItemText, active && styles.timeItemTextActive]}>
+                            {pad2(h)}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+
+                <View style={styles.timeCol}>
+                  <Text style={styles.timeColHeader}>MIN</Text>
+                  <ScrollView style={styles.timeScroll} showsVerticalScrollIndicator={false} nestedScrollEnabled>
+                    {MINUTES_60.map((m) => {
+                      const active = draftMin === m;
+                      return (
+                        <TouchableOpacity
+                          key={`m-${m}`}
+                          style={[styles.timeItem, active && styles.timeItemActive]}
+                          onPress={() => {
+                            Haptics.selectionAsync();
+                            setDraftMin(m);
+                          }}
+                        >
+                          <Text style={[styles.timeItemText, active && styles.timeItemTextActive]}>
+                            {pad2(m)}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+
+                <View style={[styles.timeCol, { flex: 0.78 }]}>
+                  <Text style={styles.timeColHeader}>AM/PM</Text>
+                  <View style={{ gap: 8, paddingTop: 6 }}>
+                    {(['AM', 'PM'] as const).map((ap) => {
+                      const active = draftAmPm === ap;
+                      return (
+                        <TouchableOpacity
+                          key={ap}
+                          style={[styles.timeItem, active && styles.timeItemActive]}
+                          onPress={() => {
+                            Haptics.selectionAsync();
+                            setDraftAmPm(ap);
+                          }}
+                        >
+                          <Text style={[styles.timeItemText, active && styles.timeItemTextActive]}>
+                            {ap}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.pickerActionRow}>
+                <TouchableOpacity
+                  style={styles.pickerCancelBtn}
+                  onPress={() => setShowTimePicker(false)}
+                >
+                  <Text style={styles.pickerCancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.pickerDoneBtn}
+                  onPress={() => {
+                    setSelHour(draftHour);
+                    setSelMin(draftMin);
+                    setSelAmPm(draftAmPm);
+                    setShowTimePicker(false);
+                  }}
+                >
+                  <Text style={styles.pickerDoneText}>Done</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </View>
     </Modal>
   );
@@ -1249,4 +1510,108 @@ const styles = StyleSheet.create({
   },
   checkboxChecked: { backgroundColor: '#10B981', borderColor: '#10B981' },
   taskDoneText: { textDecorationLine: 'line-through', color: '#94A3B8' },
+  pickerTriggerBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  pickerTriggerLabel: { fontFamily: 'Nunito-ExtraBold', fontSize: 10, color: '#64748B', letterSpacing: 0.5 },
+  pickerTriggerValue: { fontFamily: 'Fredoka-SemiBold', fontSize: 14, color: '#17203A' },
+  weekdayCircle: {
+    flex: 1,
+    aspectRatio: 1,
+    maxWidth: 40,
+    borderRadius: 20,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+  },
+  weekdayCircleActive: {
+    backgroundColor: '#2F5FD0',
+    borderColor: '#2F5FD0',
+  },
+  weekdayCircleText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13, color: '#475569' },
+  weekdayCircleTextActive: { color: '#FFFFFF' },
+  pickerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.48)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  pickerDialog: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 18,
+    gap: 14,
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+  },
+  pickerDialogTitle: { fontFamily: 'Fredoka-Bold', fontSize: 19, color: '#17203A', textAlign: 'center' },
+  calHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  calNavBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calMonthText: { fontFamily: 'Fredoka-SemiBold', fontSize: 16, color: '#17203A' },
+  calWeekRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  calWeekLabel: {
+    width: `${100 / 7}%`,
+    textAlign: 'center',
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 11.5,
+    color: '#94A3B8',
+  },
+  calGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  calDayCell: {
+    width: `${100 / 7}%`,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 20,
+  },
+  calDayToday: { borderWidth: 1.5, borderColor: '#2F5FD0' },
+  calDaySelected: { backgroundColor: '#2F5FD0' },
+  calDayText: { fontFamily: 'Nunito-Bold', fontSize: 14, color: '#17203A' },
+  calDayTextSelected: { color: '#FFFFFF', fontFamily: 'Nunito-ExtraBold' },
+  timePreviewText: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 28,
+    color: '#2F5FD0',
+    textAlign: 'center',
+    backgroundColor: '#EFF6FF',
+    borderRadius: 16,
+    paddingVertical: 10,
+  },
+  timeColumnsRow: { flexDirection: 'row', gap: 10, height: 210 },
+  timeCol: { flex: 1, backgroundColor: '#F8FAFC', borderRadius: 16, padding: 8, borderWidth: 1, borderColor: '#E2E8F0' },
+  timeColHeader: { fontFamily: 'Nunito-ExtraBold', fontSize: 10.5, color: '#64748B', textAlign: 'center', marginBottom: 4, letterSpacing: 0.6 },
+  timeScroll: { flex: 1 },
+  timeItem: { paddingVertical: 8, borderRadius: 10, alignItems: 'center', marginVertical: 2 },
+  timeItemActive: { backgroundColor: '#2F5FD0' },
+  timeItemText: { fontFamily: 'Fredoka-SemiBold', fontSize: 16, color: '#334155' },
+  timeItemTextActive: { color: '#FFFFFF' },
+  pickerActionRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  pickerCancelBtn: { flex: 1, paddingVertical: 11, borderRadius: 14, backgroundColor: '#F1F5F9', alignItems: 'center' },
+  pickerCancelText: { fontFamily: 'Nunito-ExtraBold', fontSize: 14, color: '#475569' },
+  pickerDoneBtn: { flex: 1, paddingVertical: 11, borderRadius: 14, backgroundColor: '#2F5FD0', alignItems: 'center' },
+  pickerDoneText: { fontFamily: 'Nunito-ExtraBold', fontSize: 14, color: '#FFFFFF' },
 });

@@ -222,6 +222,10 @@ export const ElderlyCareModal: React.FC<{
         })
       : [];
 
+    const uploadedPhotoUri = rxPhotoUri
+      ? await FirebaseService.uploadCircleMedia(circleId, 'prescriptions', rxPhotoUri)
+      : undefined;
+
     const newRx: FamilyPrescription = {
       id: `rx-${Date.now()}`,
       memberName: targetMember,
@@ -232,7 +236,7 @@ export const ElderlyCareModal: React.FC<{
       frequency: rxFreq,
       doctorName: rxDoctor.trim() || undefined,
       notes: rxNotes.trim() || undefined,
-      photoUri: rxPhotoUri,
+      photoUri: uploadedPhotoUri,
       reminderEnabled: rxAlarmEnabled,
       reminderIds,
       takenToday: false,

@@ -33,6 +33,12 @@ rules_version = '2';
 //      - inviteCode: string (optional, max 30 chars)
 //      - joinedAt: timestamp or number (optional)
 //
+// 1b. Subcollection: multi-device FCM push tokens
+//    Path: /users/{userId}/fcmTokens/{tokenId}
+//    Fields:
+//      - token: string (required, 1-500 chars)
+//      - updatedAt: timestamp (optional)
+//
 // 2. Collection: circles
 //    Path: /circles/{circleId}
 //    Fields:
@@ -212,13 +218,16 @@ rules_version = '2';
 //      - startTime: string or timestamp or number (optional, max 50 chars if string)
 //      - endTime: string or timestamp or number (optional, max 50 chars if string)
 //      - durationMin / durationSeconds: number (optional, >= 0)
-//      - distanceKm / distanceMeters: number (optional, >= 0)
+//      - distanceKm / distanceMeters / distanceMiles: number (optional, >= 0)
 //      - topSpeedKmh / topSpeedMps: number (optional, >= 0)
 //      - avgSpeedKmh / avgSpeedMps: number (optional, >= 0)
 //      - hardBraking / hardBrakingEvents: number (optional, >= 0)
 //      - rapidAccel / rapidAccelEvents: number (optional, >= 0)
+//      - highSpeed: number (optional, >= 0)
+//      - accidents: number (optional, >= 0)
 //      - phoneUsageMin: number (optional, >= 0)
 //      - safetyScore: number (optional, 0-100)
+//      - routePoints: list (optional, max 150 items)
 //      - createdAt: timestamp or string or number (optional, immutable)
 //      - updatedAt: timestamp (optional)
 //
@@ -237,7 +246,7 @@ rules_version = '2';
 //    Fields:
 //      - lists: list (optional, max 500 items)
 //      - calendar: list (optional, max 500 items)
-//      - budget: map (optional, max 20 keys; monthlyLimit >= 0, transactions list max 1000)
+//      - budget: map (optional, max 20 keys; monthlyLimit >= 0, transactions list max 1000, subscriptions list max 200)
 //      - documents: list (optional, max 500 items)
 //      - documentFolders: list (optional, max 50 items)
 //      - specialDays: list (optional, max 500 items)
@@ -251,6 +260,9 @@ rules_version = '2';
 //      - tasks: list (optional, max 500 items)
 //      - kidAppControls: list (optional, max 100 items)
 //      - iceCards: list (optional, max 50 items)
+//      - prescriptions: list (optional, max 200 items)
+//      - seniorSuggestions: list (optional, max 200 items)
+//      - seniorHistory: list (optional, max 500 items)
 //      - updatedAt: timestamp (optional)
 //      - updatedBy: string (optional, max 128 chars)
 //
@@ -336,8 +348,8 @@ rules_version = '2';
 //      - calleePhone: string (optional, max 30 chars, null allowed, immutable)
 //      - callType: string (required, 'voice', immutable)
 //      - status: string (required, 'RINGING' on create; ACCEPTED/DECLINED transitions callee-only; enum: RINGING | ACCEPTED | DECLINED | ENDED | MISSED)
-//      - offer: map (optional, null allowed; keys ['type', 'sdp'], type == 'offer', sdp string <= 30000 chars; caller-only on update)
-//      - answer: map (optional, null allowed; keys ['type', 'sdp'], type == 'answer', sdp string <= 30000 chars; callee-only on update)
+//      - offer: map (optional, null allowed; keys ['type', 'sdp', 'restartedAt'], type == 'offer', sdp string <= 30000 chars, optional restartedAt number; caller-only on update)
+//      - answer: map (optional, null allowed; keys ['type', 'sdp', 'restartedAt'], type == 'answer', sdp string <= 30000 chars, optional restartedAt number; callee-only on update)
 //      - timestamp: number (optional)
 //      - createdAt: timestamp (optional, immutable)
 //      - updatedAt: timestamp (optional)
@@ -380,6 +392,16 @@ rules_version = '2';
 //      - latitude: number (optional, -90.0 to 90.0, null allowed)
 //      - longitude: number (optional, -180.0 to 180.0, null allowed)
 //      - memberName: string (optional, max 100 chars)
+//      - updatedAt: timestamp (optional)
+//
+// 20. Subcollection: daily activity route summaries
+//    Path: /circles/{circleId}/routeDays/{routeDayId}
+//    Fields:
+//      - id: string (optional, max 160 chars, immutable)
+//      - circleId: string (required, matches circleId, 1-128 chars, immutable)
+//      - userId: string (required, equals request.auth.uid on create/update, 1-128 chars, immutable)
+//      - dateKey: string (required, YYYY-MM-DD, exact 10 chars, immutable)
+//      - activities: list (optional, max 60 items)
 //      - updatedAt: timestamp (optional)
 //
 // ===============================================================
@@ -798,9 +820,10 @@ service cloud.firestore {
       let allowedKeys = [
         'id', 'circleId', 'userId', 'title', 'startTime', 'endTime',
         'durationMin', 'durationSeconds', 'distanceKm', 'distanceMeters',
-        'topSpeedKmh', 'topSpeedMps', 'avgSpeedKmh', 'avgSpeedMps',
-        'hardBraking', 'hardBrakingEvents', 'rapidAccel', 'rapidAccelEvents',
-        'phoneUsageMin', 'safetyScore', 'createdAt', 'updatedAt'
+        'distanceMiles', 'topSpeedKmh', 'topSpeedMps', 'avgSpeedKmh',
+        'avgSpeedMps', 'hardBraking', 'hardBrakingEvents', 'rapidAccel',
+        'rapidAccelEvents', 'highSpeed', 'accidents', 'phoneUsageMin',
+        'safetyScore', 'routePoints', 'createdAt', 'updatedAt'
       ];
 
       return data.keys().hasOnly(allowedKeys) &&
@@ -814,6 +837,7 @@ service cloud.firestore {
         (!('durationSeconds' in data) || (data.durationSeconds is number && data.durationSeconds >= 0)) &&
         (!('distanceKm' in data) || (data.distanceKm is number && data.distanceKm >= 0)) &&
         (!('distanceMeters' in data) || (data.distanceMeters is number && data.distanceMeters >= 0)) &&
+        (!('distanceMiles' in data) || (data.distanceMiles is number && data.distanceMiles >= 0)) &&
         (!('topSpeedKmh' in data) || (data.topSpeedKmh is number && data.topSpeedKmh >= 0)) &&
         (!('topSpeedMps' in data) || (data.topSpeedMps is number && data.topSpeedMps >= 0)) &&
         (!('avgSpeedKmh' in data) || (data.avgSpeedKmh is number && data.avgSpeedKmh >= 0)) &&
@@ -822,8 +846,11 @@ service cloud.firestore {
         (!('hardBrakingEvents' in data) || (data.hardBrakingEvents is number && data.hardBrakingEvents >= 0)) &&
         (!('rapidAccel' in data) || (data.rapidAccel is number && data.rapidAccel >= 0)) &&
         (!('rapidAccelEvents' in data) || (data.rapidAccelEvents is number && data.rapidAccelEvents >= 0)) &&
+        (!('highSpeed' in data) || (data.highSpeed is number && data.highSpeed >= 0)) &&
+        (!('accidents' in data) || (data.accidents is number && data.accidents >= 0)) &&
         (!('phoneUsageMin' in data) || (data.phoneUsageMin is number && data.phoneUsageMin >= 0)) &&
         (!('safetyScore' in data) || (data.safetyScore is number && data.safetyScore >= 0 && data.safetyScore <= 100)) &&
+        (!('routePoints' in data) || (data.routePoints is list && data.routePoints.size() <= 150)) &&
         (!('createdAt' in data) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 50) || data.createdAt is number) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -849,6 +876,7 @@ service cloud.firestore {
         'lists', 'calendar', 'budget', 'documents', 'documentFolders',
         'specialDays', 'meals', 'timetable', 'recipes', 'pantry', 'gallery',
         'galleryAlbums', 'notes', 'tasks', 'kidAppControls', 'iceCards',
+        'prescriptions', 'seniorSuggestions', 'seniorHistory',
         'updatedAt', 'updatedBy'
       ];
 
@@ -859,7 +887,8 @@ service cloud.firestore {
           data.budget is map &&
           data.budget.size() <= 20 &&
           (!('monthlyLimit' in data.budget) || (data.budget.monthlyLimit is number && data.budget.monthlyLimit >= 0)) &&
-          (!('transactions' in data.budget) || (data.budget.transactions is list && data.budget.transactions.size() <= 1000))
+          (!('transactions' in data.budget) || (data.budget.transactions is list && data.budget.transactions.size() <= 1000)) &&
+          (!('subscriptions' in data.budget) || (data.budget.subscriptions is list && data.budget.subscriptions.size() <= 200))
         )) &&
         (!('documents' in data) || (data.documents is list && data.documents.size() <= 500)) &&
         (!('documentFolders' in data) || (data.documentFolders is list && data.documentFolders.size() <= 50)) &&
@@ -874,6 +903,9 @@ service cloud.firestore {
         (!('tasks' in data) || (data.tasks is list && data.tasks.size() <= 500)) &&
         (!('kidAppControls' in data) || (data.kidAppControls is list && data.kidAppControls.size() <= 100)) &&
         (!('iceCards' in data) || (data.iceCards is list && data.iceCards.size() <= 50)) &&
+        (!('prescriptions' in data) || (data.prescriptions is list && data.prescriptions.size() <= 200)) &&
+        (!('seniorSuggestions' in data) || (data.seniorSuggestions is list && data.seniorSuggestions.size() <= 200)) &&
+        (!('seniorHistory' in data) || (data.seniorHistory is list && data.seniorHistory.size() <= 500)) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp) &&
         (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128));
     }
@@ -979,10 +1011,11 @@ service cloud.firestore {
     function isValidSdpDescription(desc, expectedType) {
       return desc is map &&
         desc.keys().hasAll(['type', 'sdp']) &&
-        desc.keys().hasOnly(['type', 'sdp']) &&
+        desc.keys().hasOnly(['type', 'sdp', 'restartedAt']) &&
         desc.type == expectedType &&
         desc.sdp is string &&
-        desc.sdp.size() <= 30000;
+        desc.sdp.size() <= 30000 &&
+        (!('restartedAt' in desc) || ((desc.restartedAt is int || desc.restartedAt is float) && desc.restartedAt >= 0));
     }
 
     // Domain Validator: WebRTC ICE Candidate Document (callerCandidates / calleeCandidates)
@@ -1074,13 +1107,42 @@ service cloud.firestore {
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    // Domain Validator: Multi-Device FCM Token Document (/users/{userId}/fcmTokens/{tokenId})
+    function isValidFcmToken(data) {
+      let allowedKeys = ['token', 'updatedAt'];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.keys().hasAll(['token']) &&
+        data.token is string &&
+        data.token.size() > 0 &&
+        data.token.size() <= 500 &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Domain Validator: Daily Activity Route Summary Document (/circles/{circleId}/routeDays/{routeDayId})
+    function isValidRouteDay(data, circleId) {
+      let allowedKeys = ['id', 'circleId', 'userId', 'dateKey', 'activities', 'updatedAt'];
+
+      return data.keys().hasOnly(allowedKeys) &&
+        data.keys().hasAll(['userId', 'circleId', 'dateKey']) &&
+        data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+        data.circleId is string && data.circleId.size() > 0 && data.circleId.size() <= 128 &&
+        data.circleId == circleId &&
+        data.dateKey is string &&
+        data.dateKey.size() == 10 &&
+        data.dateKey.matches("^\\d{4}-\\d{2}-\\d{2}$") &&
+        (!('id' in data) || (data.id is string && data.id.size() > 0 && data.id.size() <= 160)) &&
+        (!('activities' in data) || (data.activities is list && data.activities.size() <= 60)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
     // ===============================================================
     // Collection 1: Users
     // Path: /users/{userId}
     // ===============================================================
     match /users/{userId} {
-      // Read: Any authenticated user
-      allow read: if isAuthenticated();
+      // Read: Owner only (prevents exposing email, phone, birthday, and fcmToken to other users)
+      allow read: if isOwner(userId);
 
       // Create: Only the user themselves with valid payload
       allow create: if isOwner(userId) &&
@@ -1113,6 +1175,21 @@ service cloud.firestore {
 
         // Delete: Only the owner
         allow delete: if isOwner(userId);
+      }
+
+      // =============================================================
+      // Subcollection 1b: Multi-Device FCM Tokens
+      // Path: /users/{userId}/fcmTokens/{tokenId}
+      // =============================================================
+      match /fcmTokens/{tokenId} {
+        // Read / Delete: Only the authenticated account owner
+        allow read, delete: if isOwner(userId);
+
+        // Create / Update: Owner only, bounded doc ID and validated token payload
+        allow create, update: if isOwner(userId) &&
+          tokenId.size() > 0 &&
+          tokenId.size() <= 160 &&
+          isValidFcmToken(request.resource.data);
       }
     }
 
@@ -1156,11 +1233,17 @@ service cloud.firestore {
         allow read: if isMemberOfCircle(circleId);
 
         // Create: The member joining or the circle creator
+        // Prevent non-creator/non-organizer self-escalation to isOrganizer on create
         allow create: if isAuthenticated() && (
             request.auth.uid == memberId ||
             isCircleCreator(circleId)
           ) &&
-          isValidCircleMember(request.resource.data);
+          isValidCircleMember(request.resource.data) &&
+          (
+            !('isOrganizer' in request.resource.data) ||
+            request.resource.data.isOrganizer == false ||
+            isCircleOrganizer(circleId)
+          );
 
         // Update: The member themselves or the circle creator
         // Non-creators cannot elevate themselves to isOrganizer
@@ -1423,9 +1506,15 @@ service cloud.firestore {
           isValidHazard(request.resource.data);
 
         // Update: Verified circle member with valid payload & immutable fields
+        // Keep createdAt immutable once set while allowing merging updates when unset or unchanged
         allow update: if isMemberOfCircle(circleId) &&
           isValidHazard(request.resource.data) &&
-          areImmutableFieldsUnchanged(['id', 'circleId', 'createdAt']);
+          areImmutableFieldsUnchanged(['id', 'circleId']) &&
+          (
+            !('createdAt' in resource.data) ||
+            ('createdAt' in request.resource.data &&
+             request.resource.data.createdAt == resource.data.createdAt)
+          );
 
         // Delete: Verified circle member
         allow delete: if isMemberOfCircle(circleId);
@@ -1505,6 +1594,33 @@ service cloud.firestore {
 
         // Delete: Verified circle member
         allow delete: if isMemberOfCircle(circleId);
+      }
+
+      // =============================================================
+      // Subcollection 20: Daily Activity Route Summaries
+      // Path: /circles/{circleId}/routeDays/{routeDayId}
+      // =============================================================
+      match /routeDays/{routeDayId} {
+        // Read: Verified circle members only (get and list, e.g. where userId == X)
+        allow read: if isMemberOfCircle(circleId);
+
+        // Create: Verified circle member writing their own day summary with validated schema
+        allow create: if isMemberOfCircle(circleId) &&
+          request.resource.data.userId == request.auth.uid &&
+          isValidRouteDay(request.resource.data, circleId);
+
+        // Update: Only the owning member with validated schema and immutable identity/date fields
+        allow update: if isMemberOfCircle(circleId) &&
+          resource.data.userId == request.auth.uid &&
+          request.resource.data.userId == request.auth.uid &&
+          isValidRouteDay(request.resource.data, circleId) &&
+          areImmutableFieldsUnchanged(['id', 'circleId', 'userId', 'dateKey']);
+
+        // Delete: Owning member or circle organizer
+        allow delete: if isMemberOfCircle(circleId) && (
+          resource.data.userId == request.auth.uid ||
+          isCircleOrganizer(circleId)
+        );
       }
     }
 

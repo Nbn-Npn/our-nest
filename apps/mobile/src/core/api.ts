@@ -4,6 +4,8 @@ import { Platform } from 'react-native';
 // with localhost:8080 fallback for ADB reverse tunnel.
 export const DEFAULT_API_HOST = Platform.OS === 'android' ? 'http://192.168.110.152:8080' : 'http://localhost:8080';
 export const DEFAULT_WS_HOST = Platform.OS === 'android' ? 'ws://192.168.110.152:8080' : 'ws://localhost:8080';
+// Legacy local LAN prototype backend is disabled by default in production; Firebase is the active cloud backend.
+export const LEGACY_LAN_API_ENABLED = process.env.EXPO_PUBLIC_ENABLE_LEGACY_API === 'true';
 
 let currentApiUrl = DEFAULT_API_HOST;
 let currentWsUrl = DEFAULT_WS_HOST;
@@ -35,6 +37,9 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
 }
 
 async function request<T>(endpoint: string, options: RequestInit = {}, timeoutMs: number = 5000): Promise<T> {
+  if (!LEGACY_LAN_API_ENABLED) {
+    throw new Error('Legacy LAN API disabled (using Firebase cloud backend).');
+  }
   const url = `${currentApiUrl}${endpoint}`;
   try {
     const res = await fetchWithTimeout(url, options, timeoutMs);

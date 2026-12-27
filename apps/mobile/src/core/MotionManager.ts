@@ -9,6 +9,8 @@ export class MotionManager {
   private varianceWindow: number[] = [];
   private readonly WINDOW_SIZE = 8; // 8 samples @ 250ms = 2.0s evaluation cadence
   private latestVariance: number = 0;
+  private lastAccelTimestamp: number = 0;
+  private gForceSamples: { t: number; g: number }[] = [];
   private lastSpeedMps: number = 0;
   private lastAltitudeM: number = 0;
   private candidateState: MotionState = MotionState.STATIONARY;
@@ -33,8 +35,15 @@ export class MotionManager {
     Accelerometer.setUpdateInterval(300);
 
     this.accelSubscription = Accelerometer.addListener((data) => {
+      const now = Date.now();
       const magnitude = Math.sqrt(data.x * data.x + data.y * data.y + data.z * data.z);
+      this.lastAccelTimestamp = now;
       this.varianceWindow.push(magnitude);
+      this.gForceSamples.push({ t: now, g: magnitude });
+      const cutoff = now - 3000;
+      if (this.gForceSamples.length > 20 || (this.gForceSamples.length > 0 && this.gForceSamples[0].t < cutoff)) {
+        this.gForceSamples = this.gForceSamples.filter((s) => s.t >= cutoff);
+      }
 
       if (this.varianceWindow.length >= this.WINDOW_SIZE) {
         this.evaluateMotionState();
@@ -55,31 +64,45 @@ export class MotionManager {
     return this.latestVariance;
   }
 
+  public isAccelFresh(): boolean {
+    return this.lastAccelTimestamp > 0 && Date.now() - this.lastAccelTimestamp < 5000;
+  }
+
+  public getPeakGForce(): number {
+    const cutoff = Date.now() - 3000;
+    let peak = 1;
+    for (const s of this.gForceSamples) {
+      if (s.t >= cutoff && s.g > peak) peak = s.g;
+    }
+    return peak;
+  }
+
   private classifyFusedMotion(): MotionState {
     const speed = this.lastSpeedMps;
     const v = this.latestVariance;
+    const fresh = this.isAccelFresh();
 
-    // 1. Flight check: high speed (> 70 m/s = ~156 mph) or high altitude sustained cruise
-    if (speed > 70 || (speed > 40 && this.lastAltitudeM > 1500)) {
+    // 1. Flight check: high speed (> 65 m/s = ~145 mph) or high altitude sustained cruise
+    if (speed > 65 || (speed > 45 && this.lastAltitudeM > 1200)) {
       return MotionState.FLYING;
     }
 
-    // 2. Metro / Rail vs Car Driving (> 5.5 m/s = ~12.3 mph)
-    if (speed >= 5.5) {
-      // Smooth steady glide (10 - 35 m/s) with low suspension vibration -> Metro / Train
-      if (speed >= 10 && speed <= 35 && v < 0.06) {
+    // 2. Metro / Rail vs Car Driving (>= 4.8 m/s = ~17.3 km/h)
+    if (speed >= 4.8) {
+      // Smooth steady glide (12 - 32 m/s) with verified fresh low vibration -> Metro / Train
+      if (fresh && speed >= 12 && speed <= 32 && v < 0.025) {
         return MotionState.METRO;
       }
       return MotionState.DRIVING;
     }
 
-    // 3. Running (2.2 - 5.5 m/s with active cadence OR very high rhythmic variance)
-    if ((speed >= 2.2 && speed < 5.5 && v >= 0.08) || v >= 0.38) {
+    // 3. Running (2.3 - 4.8 m/s with fresh active rhythmic variance)
+    if (fresh && speed >= 2.3 && speed < 4.8 && v >= 0.12) {
       return MotionState.RUNNING;
     }
 
-    // 4. Walking (0.6 - 2.2 m/s OR moderate step bounce)
-    if (speed >= 0.6 || (v >= 0.05 && v < 0.38)) {
+    // 4. Walking (0.45 - 4.8 m/s)
+    if (speed >= 0.45) {
       return MotionState.WALKING;
     }
 

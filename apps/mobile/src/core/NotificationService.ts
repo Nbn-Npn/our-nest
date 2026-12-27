@@ -139,14 +139,69 @@ export const NotificationService = {
     title: string;
     assignedTo: string;
     triggerDate: Date;
-    repeatRule?: 'none' | 'daily' | 'weekdays' | 'weekly';
-  }): Promise<string | null> {
+    repeatRule?: 'none' | 'daily' | 'weekdays' | 'weekly' | 'custom';
+    repeatDays?: number[];
+  }): Promise<string[]> {
     try {
       const ok = await this.ensureReminderPermission();
-      if (!ok) return null;
-      const { title, assignedTo, triggerDate, repeatRule = 'none' } = params;
+      if (!ok) return [];
+      const { title, assignedTo, triggerDate, repeatRule = 'none', repeatDays } = params;
       const hour = triggerDate.getHours();
       const minute = triggerDate.getMinutes();
+      const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const uniqueDays = Array.isArray(repeatDays)
+        ? Array.from(new Set(repeatDays.filter((d) => d >= 0 && d <= 6))).sort((a, b) => a - b)
+        : [];
+      const repeatLabel =
+        uniqueDays.length === 7
+          ? 'Every day'
+          : uniqueDays.length > 0
+          ? uniqueDays.map((d) => dayLabels[d]).join(', ')
+          : repeatRule !== 'none'
+          ? repeatRule
+          : '';
+      const bodyText = `Assigned to ${assignedTo}${repeatLabel ? ` · ${repeatLabel}` : ''}`;
+
+      if (uniqueDays.length === 7) {
+        const id = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: `Task Reminder: ${title}`,
+            body: bodyText,
+            sound: true,
+            ...(Platform.OS === 'android' ? { channelId: 'reminders' } : {}),
+          } as any,
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DAILY,
+            hour,
+            minute,
+            channelId: Platform.OS === 'android' ? 'reminders' : undefined,
+          } as any,
+        });
+        return [id];
+      }
+
+      if (uniqueDays.length > 0) {
+        const ids: string[] = [];
+        for (const day of uniqueDays) {
+          const id = await Notifications.scheduleNotificationAsync({
+            content: {
+              title: `Task Reminder: ${title}`,
+              body: bodyText,
+              sound: true,
+              ...(Platform.OS === 'android' ? { channelId: 'reminders' } : {}),
+            } as any,
+            trigger: {
+              type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+              weekday: day + 1,
+              hour,
+              minute,
+              channelId: Platform.OS === 'android' ? 'reminders' : undefined,
+            } as any,
+          });
+          ids.push(id);
+        }
+        return ids;
+      }
 
       let trigger: any;
       if (repeatRule === 'daily' || repeatRule === 'weekdays') {
@@ -177,15 +232,15 @@ export const NotificationService = {
       const id = await Notifications.scheduleNotificationAsync({
         content: {
           title: `Task Reminder: ${title}`,
-          body: `Assigned to ${assignedTo}${repeatRule !== 'none' ? ` · Repeats ${repeatRule}` : ''}`,
+          body: bodyText,
           sound: true,
           ...(Platform.OS === 'android' ? { channelId: 'reminders' } : {}),
         } as any,
         trigger,
       });
-      return id;
+      return [id];
     } catch {
-      return null;
+      return [];
     }
   },
 

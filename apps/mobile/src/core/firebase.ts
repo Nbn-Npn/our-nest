@@ -34,6 +34,7 @@ import {
   Auth,
 } from 'firebase/auth';
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { getFunctions, httpsCallable } from 'firebase/functions';
 import { CircleMember, DeviceLocationPing, GeofenceZone, MotionState, UserRole } from '../types';
 
 export const firebaseConfig = {
@@ -74,6 +75,7 @@ function createPersistentAuth(): Auth {
 export const db = getFirestore(app);
 export const auth: Auth = createPersistentAuth();
 export const storage = getStorage(app);
+export const functions = getFunctions(app);
 
 // Remove undefined keys so Firestore SDK never crashes on setDoc/updateDoc
 function stripUndefined<T extends Record<string, any>>(obj: T): Partial<T> {
@@ -420,10 +422,36 @@ export const FirebaseService = {
     profileMeta?: { email?: string; phone?: string; avatarColor?: string; avatarUrl?: string; initial?: string }
   ) {
     const formattedCode = inviteCode.trim().toUpperCase();
+
+    // 1. Prefer secure server-side Cloud Function join (validates invite code & enforces non-organizer)
+    try {
+      const joinFn = httpsCallable(functions, 'joinCircleByInviteCode');
+      const res: any = await joinFn({
+        inviteCode: formattedCode,
+        name,
+        role,
+        profileMeta: profileMeta || {},
+      });
+      if (res?.data?.circleId) {
+        return {
+          circleId: String(res.data.circleId),
+          name: String(res.data.name || 'Family Circle'),
+          inviteCode: formattedCode,
+        };
+      }
+    } catch (fnErr: any) {
+      const code = String(fnErr?.code || '');
+      // If the function explicitly rejected the invite code, surface that error immediately
+      if (code === 'functions/not-found' && String(fnErr?.message || '').toLowerCase().includes('invite')) {
+        throw new Error('Invalid family invite code. Please verify with your circle organizer.');
+      }
+      // Otherwise fall back to legacy client join if Cloud Function isn't deployed yet
+    }
+
     let circleId = '';
     let circleName = 'Family Circle';
 
-    // 1. Exact lookup on /inviteCodes/{code} (works under strict rules)
+    // 2. Exact lookup on /inviteCodes/{code} (works under strict rules)
     const codeSnap = await getDoc(doc(db, 'inviteCodes', formattedCode)).catch(() => null);
     if (codeSnap && codeSnap.exists()) {
       const codeData = codeSnap.data();
@@ -495,9 +523,28 @@ export const FirebaseService = {
     }
   },
 
+  // Leave Circle (cleans up memberIds via Cloud Function when deployed)
+  async leaveCircleCloud(circleId: string, userId: string) {
+    if (!circleId) return;
+    try {
+      const leaveFn = httpsCallable(functions, 'leaveCircle');
+      await leaveFn({ circleId });
+      return;
+    } catch {}
+    if (userId) {
+      await deleteDoc(doc(db, 'users', userId, 'circles', circleId)).catch(() => {});
+      await deleteDoc(doc(db, 'circles', circleId, 'members', userId)).catch(() => {});
+    }
+  },
+
   // Delete / Leave Circle
   async deleteCircle(circleId: string, userId: string) {
     if (!circleId) return;
+    try {
+      const delFn = httpsCallable(functions, 'deleteCircle');
+      await delFn({ circleId });
+      return;
+    } catch {}
     if (userId) {
       const userCircleRef = doc(db, 'users', userId, 'circles', circleId);
       await deleteDoc(userCircleRef).catch(() => {});
@@ -856,6 +903,42 @@ export const FirebaseService = {
     await deleteDoc(geoRef);
   },
 
+  // Upload User Profile Avatar to Firebase Storage (returns HTTPS URL < 500 chars; never stores base64)
+  async uploadUserAvatar(userId: string, uri: string): Promise<string> {
+    if (!uri) return '';
+    if (uri.startsWith('http://') || uri.startsWith('https://')) return uri;
+    if (uri.startsWith('data:')) {
+      throw new Error('Base64 avatars are not supported in Firestore. Please choose a photo file.');
+    }
+    const response = await fetch(uri);
+    const blob = await response.blob();
+    const filename = `avatar_${Date.now()}.jpg`;
+    const fileRef = storageRef(storage, `users/${userId}/avatar/${filename}`);
+    await uploadBytes(fileRef, blob, { contentType: blob.type || 'image/jpeg' });
+    return await getDownloadURL(fileRef);
+  },
+
+  // Upload Circle Media (Documents, Gallery, Recipes, Prescriptions) to Firebase Storage
+  async uploadCircleMedia(
+    circleId: string,
+    folder: 'documents' | 'gallery' | 'recipes' | 'prescriptions',
+    uri: string
+  ): Promise<string> {
+    if (!circleId || !uri) return uri;
+    if (uri.startsWith('http://') || uri.startsWith('https://')) return uri;
+    try {
+      const response = await fetch(uri);
+      const blob = await response.blob();
+      const filename = `${folder}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const fileRef = storageRef(storage, `circles/${circleId}/${folder}/${filename}`);
+      await uploadBytes(fileRef, blob, { contentType: blob.type || 'image/jpeg' });
+      return await getDownloadURL(fileRef);
+    } catch (e: any) {
+      console.log(`[FirebaseService] ${folder} Storage upload error:`, e?.message || e);
+      return uri;
+    }
+  },
+
   // Circle Chat & Cloud Storage
   async uploadChatImage(circleId: string, uri: string): Promise<string> {
     try {
@@ -1059,6 +1142,25 @@ export const FirebaseService = {
   async recordCloudTrip(circleId: string, trip: any) {
     if (!circleId) return;
     const tripRef = doc(collection(db, 'circles', circleId, 'trips'));
+    const rawPoints: any[] = Array.isArray(trip.routePoints) ? trip.routePoints : [];
+    const maxPts = 120;
+    const step = rawPoints.length > maxPts ? Math.ceil(rawPoints.length / maxPts) : 1;
+    const sampledPoints = rawPoints
+      .filter((_, idx) => idx % step === 0 || idx === rawPoints.length - 1)
+      .slice(0, maxPts)
+      .map((p) =>
+        stripUndefined({
+          lat: Number(p.lat),
+          lng: Number(p.lng),
+          timestamp: Number(p.timestamp || Date.now()),
+          time: p.time ? String(p.time) : '',
+          speedMph: Number(p.speedMph || 0),
+          speedKmh: Number(p.speedKmh || 0),
+          incident: p.incident,
+          incidentLabel: p.incidentLabel,
+        })
+      );
+
     const allowedTrip = stripUndefined({
       id: tripRef.id,
       circleId,
@@ -1068,12 +1170,16 @@ export const FirebaseService = {
       endTime: trip.endTime,
       durationMin: trip.durationMin,
       distanceKm: trip.distanceKm,
+      distanceMiles: trip.distanceMiles ?? Number(((trip.distanceKm || 0) * 0.621371).toFixed(2)),
       topSpeedKmh: trip.topSpeedKmh ?? Math.round((trip.topSpeedMph || 0) * 1.60934),
       avgSpeedKmh: trip.avgSpeedKmh ?? Math.round((trip.avgSpeedMph || 0) * 1.60934),
-      hardBraking: trip.hardBraking,
-      rapidAccel: trip.rapidAccel,
-      phoneUsageMin: trip.phoneUsageMin,
+      hardBraking: Number(trip.hardBraking || 0),
+      rapidAccel: Number(trip.rapidAccel || 0),
+      highSpeed: Number(trip.highSpeed || 0),
+      phoneUsageMin: Number(trip.phoneUsageMin || 0),
+      accidents: Number(trip.accidents || 0),
       safetyScore: trip.safetyScore,
+      routePoints: sampledPoints.length > 0 ? sampledPoints : undefined,
       createdAt: serverTimestamp(),
     });
     await setDoc(tripRef, allowedTrip);
@@ -1229,7 +1335,7 @@ export const FirebaseService = {
       description: hz.description ? String(hz.description).slice(0, 1000) : undefined,
       reportedBy: hz.reportedBy ? String(hz.reportedBy).slice(0, 100) : undefined,
       expiresAt: hz.expiresAt || new Date(Date.now() + 6 * 3600000).toISOString(),
-      createdAt: serverTimestamp(),
+      ...(hz.createdAt ? {} : { createdAt: serverTimestamp() }),
       updatedAt: serverTimestamp(),
     });
     await setDoc(doc(db, 'circles', circleId, 'hazards', String(hz.id)), payload, { merge: true }).catch(() => {});
@@ -1251,14 +1357,104 @@ export const FirebaseService = {
     });
   },
 
-  // Save native FCM push token on /users/{uid}
+  // Save native FCM push token on /users/{uid} (legacy) AND /users/{uid}/fcmTokens/{tokenId} (multi-device)
   async saveUserFcmToken(userId: string, fcmToken: string) {
     if (!userId || !fcmToken) return;
+    const cleanToken = fcmToken.trim().slice(0, 500);
+    if (!cleanToken) return;
+    // Safe Firestore doc ID derived from token
+    const tokenId = cleanToken.replace(/[^a-zA-Z0-9_-]/g, '').slice(-120) || 'default';
+    await Promise.all([
+      setDoc(
+        doc(db, 'users', userId),
+        { fcmToken: cleanToken, updatedAt: serverTimestamp() },
+        { merge: true }
+      ).catch(() => {}),
+      setDoc(
+        doc(db, 'users', userId, 'fcmTokens', tokenId),
+        { token: cleanToken, updatedAt: serverTimestamp() },
+        { merge: true }
+      ).catch(() => {}),
+    ]);
+  },
+
+  // Daily Activity Route Summary Sync (/circles/{circleId}/routeDays/{uid}_{YYYY-MM-DD})
+  async saveRouteDay(
+    circleId: string,
+    userId: string,
+    dateKey: string,
+    activities: any[]
+  ) {
+    if (!circleId || !userId || !dateKey || dateKey.length !== 10) return;
+    const docId = `${userId}_${dateKey}`;
+    const trimmed = activities.slice(0, 40).map((a) => {
+      const pts: any[] = Array.isArray(a.points) ? a.points : [];
+      const maxPts = 40;
+      const step = pts.length > maxPts ? Math.ceil(pts.length / maxPts) : 1;
+      const sampled = pts
+        .filter((_, idx) => idx % step === 0 || idx === pts.length - 1)
+        .slice(0, maxPts)
+        .map((p) =>
+          stripUndefined({
+            lat: Number(p.lat),
+            lng: Number(p.lng),
+            time: String(p.time || ''),
+            speed: p.speed ? String(p.speed) : undefined,
+          })
+        );
+      return stripUndefined({
+        id: String(a.id || ''),
+        mode: String(a.mode || 'walking'),
+        isOngoing: false,
+        fromLocation: String(a.fromLocation || 'Origin').slice(0, 120),
+        toLocation: String(a.toLocation || 'Destination').slice(0, 120),
+        startTime: Number(a.startTime || 0),
+        endTime: Number(a.endTime || 0),
+        timeStr: String(a.timeStr || ''),
+        durationMin: Number(a.durationMin || 0),
+        distanceMeters: Number(a.distanceMeters || 0),
+        distanceKm: Number(a.distanceKm || 0),
+        distanceMiles: Number(a.distanceMiles || 0),
+        steps: typeof a.steps === 'number' ? a.steps : undefined,
+        topSpeedMph: typeof a.topSpeedMph === 'number' ? a.topSpeedMph : undefined,
+        avgSpeedMph: typeof a.avgSpeedMph === 'number' ? a.avgSpeedMph : undefined,
+        drivingFlags: a.drivingFlags || undefined,
+        safetyScore: typeof a.safetyScore === 'number' ? a.safetyScore : undefined,
+        points: sampled,
+      });
+    });
+
     await setDoc(
-      doc(db, 'users', userId),
-      { fcmToken: fcmToken.slice(0, 500), updatedAt: serverTimestamp() },
+      doc(db, 'circles', circleId, 'routeDays', docId),
+      {
+        id: docId,
+        circleId,
+        userId,
+        dateKey,
+        activities: trimmed,
+        updatedAt: serverTimestamp(),
+      },
       { merge: true }
     ).catch(() => {});
+  },
+
+  listenUserRouteDays(circleId: string, userId: string, onUpdate: (daysMap: Record<string, any[]>) => void) {
+    if (!circleId || !userId) return () => {};
+    const q = query(collection(db, 'circles', circleId, 'routeDays'), where('userId', '==', userId), limit(30));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const map: Record<string, any[]> = {};
+        snap.forEach((d) => {
+          const data = d.data();
+          if (data?.dateKey && Array.isArray(data.activities)) {
+            map[data.dateKey] = data.activities;
+          }
+        });
+        onUpdate(map);
+      },
+      () => {}
+    );
   },
 
   // Guest Passes (/circles/{circleId}/guestPasses + public exact-token /guestPasses/{token})

@@ -132,9 +132,11 @@ export interface FamilyTaskItem {
   dueTime: string;
   dueDate?: string; // YYYY-MM-DD
   dueTimestamp?: number;
-  repeatRule?: 'none' | 'daily' | 'weekdays' | 'weekly';
+  repeatRule?: 'none' | 'daily' | 'weekdays' | 'weekly' | 'custom';
+  repeatDays?: number[]; // 0=Sun..6=Sat
   reminderEnabled?: boolean;
   notificationId?: string;
+  notificationIds?: string[];
   done: boolean;
   priority: 'normal' | 'urgent';
   rewardType?: 'none' | 'allowance' | 'screen_time';

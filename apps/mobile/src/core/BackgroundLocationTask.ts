@@ -92,6 +92,9 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) =>
     const lng = loc.coords.longitude;
     const ts = loc.timestamp || Date.now();
     const accuracy = loc.coords.accuracy ?? 15;
+    if (!Number.isFinite(accuracy) || accuracy > 65) {
+      continue;
+    }
     const rawSpeed = Number(loc.coords.speed);
     const speedMps = computeEffectiveSpeedMps(
       rawSpeed,
@@ -105,9 +108,11 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) =>
     );
     const heading = Math.max(0, Number(loc.coords.heading) || 0);
     const motionState =
-      speedMps >= 3.3
+      speedMps > 65
+        ? MotionState.FLYING
+        : speedMps >= 4.8
         ? MotionState.DRIVING
-        : speedMps >= 0.8
+        : speedMps >= 0.6
         ? MotionState.WALKING
         : MotionState.STATIONARY;
 

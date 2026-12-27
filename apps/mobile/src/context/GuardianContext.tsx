@@ -94,7 +94,9 @@ export interface LiveDrivingTrip {
   speedReadings: number[];
   rapidAccelEvents: number;
   hardBrakingEvents: number;
+  highSpeedEvents?: number;
   phoneUsageEvents: number;
+  accidentEvents?: number;
 }
 
 export interface ConnectedDeviceItem {

@@ -31,7 +31,7 @@ import { EmergencyAudioModal } from './EmergencyAudioModal';
 import { DrivingRouteMapModal } from './DrivingRouteMapModal';
 import { DrivingReportModal } from './DrivingReportModal';
 import { TimelineHistoryModal } from './TimelineHistoryModal';
-import { TravelTrackingService, ActivityLogRecord } from '../../core/TravelTrackingService';
+import { TravelTrackingService, ActivityLogRecord, getLocalDayRange } from '../../core/TravelTrackingService';
 import { FamilyHubService, KidAppControlProfile } from '../../core/FamilyHubService';
 import { AppControlModal } from './hub/AppControlAndTasksModals';
 
@@ -53,6 +53,7 @@ interface MemberEventSegment {
     rapidAccel: number;
     highSpeed: number;
     phoneUsage: number;
+    accidents?: number;
   };
   points: TravelPoint[];
 }
@@ -244,8 +245,9 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   const [isDrivingRouteModalOpen, setIsDrivingRouteModalOpen] = useState<boolean>(false);
   const [isDrivingReportModalOpen, setIsDrivingReportModalOpen] = useState<boolean>(false);
 
-  // Live Database Trips & Timeline Events
+  // Live Database Trips, RouteDays & Timeline Events
   const [dbTrips, setDbTrips] = useState<any[]>([]);
+  const [dbRouteDays, setDbRouteDays] = useState<Record<string, any[]>>({});
   const [cloudTimeline, setCloudTimeline] = useState<CloudTimelineEvent[]>([]);
 
   const [activityTick, setActivityTick] = useState(0);
@@ -289,8 +291,15 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
       : avatarBg;
 
   const dayActivityLogs = useMemo(() => {
-    return TravelTrackingService.getInstance().getDayActivityLogs(displayName, selectedDayIndex, member.name);
-  }, [displayName, selectedDayIndex, member.name, activityTick]);
+    const localLogs = TravelTrackingService.getInstance().getDayActivityLogs(displayName, selectedDayIndex, member.name);
+    if (localLogs.length > 0) return localLogs;
+    const { dateKey } = getLocalDayRange(selectedDayIndex);
+    const cloudLogs = dbRouteDays[dateKey];
+    if (Array.isArray(cloudLogs) && cloudLogs.length > 0) {
+      return cloudLogs as ActivityLogRecord[];
+    }
+    return localLogs;
+  }, [displayName, selectedDayIndex, member.name, activityTick, dbRouteDays]);
 
   const eventSegments: MemberEventSegment[] = useMemo(() => {
     const localSegments: MemberEventSegment[] = dayActivityLogs.map((log) => ({
@@ -311,10 +320,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
     }));
 
     // Merge real Firestore driving trips for the selected day (works for other Nest members too!)
-    const dayDate = new Date();
-    dayDate.setDate(dayDate.getDate() - selectedDayIndex);
-    const dayStart = new Date(dayDate.getFullYear(), dayDate.getMonth(), dayDate.getDate(), 0, 0, 0).getTime();
-    const dayEnd = dayStart + 24 * 3600000;
+    const { dayStart, dayEnd } = getLocalDayRange(selectedDayIndex);
 
     const tripSegments: MemberEventSegment[] = dbTrips
       .filter((t) => {
@@ -330,13 +336,14 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
         color: avatarBg,
         durationMin: Number(t.durationMin || 0),
         distanceKm: Number(t.distanceKm || 0),
-        topSpeedMph: t.topSpeedKmh ? Math.round(t.topSpeedKmh * 0.621371) : (t.topSpeedMph || 0),
-        avgSpeedMph: t.avgSpeedKmh ? Math.round(t.avgSpeedKmh * 0.621371) : (t.avgSpeedMph || 0),
+        topSpeedMph: t.topSpeedKmh ? Math.round(t.topSpeedKmh * 0.621371) : Number(t.topSpeedMph || 0),
+        avgSpeedMph: t.avgSpeedKmh ? Math.round(t.avgSpeedKmh * 0.621371) : Number(t.avgSpeedMph || 0),
         drivingFlags: {
           hardBraking: Number(t.hardBraking || 0),
           rapidAccel: Number(t.rapidAccel || 0),
-          highSpeed: 0,
+          highSpeed: Number(t.highSpeed || 0),
           phoneUsage: Number(t.phoneUsageMin || 0),
+          accidents: Number(t.accidents || 0),
         },
         points: Array.isArray(t.routePoints) ? t.routePoints : [],
       }));
@@ -369,84 +376,121 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
       setCloudTimeline(events || []);
     });
 
+    // 4. Real-time Firebase routeDays listener (15/30-day activity routes for other members!)
+    const unsubRouteDays = FirebaseService.listenUserRouteDays(targetCircleId, member.user_id, (daysMap) => {
+      setDbRouteDays(daysMap || {});
+    });
+
     return () => {
       unsubTrips();
       unsubTimeline();
+      unsubRouteDays();
     };
   }, [visible, member?.user_id, member?.circle_id, circleId]);
 
-  // Driving Summary Telemetry Data (synced with consolidated driving activity logs + active trip)
+  // Driving Summary Telemetry Data (STRICTLY real data for the selected day + live active trip)
   const dayDrivingLogs = useMemo(
-    () => dayActivityLogs.filter((l) => l.mode === 'driving'),
-    [dayActivityLogs]
+    () => eventSegments.filter((l) => l.mode === 'driving'),
+    [eventSegments]
   );
   const aggregatedDrive = useMemo(() => {
     if (dayDrivingLogs.length === 0) return null;
-    const totalDistKm = dayDrivingLogs.reduce((acc, d) => acc + d.distanceKm, 0);
-    const totalMin = dayDrivingLogs.reduce((acc, d) => acc + d.durationMin, 0);
+    const totalDistKm = dayDrivingLogs.reduce((acc, d) => acc + (d.distanceKm || 0), 0);
+    const totalMin = dayDrivingLogs.reduce((acc, d) => acc + (d.durationMin || 0), 0);
     const maxMph = Math.max(...dayDrivingLogs.map((d) => d.topSpeedMph || 0));
-    const avgMph = Math.round(
-      dayDrivingLogs.reduce((acc, d) => acc + (d.avgSpeedMph || 0), 0) / dayDrivingLogs.length
-    );
+    const avgList = dayDrivingLogs.filter((d) => (d.avgSpeedMph || 0) > 0);
+    const avgMph =
+      avgList.length > 0
+        ? Math.round(avgList.reduce((acc, d) => acc + (d.avgSpeedMph || 0), 0) / avgList.length)
+        : 0;
     const hardBraking = dayDrivingLogs.reduce((acc, d) => acc + (d.drivingFlags?.hardBraking || 0), 0);
     const rapidAccel = dayDrivingLogs.reduce((acc, d) => acc + (d.drivingFlags?.rapidAccel || 0), 0);
+    const highSpeed = dayDrivingLogs.reduce((acc, d) => acc + (d.drivingFlags?.highSpeed || 0), 0);
     const phoneUsage = dayDrivingLogs.reduce((acc, d) => acc + (d.drivingFlags?.phoneUsage || 0), 0);
-    return { totalDistKm, totalMin, maxMph, avgMph, hardBraking, rapidAccel, phoneUsage };
+    const accidents = dayDrivingLogs.reduce((acc, d) => acc + (d.drivingFlags?.accidents || 0), 0);
+    const score = Math.max(
+      0,
+      Math.min(100, 100 - hardBraking * 6 - rapidAccel * 4 - highSpeed * 7 - phoneUsage * 3 - accidents * 25)
+    );
+    return { totalDistKm, totalMin, maxMph, avgMph, hardBraking, rapidAccel, highSpeed, phoneUsage, accidents, score };
   }, [dayDrivingLogs]);
 
-  const isMeDriving = isMe && activeTrip && activeTrip.isActive;
-  const userTripToDisplay = isMe ? (latestTrip || (dbTrips.length > 0 ? dbTrips[0] : null)) : (dbTrips.length > 0 ? dbTrips[0] : null);
+  const isMeDriving = isMe && selectedDayIndex === 0 && activeTrip && activeTrip.isActive;
+  const userTripToDisplay = isMe
+    ? (latestTrip || (dbTrips.length > 0 ? dbTrips[0] : null))
+    : (dbTrips.length > 0 ? dbTrips[0] : null);
+  const hasDayDrives = Boolean(isMeDriving || aggregatedDrive);
+
+  const liveSafetyScore = isMeDriving
+    ? Math.max(
+        0,
+        Math.min(
+          100,
+          100 -
+            (activeTrip!.hardBrakingEvents || 0) * 6 -
+            (activeTrip!.rapidAccelEvents || 0) * 4 -
+            (activeTrip!.highSpeedEvents || 0) * 7 -
+            (activeTrip!.phoneUsageEvents || 0) * 3 -
+            (activeTrip!.accidentEvents || 0) * 25
+        )
+      )
+    : aggregatedDrive
+    ? aggregatedDrive.score
+    : null;
 
   const drivingSummary = {
     tripRange: isMeDriving
       ? 'Current Drive · Live Telematics'
-      : isDriving
-      ? 'Current Trip · Moving now'
-      : dayDrivingLogs.length > 0
+      : aggregatedDrive
       ? `${selectedDayBundle?.dateLabel || 'Today'} · ${dayDrivingLogs.length} drive${dayDrivingLogs.length > 1 ? 's' : ''}`
-      : userTripToDisplay
-      ? `Recorded Trip · ${new Date(userTripToDisplay.createdAt || userTripToDisplay.startTime || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-      : 'Today · No driving trips recorded',
+      : `${selectedDayBundle?.dateLabel || 'Today'} · No drives recorded`,
     phoneUsage: isMeDriving
-      ? activeTrip!.phoneUsageEvents
-      : aggregatedDrive?.phoneUsage ?? userTripToDisplay?.phoneUsageMin ?? 0,
+      ? activeTrip!.phoneUsageEvents || 0
+      : aggregatedDrive?.phoneUsage ?? 0,
     hardBraking: isMeDriving
-      ? activeTrip!.hardBrakingEvents
-      : aggregatedDrive?.hardBraking ?? userTripToDisplay?.hardBraking ?? 0,
+      ? activeTrip!.hardBrakingEvents || 0
+      : aggregatedDrive?.hardBraking ?? 0,
     rapidAccel: isMeDriving
-      ? activeTrip!.rapidAccelEvents
-      : aggregatedDrive?.rapidAccel ?? userTripToDisplay?.rapidAccel ?? 0,
+      ? activeTrip!.rapidAccelEvents || 0
+      : aggregatedDrive?.rapidAccel ?? 0,
+    highSpeed: isMeDriving
+      ? activeTrip!.highSpeedEvents || 0
+      : aggregatedDrive?.highSpeed ?? 0,
+    accidents: isMeDriving
+      ? activeTrip!.accidentEvents || 0
+      : aggregatedDrive?.accidents ?? 0,
     totalDistance: isMeDriving
       ? `${((activeTrip!.distanceMeters || 0) / 1609.34).toFixed(1)} mi`
       : aggregatedDrive
       ? `${(aggregatedDrive.totalDistKm * 0.621371).toFixed(1)} mi`
-      : userTripToDisplay
-      ? `${((userTripToDisplay.distanceKm || 4) * 0.621371).toFixed(1)} mi`
       : '0.0 mi',
     totalTime: isMeDriving
       ? `${Math.max(1, Math.round((Date.now() - activeTrip!.startTime) / 60000))} min`
       : aggregatedDrive
       ? `${aggregatedDrive.totalMin} min`
-      : userTripToDisplay
-      ? `${userTripToDisplay.durationMin || 8} min`
       : '0 min',
     maxSpeed: isMeDriving
       ? `${Math.round(activeTrip!.topSpeedMps * 2.23694)} mph`
       : aggregatedDrive
       ? `${aggregatedDrive.maxMph} mph`
-      : userTripToDisplay
-      ? `${userTripToDisplay.topSpeedMph || 26} mph`
       : '0 mph',
     avgSpeed: isMeDriving
-      ? `${Math.round((activeTrip!.speedReadings.length > 0 ? (activeTrip!.speedReadings.reduce((a, b) => a + b, 0) / activeTrip!.speedReadings.length) : activeTrip!.topSpeedMps * 0.6) * 2.23694)} mph`
+      ? `${Math.round(
+          (activeTrip!.speedReadings.length > 0
+            ? activeTrip!.speedReadings.reduce((a, b) => a + b, 0) / activeTrip!.speedReadings.length
+            : activeTrip!.lastSpeedMps) * 2.23694
+        )} mph`
       : aggregatedDrive
       ? `${aggregatedDrive.avgMph} mph`
-      : userTripToDisplay
-      ? `${userTripToDisplay.avgSpeedMph || 18} mph`
       : '0 mph',
-    safetyScore: isMeDriving
-      ? Math.max(60, 100 - (activeTrip!.rapidAccelEvents * 5) - (activeTrip!.hardBrakingEvents * 8))
-      : userTripToDisplay?.safetyScore ?? 96,
+    safetyScore: liveSafetyScore,
+    badgeLabel: !hasDayDrives
+      ? 'No Drives'
+      : (liveSafetyScore ?? 0) >= 90
+      ? 'Safe Driver'
+      : (liveSafetyScore ?? 0) >= 75
+      ? 'Moderate'
+      : 'Caution',
   };
 
   // Draggable Animated Sheet Height
@@ -1115,7 +1159,10 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                     )}
                     {ongoingActivity.mode === 'driving' && (
                       <Text style={styles.metricChip}>
-                        🚩 {(ongoingActivity.drivingFlags?.hardBraking || 0) + (ongoingActivity.drivingFlags?.rapidAccel || 0)} flags
+                        🚩 {(ongoingActivity.drivingFlags?.hardBraking || 0) +
+                          (ongoingActivity.drivingFlags?.rapidAccel || 0) +
+                          (ongoingActivity.drivingFlags?.highSpeed || 0) +
+                          (ongoingActivity.drivingFlags?.accidents || 0)} flags
                       </Text>
                     )}
                   </View>
@@ -1147,7 +1194,8 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                 const flagTotal =
                   (seg.drivingFlags?.hardBraking || 0) +
                   (seg.drivingFlags?.rapidAccel || 0) +
-                  (seg.drivingFlags?.highSpeed || 0);
+                  (seg.drivingFlags?.highSpeed || 0) +
+                  (seg.drivingFlags?.accidents || 0);
 
                 return (
                   <View key={seg.id} style={styles.eventRouteCard}>
@@ -1268,8 +1316,11 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                   <Text style={styles.drivingSummarySub}>{drivingSummary.tripRange}</Text>
                 </View>
 
-                <View style={styles.drivingSafetyScorePill}>
-                  <Text style={styles.drivingSafetyScoreText}>Safe Driver</Text>
+                <View style={[styles.drivingSafetyScorePill, !hasDayDrives && { backgroundColor: '#F1F5F9' }]}>
+                  <Text style={[styles.drivingSafetyScoreText, !hasDayDrives && { color: '#64748B' }]}>
+                    {drivingSummary.badgeLabel}
+                    {drivingSummary.safetyScore !== null ? ` · ${drivingSummary.safetyScore}` : ''}
+                  </Text>
                 </View>
               </View>
 
@@ -1303,7 +1354,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.eventLabel}>Hard Braking</Text>
-                    <Text style={styles.eventSub}>Decel &gt; 8.5 mph/s</Text>
+                    <Text style={styles.eventSub}>Sudden stop events</Text>
                   </View>
                   <View style={styles.eventCountBadge}>
                     <Text style={styles.eventCountText}>{drivingSummary.hardBraking}</Text>
@@ -1319,11 +1370,48 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.eventLabel}>Rapid Accel</Text>
-                    <Text style={styles.eventSub}>Accel &gt; 8.5 mph/s</Text>
+                    <Text style={styles.eventSub}>Sharp speedup events</Text>
                   </View>
                   <View style={[styles.eventCountBadge, drivingSummary.rapidAccel > 0 && styles.eventCountBadgeAlert]}>
                     <Text style={[styles.eventCountText, drivingSummary.rapidAccel > 0 && styles.eventCountTextAlert]}>
                       {drivingSummary.rapidAccel}
+                    </Text>
+                  </View>
+                </View>
+                {/* 4. High Speed */}
+                <View style={styles.drivingEventItem}>
+                  <View style={[styles.eventIconWrap, { backgroundColor: '#F3E8FF' }]}>
+                    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                      <Path d="M12 14l4-4" />
+                      <Path d="M3.34 19a10 10 0 1 1 17.32 0" />
+                    </Svg>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventLabel}>High Speed</Text>
+                    <Text style={styles.eventSub}>≥ 60 mph events</Text>
+                  </View>
+                  <View style={[styles.eventCountBadge, drivingSummary.highSpeed > 0 && styles.eventCountBadgeAlert]}>
+                    <Text style={[styles.eventCountText, drivingSummary.highSpeed > 0 && styles.eventCountTextAlert]}>
+                      {drivingSummary.highSpeed}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* 5. Accidents / Impact Guard */}
+                <View style={styles.drivingEventItem}>
+                  <View style={[styles.eventIconWrap, { backgroundColor: '#FEE2E2' }]}>
+                    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                      <Path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                      <Path d="M12 9v4M12 17h.01" />
+                    </Svg>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventLabel}>Impact / Crash</Text>
+                    <Text style={styles.eventSub}>Accident alerts</Text>
+                  </View>
+                  <View style={[styles.eventCountBadge, drivingSummary.accidents > 0 && styles.eventCountBadgeAlert]}>
+                    <Text style={[styles.eventCountText, drivingSummary.accidents > 0 && styles.eventCountTextAlert]}>
+                      {drivingSummary.accidents}
                     </Text>
                   </View>
                 </View>

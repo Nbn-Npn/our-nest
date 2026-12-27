@@ -18,6 +18,7 @@ import {
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useGuardian } from '../../context/GuardianContext';
+import { FirebaseService } from '../../core/firebase';
 import { useAppDialog } from '../components/AppDialog';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 
@@ -70,6 +71,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onReplayOnboarding,
 }) => {
   const {
+    deviceId,
     userProfile,
     updateUserProfile,
     settings,
@@ -146,13 +148,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           allowsEditing: true,
           aspect: [1, 1],
           quality: 0.7,
-          base64: true,
         });
         if (!result.canceled && result.assets && result.assets.length > 0) {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          const asset = result.assets[0];
-          const imgUri = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
-          setEditAvatarUrl(imgUri);
+          setEditAvatarUrl(result.assets[0].uri);
           return;
         }
       }
@@ -191,13 +190,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           allowsEditing: true,
           aspect: [1, 1],
           quality: 0.7,
-          base64: true,
         });
         if (!result.canceled && result.assets && result.assets.length > 0) {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          const asset = result.assets[0];
-          const imgUri = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
-          setEditAvatarUrl(imgUri);
+          setEditAvatarUrl(result.assets[0].uri);
           return;
         }
       }
@@ -229,13 +225,27 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       return;
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    let finalAvatarUrl: string | undefined = editAvatarUrl || undefined;
+    if (
+      finalAvatarUrl &&
+      !finalAvatarUrl.startsWith('http://') &&
+      !finalAvatarUrl.startsWith('https://')
+    ) {
+      try {
+        finalAvatarUrl = await FirebaseService.uploadUserAvatar(deviceId, finalAvatarUrl);
+      } catch (err: any) {
+        finalAvatarUrl = userProfile.avatar_url && userProfile.avatar_url.startsWith('http')
+          ? userProfile.avatar_url
+          : undefined;
+      }
+    }
     await updateUserProfile({
       name: editName.trim(),
       phone: editPhone.trim(),
       email: editEmail.trim(),
       role: editRole,
       avatarColor: editColor,
-      avatar_url: editAvatarUrl || undefined,
+      avatar_url: finalAvatarUrl,
       initial: editName.trim().charAt(0).toUpperCase(),
     });
     setIsEditModalOpen(false);

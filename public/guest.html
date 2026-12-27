@@ -47,7 +47,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
-    import { getFirestore, doc, getDoc } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+    import { getFirestore, doc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
 
     const app = initializeApp({
       apiKey: "AIzaSyDyZsLy3EtNSH4m8C0tqjPNkMWITW_d1WY",
@@ -56,71 +56,81 @@
     });
     const db = getFirestore(app);
 
-    let map, marker;
+    let map, marker, unsubscribePass = null;
     const statusPill = document.getElementById("statusPill");
     const resultCard = document.getElementById("resultCard");
     const titleEl = document.getElementById("title");
     const metaEl = document.getElementById("meta");
     const tokenInput = document.getElementById("tokenInput");
 
-    async function loadToken(raw) {
+    function loadToken(raw) {
       const token = (raw || "").trim().toUpperCase();
       if (!token) return;
-      statusPill.textContent = "Loading...";
-      try {
-        const snap = await getDoc(doc(db, "guestPasses", token));
-        if (!snap.exists() || snap.data().isRevoked === true) {
-          statusPill.textContent = "Unavailable";
-          resultCard.style.display = "block";
-          titleEl.textContent = "Guest Pass Not Found or Revoked";
-          metaEl.textContent = "Ask your family member to generate a new Guest Pass link.";
-          document.getElementById("map").style.display = "none";
-          return;
-        }
-        const d = snap.data();
-        const rawExp = d.expiresAt;
-        const exp = rawExp && typeof rawExp.toMillis === "function"
-          ? rawExp.toMillis()
-          : rawExp
-          ? new Date(rawExp).getTime()
-          : 0;
-        if (exp && exp < Date.now()) {
-          statusPill.textContent = "Expired";
-          resultCard.style.display = "block";
-          titleEl.textContent = "This Guest Pass Has Expired";
-          metaEl.textContent = `Expired at ${new Date(exp).toLocaleString()}.`;
-          document.getElementById("map").style.display = "none";
-          return;
-        }
-        statusPill.textContent = "Live";
-        resultCard.style.display = "block";
-        document.getElementById("map").style.display = "block";
-        titleEl.textContent = `${d.memberName || d.createdByName || "Family Member"} · Shared with ${d.guestName || "Guest"}`;
-        metaEl.textContent = `Scope: ${d.scope || "LIVE_LOCATION"} · Expires: ${exp ? new Date(exp).toLocaleString() : "Active"}`;
-
-        const lat = Number(d.latitude);
-        const lng = Number(d.longitude);
-        if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
-          if (!map) {
-            map = L.map("map").setView([lat, lng], 15);
-            L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap" }).addTo(map);
-            marker = L.marker([lat, lng]).addTo(map).bindPopup(d.memberName || "Shared location").openPopup();
-          } else {
-            map.setView([lat, lng], 15);
-            marker.setLatLng([lat, lng]);
-          }
-          setTimeout(() => map.invalidateSize(), 100);
-        } else {
-          metaEl.textContent += " · Waiting for first GPS fix.";
-          document.getElementById("map").style.display = "none";
-        }
-      } catch (e) {
-        statusPill.textContent = "Error";
-        resultCard.style.display = "block";
-        titleEl.textContent = "Could Not Load Guest Pass";
-        metaEl.textContent = e?.message || "Please try again.";
-        document.getElementById("map").style.display = "none";
+      if (unsubscribePass) {
+        unsubscribePass();
+        unsubscribePass = null;
       }
+      statusPill.textContent = "Connecting...";
+      unsubscribePass = onSnapshot(
+        doc(db, "guestPasses", token),
+        (snap) => {
+          if (!snap.exists() || snap.data().isRevoked === true) {
+            statusPill.textContent = "Unavailable";
+            resultCard.style.display = "block";
+            titleEl.textContent = "Guest Pass Not Found or Revoked";
+            metaEl.textContent = "Ask your family member to generate a new Guest Pass link.";
+            document.getElementById("map").style.display = "none";
+            return;
+          }
+          const d = snap.data();
+          const rawExp = d.expiresAt;
+          const exp = rawExp && typeof rawExp.toMillis === "function"
+            ? rawExp.toMillis()
+            : rawExp
+            ? new Date(rawExp).getTime()
+            : 0;
+          if (exp && exp < Date.now()) {
+            statusPill.textContent = "Expired";
+            resultCard.style.display = "block";
+            titleEl.textContent = "This Guest Pass Has Expired";
+            metaEl.textContent = `Expired at ${new Date(exp).toLocaleString()}.`;
+            document.getElementById("map").style.display = "none";
+            return;
+          }
+          statusPill.textContent = "Live";
+          resultCard.style.display = "block";
+          document.getElementById("map").style.display = "block";
+          titleEl.textContent = `${d.memberName || d.createdByName || "Family Member"} · Shared with ${d.guestName || "Guest"}`;
+          const upd = d.updatedAt && typeof d.updatedAt.toDate === "function"
+            ? ` · Updated ${d.updatedAt.toDate().toLocaleTimeString()}`
+            : "";
+          metaEl.textContent = `Scope: ${d.scope || "LIVE_LOCATION"} · Expires: ${exp ? new Date(exp).toLocaleString() : "Active"}${upd}`;
+
+          const lat = Number(d.latitude);
+          const lng = Number(d.longitude);
+          if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+            if (!map) {
+              map = L.map("map").setView([lat, lng], 15);
+              L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap" }).addTo(map);
+              marker = L.marker([lat, lng]).addTo(map).bindPopup(d.memberName || "Shared location").openPopup();
+            } else {
+              map.panTo([lat, lng], { animate: true });
+              marker.setLatLng([lat, lng]);
+            }
+            setTimeout(() => map.invalidateSize(), 100);
+          } else {
+            metaEl.textContent += " · Waiting for first GPS fix.";
+            document.getElementById("map").style.display = "none";
+          }
+        },
+        (e) => {
+          statusPill.textContent = "Error";
+          resultCard.style.display = "block";
+          titleEl.textContent = "Could Not Load Guest Pass";
+          metaEl.textContent = e?.message || "Please try again.";
+          document.getElementById("map").style.display = "none";
+        }
+      );
     }
 
     document.getElementById("loadBtn").addEventListener("click", () => loadToken(tokenInput.value));

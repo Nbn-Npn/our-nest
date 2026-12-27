@@ -13,7 +13,7 @@ import {
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { CircleMember } from '../../types';
-import { TravelTrackingService, DayTimelineBundle } from '../../core/TravelTrackingService';
+import { TravelTrackingService, DayTimelineBundle, getLocalDayRange } from '../../core/TravelTrackingService';
 import { RoutePlaybackModal } from './RoutePlaybackModal';
 import { MiniRouteMapPreview } from '../components/MiniRouteMapPreview';
 import { TravelPoint } from '../../data/travelHistory';
@@ -74,6 +74,30 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
     });
     if (collected.length >= 2) return collected;
 
+    // Also pull completed driving trips for ANY selected day (0 .. 14/29)
+    if (isMe) {
+      const { dayStart, dayEnd } = getLocalDayRange(selectedDayIndex);
+      const dayTrips = svc
+        .getAllTrips()
+        .filter((t) => {
+          const ts = new Date(t.createdAt || t.startTime || 0).getTime();
+          return ts >= dayStart && ts < dayEnd && Array.isArray(t.routePoints) && t.routePoints.length >= 2;
+        })
+        .reverse();
+      const tripPts: TravelPoint[] = [];
+      dayTrips.forEach((t) => {
+        t.routePoints.forEach((p) => {
+          tripPts.push({
+            lat: p.lat,
+            lng: p.lng,
+            time: p.time || '',
+            speed: `${p.speedMph} mph`,
+          });
+        });
+      });
+      if (tripPts.length >= 2) return tripPts;
+    }
+
     if (isMe && selectedDayIndex === 0) {
       const ongoing = svc.getOngoingActivity();
       if (ongoing && Array.isArray(ongoing.points) && ongoing.points.length >= 2) {
@@ -98,9 +122,9 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
   }, [displayName, selectedDayIndex, member?.name, isMe, visible]);
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
         {/* Header */}
         <View style={styles.header}>
@@ -173,6 +197,7 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
         {/* Main Content */}
         <ScrollView
           style={{ flex: 1 }}
+          nestedScrollEnabled={true}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
@@ -312,7 +337,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
   },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
+    paddingTop: Platform.OS === 'ios' ? 52 : 14,
     paddingHorizontal: 20,
     paddingBottom: 14,
     flexDirection: 'row',
