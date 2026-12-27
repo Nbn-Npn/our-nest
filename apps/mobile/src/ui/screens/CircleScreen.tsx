@@ -43,6 +43,7 @@ import {
   IceMedicalCardModal,
 } from './hub/StandoutSafetyModals';
 import { AiAssistantModal, WeatherRadarModal } from './hub/AiAndWeatherModals';
+import { FunGamesModal } from './hub/FunGamesModal';
 
 export interface ConnectedDevice {
   id: string;
@@ -153,6 +154,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     | 'iceCards'
     | 'aiAssistant'
     | 'weatherRadar'
+    | 'funGames'
   >(null);
 
   useEffect(() => {
@@ -832,6 +834,22 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                 </Svg>
               ),
             },
+            {
+              key: 'funGames',
+              title: 'Fun & Games',
+              subtitle: 'Party & multiplayer · Coming soon',
+              iconBg: '#FCE7F3',
+              stroke: '#DB2777',
+              onPress: () => setActiveHubTool('funGames'),
+              icon: (
+                <Svg width={26} height={26} viewBox="0 0 24 24" fill="none" stroke="#DB2777" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Rect x="2" y="6" width="20" height="12" rx="4" />
+                  <Path d="M6 12h4M8 10v4" />
+                  <Circle cx="15" cy="11" r="1" fill="#DB2777" />
+                  <Circle cx="18" cy="13" r="1" fill="#DB2777" />
+                </Svg>
+              ),
+            },
           ].map((tile) => (
             <TouchableOpacity
               key={tile.key}
@@ -1493,6 +1511,12 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         liveWeather={liveWeather}
         hubData={hubData}
         activeGuardCount={safetyTimers.filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED').length}
+        onClose={() => setActiveHubTool(null)}
+      />
+      <FunGamesModal
+        visible={activeHubTool === 'funGames'}
+        circleName={circleName || 'OUR NEST'}
+        memberCount={members.length + 1}
         onClose={() => setActiveHubTool(null)}
       />
 
