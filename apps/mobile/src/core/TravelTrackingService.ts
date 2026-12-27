@@ -131,6 +131,9 @@ type ModeFamily = 'foot' | 'vehicle' | 'air';
 interface ActiveActivitySessionState {
   id: string;
   startTime: number;
+  startLat: number;
+  startLng: number;
+  maxRadiusMeters: number;
   lastSignificantMoveTime: number;
   lastLat: number;
   lastLng: number;
@@ -281,14 +284,19 @@ export class TravelTrackingService {
   private isSyncingQueue = false;
   private hasSentHomeEtaAlert: boolean = false;
   private homeLocation: { lat: number; lng: number } = { lat: 28.1882, lng: 84.0621 };
+  private homeRadiusMeters: number = 90;
+  private departureStreak: number = 0;
   private drivingAlertsEnabled: boolean = true;
   private lastKnownUserContext: { circleId: string; userId: string; userName: string } | null = null;
   private loadPromise: Promise<void>;
   private sessionPersistTimer: any = null;
 
-  public setHomeLocation(lat: number, lng: number) {
+  public setHomeLocation(lat: number, lng: number, radiusMeters: number = 90) {
     if (Number.isFinite(lat) && Number.isFinite(lng)) {
       this.homeLocation = { lat, lng };
+      if (Number.isFinite(radiusMeters) && radiusMeters > 20) {
+        this.homeRadiusMeters = Math.max(50, Math.min(300, radiusMeters));
+      }
     }
   }
 
@@ -535,7 +543,10 @@ export class TravelTrackingService {
     const durationMin = Math.max(1, Math.round((effectiveEnd - sess.startTime) / 60000));
     const distKm = Number((sess.distanceMeters / 1000).toFixed(2));
     const distMiles = Number((sess.distanceMeters / 1609.34).toFixed(2));
-    const minDistMeters = dominantMode === 'driving' || dominantMode === 'metro' || dominantMode === 'flying' ? 120 : 60;
+    // Strict travel-only gate: reject indoor house wandering / GPS drift
+    const minDistMeters = dominantMode === 'driving' || dominantMode === 'metro' || dominantMode === 'flying' ? 300 : 150;
+    const maxRadius = sess.maxRadiusMeters || 0;
+    const leftPremises = maxRadius >= 100;
 
     const isValidDuration = dominantMode === 'flying' || durationMin <= MAX_NON_FLYING_DURATION_MIN;
     const avgMps =
@@ -546,7 +557,7 @@ export class TravelTrackingService {
     const avgMph = Math.round(avgMps * 2.23694);
     const isValidSpeed = dominantMode === 'flying' || topMph * 1.60934 <= MAX_NON_FLYING_SPEED_KMH;
 
-    if (sess.distanceMeters >= minDistMeters && isValidDuration && isValidSpeed) {
+    if (sess.distanceMeters >= minDistMeters && leftPremises && isValidDuration && isValidSpeed) {
       const steps =
         dominantMode === 'walking'
           ? Math.round(distKm * 1300)
@@ -1338,12 +1349,13 @@ export class TravelTrackingService {
     mode: ActivityMode,
     initialDistMeters: number
   ): ActiveActivitySessionState {
-    const startLat = this.anchorPoint?.lat ?? lat;
-    const startLng = this.anchorPoint?.lng ?? lng;
-    const startTime = this.anchorPoint && now - this.anchorPoint.time <= STALE_SESSION_GAP_MS ? this.anchorPoint.time : now;
+    // ALWAYS use current departure timestamp (never stale anchorPoint.time from hours ago!)
     return {
       id: `act-${now}`,
-      startTime,
+      startTime: now,
+      startLat: lat,
+      startLng: lng,
+      maxRadiusMeters: Math.max(0, initialDistMeters),
       lastSignificantMoveTime: now,
       lastLat: lat,
       lastLng: lng,
@@ -1362,7 +1374,6 @@ export class TravelTrackingService {
       phoneUsage: 0,
       accidents: 0,
       points: [
-        { lat: startLat, lng: startLng, time: formatTime(startTime), speed: '0 mph' },
         { lat, lng, time: timeStr, speed: `${speedMph} mph` },
       ],
     };
@@ -1381,6 +1392,7 @@ export class TravelTrackingService {
   ) {
     if (!this.anchorPoint) {
       this.anchorPoint = { lat, lng, time: now, label: 'Origin Premises' };
+      this.departureStreak = 0;
       this.persistSessionsDebounced(false);
       return;
     }
@@ -1393,12 +1405,30 @@ export class TravelTrackingService {
         lng
       );
 
-      // Ignore indoor GPS jitter/drift within 55m unless clearly moving
-      if (distFromAnchor < 55 && speedMps < 1.3) {
+      const anchorDistFromHome = getHaversineDistanceMeters(
+        this.anchorPoint.lat,
+        this.anchorPoint.lng,
+        this.homeLocation.lat,
+        this.homeLocation.lng
+      );
+      const isAtHome = anchorDistFromHome <= this.homeRadiusMeters + 30;
+      const requiredDepartureDist = isAtHome ? Math.max(120, this.homeRadiusMeters + 30) : 120;
+
+      // Ignore indoor house movement & GPS drift strictly!
+      if (distFromAnchor < requiredDepartureDist) {
+        this.departureStreak = 0;
         return;
       }
 
-      // Guard against stale anchor jump injecting huge distance into new activity
+      // Require confirmed sustained departure (3 consecutive moving fixes OR speed >= 2.2 m/s across 2 fixes)
+      this.departureStreak += 1;
+      const confirmedDeparture =
+        this.departureStreak >= 3 || (speedMps >= 2.2 && this.departureStreak >= 2);
+      if (!confirmedDeparture) {
+        return;
+      }
+      this.departureStreak = 0;
+
       const safeInitDist = distFromAnchor <= 400 ? distFromAnchor : 0;
       if (distFromAnchor > 400) {
         this.anchorPoint = { lat, lng, time: now, label: 'Origin Premises' };
@@ -1420,6 +1450,15 @@ export class TravelTrackingService {
     }
 
     const sess = this.activeActivitySession;
+    const radiusFromStart = getHaversineDistanceMeters(
+      sess.startLat ?? sess.lastLat,
+      sess.startLng ?? sess.lastLng,
+      lat,
+      lng
+    );
+    if (radiusFromStart > (sess.maxRadiusMeters || 0)) {
+      sess.maxRadiusMeters = radiusFromStart;
+    }
     const stepDist = getHaversineDistanceMeters(sess.lastLat, sess.lastLng, lat, lng);
     const moveThreshold = sess.currentFamily === 'vehicle' ? 35 : 25;
     const isMoving = stepDist >= 12 || speedMps >= (sess.currentFamily === 'vehicle' ? 1.2 : 0.45);

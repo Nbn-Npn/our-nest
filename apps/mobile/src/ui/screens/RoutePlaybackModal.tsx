@@ -102,14 +102,14 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
     };
   }, [avatarUrl]);
 
-  const route: TravelRoute = getMemberTravelHistory(
-    member.user_id,
-    realName,
-    avatarColor,
-    timeRange
-  );
+  const hasCustomPoints = Array.isArray(customPoints);
+  const route: TravelRoute | null = hasCustomPoints
+    ? null
+    : getMemberTravelHistory(member.user_id, realName, avatarColor, timeRange);
 
-  const points = (customPoints && customPoints.length >= 2) ? customPoints : (route.points || []);
+  const points = hasCustomPoints
+    ? (customPoints!.length >= 2 ? customPoints! : [])
+    : (route?.points || []);
   const totalPoints = points.length;
 
   const initialRoad: RoadCoord[] = useMemo(() => {
@@ -160,6 +160,12 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
   const [progress, setProgress] = useState<number>(0); // 0 to 1
   const [trackWidth, setTrackWidth] = useState<number>(260);
 
+  // Reset playback to exact start whenever a new activity route is opened
+  useEffect(() => {
+    setProgress(0);
+    setIsPlaying(totalPoints >= 2);
+  }, [customPoints, totalPoints]);
+
   const webViewRef = useRef<WebView | null>(null);
   const playTimerRef = useRef<any>(null);
   const progressRef = useRef<number>(0);
@@ -187,12 +193,12 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
   const milestoneNext = Math.min(milestoneBase + 1, totalPoints - 1);
   const milestoneFrac = milestoneFloatIndex - milestoneBase;
 
-  const mPtA = points[milestoneBase] || { lat: currentLat, lng: currentLng, time: '7:45 AM', speed: '0 mph', label: 'In Transit' };
+  const mPtA = points[milestoneBase] || { lat: currentLat, lng: currentLng, time: '--', speed: '0 mph', label: 'Recorded Route' };
   const mPtB = points[milestoneNext] || mPtA;
 
-  const currentTime = milestoneFrac > 0.5 && mPtB.time ? mPtB.time : mPtA.time;
-  const currentSpeed = milestoneFrac > 0.5 && mPtB.speed ? mPtB.speed : mPtA.speed || '14 mph';
-  const currentLabel = mPtB.label || mPtA.label || 'In Transit';
+  const currentTime = milestoneFrac > 0.5 && mPtB.time ? mPtB.time : (mPtA.time || '--');
+  const currentSpeed = milestoneFrac > 0.5 && mPtB.speed ? mPtB.speed : (mPtA.speed || '0 mph');
+  const currentLabel = mPtB.label || mPtA.label || 'Recorded Route';
 
   // Inject position update into WebView
   useEffect(() => {
@@ -508,7 +514,9 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
           <View style={styles.headerTitleCol}>
             <Text style={styles.headerTitle}>{realName}'s Route</Text>
             <Text style={styles.headerSubtitle}>
-              {timeRange} · {route.distanceKm} · {route.duration}
+              {route
+                ? `${timeRange} · ${route.distanceKm} · ${route.duration}`
+                : `${timeRange} · ${points.length} GPS points`}
             </Text>
           </View>
 

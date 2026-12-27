@@ -74,6 +74,15 @@ service firebase.storage {
       allow delete: if isCircleMember(circleId);
     }
 
+    // Circle note image attachments
+    match /circles/{circleId}/notes/{fileName} {
+      allow read: if isCircleMember(circleId);
+      allow write: if isCircleMember(circleId)
+                   && request.resource.size < 10 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+      allow delete: if isCircleMember(circleId);
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

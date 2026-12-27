@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -16,18 +16,43 @@ import {
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
+import { Audio } from 'expo-av';
+import { httpsCallable } from 'firebase/functions';
 import { useGuardian } from '../../../context/GuardianContext';
-import { ApiService } from '../../../core/api';
+import { functions } from '../../../core/firebase';
 import { FamilyHubService } from '../../../core/FamilyHubService';
+import { NotificationService } from '../../../core/NotificationService';
 import { useAppDialog } from '../../components/AppDialog';
 
 /* ============================================================================
- * 1. SIMPLE AI ASSISTANT CHAT (WITH BOTTOM + ATTACHMENT MENU)
+ * 1. FULL-CAPABILITY AI ASSISTANT CHAT (MULTI-TURN ACTIONS + VOICE MODE)
  * ==========================================================================*/
-interface ParsedSuggestion {
-  target: string;
-  item: any;
-  summary: string;
+interface AiAction {
+  type:
+    | 'none'
+    | 'add_pantry_item'
+    | 'add_grocery_item'
+    | 'add_task'
+    | 'add_calendar_event'
+    | 'add_expense'
+    | 'add_subscription'
+    | 'add_meal'
+    | 'add_recipe'
+    | 'add_note'
+    | 'add_special_day'
+    | 'add_timetable'
+    | 'add_prescription'
+    | 'add_senior_suggestion'
+    | 'send_message'
+    | 'start_walk_home'
+    | 'toggle_ghost_mode';
+  payload?: Record<string, any>;
+}
+
+interface PendingFlow {
+  type: AiAction['type'];
+  data: Record<string, any>;
+  step: string;
 }
 
 interface ChatMsg {
@@ -35,62 +60,48 @@ interface ChatMsg {
   role: 'user' | 'assistant';
   text: string;
   imageUri?: string;
-  suggestions?: ParsedSuggestion[];
-  imported?: boolean;
+  isVoice?: boolean;
+  actionBadge?: string;
   time: string;
 }
 
-function parseTextLocally(text: string, memberNames: string[] = []): ParsedSuggestion[] {
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const suggestions: ParsedSuggestion[] = [];
+function getLocalTodayIso(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
-  lines.forEach((line) => {
-    const moneyMatch = line.match(/\$\s*(\d+(?:\.\d{1,2})?)/);
-    if (moneyMatch) {
-      const amount = parseFloat(moneyMatch[1]);
-      const title = line.replace(moneyMatch[0], '').trim() || 'Expense';
-      const category = /gas|fuel|uber|shell/i.test(line)
-        ? 'Transport'
-        : /food|grocer|milk|market|pizza|whole foods/i.test(line)
-        ? 'Food'
-        : /pharm|med|doctor|vitamin/i.test(line)
-        ? 'Health'
-        : 'Household';
-      suggestions.push({
-        target: 'budget',
-        summary: `Budget: ${title} ($${amount.toFixed(2)})`,
-        item: { title, amount, type: 'expense', category, date: new Date().toISOString().split('T')[0] },
-      });
-      return;
-    }
+function getTodayWeekdayShort(): string {
+  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date().getDay()];
+}
 
-    const timeMatch = line.match(/(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i);
-    const dateMatch = line.match(/(\d{4}-\d{2}-\d{2})/);
-    const matchedMember = memberNames.find((n) => n && line.toLowerCase().includes(n.toLowerCase()));
-    const member = matchedMember || 'All Family';
-    if (timeMatch || dateMatch) {
-      suggestions.push({
-        target: 'calendar',
-        summary: `Event: ${line.slice(0, 48)}`,
-        item: {
-          title: line.slice(0, 56),
-          date: dateMatch ? dateMatch[1] : new Date().toISOString().split('T')[0],
-          time: timeMatch ? timeMatch[1].toUpperCase() : '4:00 PM',
-          memberName: member,
-          color: '#2F5FD0',
-        },
-      });
-      return;
-    }
-
-    suggestions.push({
-      target: 'task',
-      summary: `Task: ${line.slice(0, 50)}`,
-      item: { title: line.slice(0, 72), assignedTo: member, dueTime: 'Today', priority: 'normal' },
-    });
+function blobToBase64(uri: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    fetch(uri)
+      .then((res) => res.blob())
+      .then((blob) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (typeof reader.result === 'string') {
+            const commaIdx = reader.result.indexOf(',');
+            resolve(commaIdx >= 0 ? reader.result.slice(commaIdx + 1) : reader.result);
+          } else {
+            reject(new Error('Could not read audio data.'));
+          }
+        };
+        reader.onerror = () => reject(new Error('Failed to encode audio.'));
+        reader.readAsDataURL(blob);
+      })
+      .catch(reject);
   });
+}
 
-  return suggestions;
+function titleCase(s: string): string {
+  const clean = s.trim();
+  if (!clean) return clean;
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
 
 export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void }> = ({
@@ -105,118 +116,750 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
     hazards,
     safetyTimers,
     elderlyCheckIns,
+    ghostMode,
+    setGhostMode,
+    sendMessage,
+    startSafetyTimer,
   } = useGuardian();
   const { showDialog } = useAppDialog();
   const scrollRef = useRef<ScrollView | null>(null);
+  const recordingRef = useRef<Audio.Recording | null>(null);
+  const recTimerRef = useRef<any>(null);
 
   const nowStr = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
   const [input, setInput] = useState('');
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [pendingImageUri, setPendingImageUri] = useState<string | null>(null);
+  const [pendingFlow, setPendingFlow] = useState<PendingFlow | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const [voiceModeEnabled, setVoiceModeEnabled] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       id: 'welcome',
       role: 'assistant',
-      text: `Hi ${userProfile.name}. Ask me anything about your family — locations, weather, dinner, budget, tasks, or paste a flyer/receipt to add it. Tap + to attach a photo or run quick actions.`,
+      text: `Hi ${userProfile.name || 'there'}! I can handle anything inside OUR NEST — just type or tap the mic.\n\nTry:\n• "Add milk to pantry"\n• "Remind Sarah to take medicine at 8 PM"\n• "Add $45 groceries expense"\n• "Add eggs to shopping list"\n• "Turn on ghost mode"\n• "Where is everyone?"`,
       time: nowStr(),
     },
   ]);
 
+  useEffect(() => {
+    return () => {
+      if (recTimerRef.current) clearInterval(recTimerRef.current);
+      if (recordingRef.current) {
+        recordingRef.current.stopAndUnloadAsync().catch(() => {});
+        recordingRef.current = null;
+      }
+    };
+  }, []);
+
   if (!visible) return null;
 
-  const scrollToEnd = () => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+  const scrollToEnd = () => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 90);
 
-  const buildReply = async (question: string, hasImage: boolean): Promise<{ text: string; suggestions?: ParsedSuggestion[] }> => {
-    const q = question.toLowerCase();
+  const appendMsg = (msg: Omit<ChatMsg, 'id' | 'time'>) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        ...msg,
+        id: `${msg.role}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        time: nowStr(),
+      },
+    ]);
+    scrollToEnd();
+  };
+
+  // Executes ANY app action directly inside FamilyHubService / GuardianContext
+  const executeAction = async (action: AiAction): Promise<string | null> => {
+    if (!action || action.type === 'none') return null;
+    const p = action.payload || {};
+    const me = userProfile.name || 'YOU';
+    const todayIso = getLocalTodayIso();
+
+    try {
+      switch (action.type) {
+        case 'add_pantry_item': {
+          const itemName = titleCase(String(p.name || 'Item'));
+          const qty = Math.max(0.5, Number(p.quantity) || 1);
+          const unit = String(p.unit || 'pcs');
+          const category = (p.category || 'Dairy & Eggs') as any;
+          const expiry = p.expiry && p.expiry !== 'skip' ? String(p.expiry) : undefined;
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            pantry: [
+              {
+                id: `pan-ai-${Date.now()}`,
+                name: itemName,
+                quantity: qty,
+                unit,
+                category,
+                lowThreshold: 1,
+                expiryDate: expiry,
+                updatedAt: Date.now(),
+              },
+              ...(prev.pantry || []),
+            ],
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Added ${qty} ${unit} of ${itemName} to Pantry`;
+        }
+
+        case 'add_grocery_item': {
+          const text = titleCase(String(p.name || p.text || 'Item'));
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => {
+            const idx = (prev.lists || []).findIndex((l) => l.title.toLowerCase().includes('grocer'));
+            const newItem = { id: `li-ai-${Date.now()}`, text, done: false };
+            if (idx >= 0) {
+              return {
+                ...prev,
+                lists: prev.lists.map((l, i) =>
+                  i === idx ? { ...l, updatedAt: Date.now(), items: [newItem, ...l.items] } : l
+                ),
+              };
+            }
+            return {
+              ...prev,
+              lists: [
+                {
+                  id: `list-groceries-${Date.now()}`,
+                  title: 'Weekly Groceries',
+                  color: '#0EA5E9',
+                  items: [newItem],
+                  updatedAt: Date.now(),
+                },
+                ...(prev.lists || []),
+              ],
+            };
+          });
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Added "${text}" to Weekly Groceries`;
+        }
+
+        case 'add_task': {
+          const taskTitle = String(p.title || 'New Task').trim();
+          const assignedTo = String(p.assignedTo || me);
+          const dueTime = String(p.dueTime || 'Today · 6:00 PM');
+          const repeatDays: number[] | undefined = Array.isArray(p.repeatDays) ? p.repeatDays : undefined;
+          const trig = new Date();
+          trig.setHours(18, 0, 0, 0);
+          if (trig.getTime() < Date.now()) trig.setDate(trig.getDate() + 1);
+          const notifIds = await NotificationService.scheduleTaskReminder({
+            title: taskTitle,
+            assignedTo,
+            triggerDate: trig,
+            repeatRule: repeatDays?.length === 7 ? 'daily' : repeatDays?.length ? 'custom' : 'none',
+            repeatDays,
+          });
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            tasks: [
+              {
+                id: `task-ai-${Date.now()}`,
+                title: taskTitle,
+                assignedTo,
+                assignedBy: me,
+                dueTime,
+                dueDate: todayIso,
+                dueTimestamp: trig.getTime(),
+                repeatRule: repeatDays?.length === 7 ? 'daily' : repeatDays?.length ? 'custom' : 'none',
+                repeatDays,
+                reminderEnabled: true,
+                notificationId: notifIds[0],
+                notificationIds: notifIds.length ? notifIds : undefined,
+                done: false,
+                priority: p.priority === 'urgent' ? 'urgent' : 'normal',
+                createdAt: Date.now(),
+              },
+              ...(prev.tasks || []),
+            ],
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Assigned task "${taskTitle}" to ${assignedTo}`;
+        }
+
+        case 'add_calendar_event': {
+          const evTitle = String(p.title || 'Family Event').trim();
+          const date = String(p.date || todayIso);
+          const time = String(p.time || '4:00 PM');
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            calendar: [
+              {
+                id: `cal-ai-${Date.now()}`,
+                title: evTitle,
+                date,
+                time,
+                memberName: String(p.memberName || 'All Family'),
+                color: '#2F5FD0',
+              },
+              ...(prev.calendar || []),
+            ],
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Scheduled "${evTitle}" on ${date} at ${time}`;
+        }
+
+        case 'add_expense': {
+          const txTitle = String(p.title || 'Expense').trim();
+          const amount = Math.max(0, Number(p.amount) || 0);
+          const category = String(p.category || 'Household');
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            budget: {
+              ...prev.budget,
+              transactions: [
+                {
+                  id: `tx-ai-${Date.now()}`,
+                  title: txTitle,
+                  amount,
+                  type: 'expense',
+                  category,
+                  date: todayIso,
+                  memberName: me,
+                },
+                ...(prev.budget?.transactions || []),
+              ],
+            },
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Logged $${amount.toFixed(2)} expense (${txTitle})`;
+        }
+
+        case 'add_subscription': {
+          const subName = String(p.name || p.title || 'Subscription').trim();
+          const cost = Math.max(0, Number(p.amount) || 0);
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            budget: {
+              ...prev.budget,
+              subscriptions: [
+                {
+                  id: `sub-ai-${Date.now()}`,
+                  name: subName,
+                  amount: cost,
+                  billingCycle: p.cycle === 'yearly' ? 'yearly' : p.cycle === 'weekly' ? 'weekly' : 'monthly',
+                  nextBillingDate: String(p.nextBillingDate || p.nextRenewalDate || todayIso),
+                  category: String(p.category || 'Other'),
+                  active: true,
+                },
+                ...(prev.budget?.subscriptions || []),
+              ],
+            },
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Added subscription "${subName}" ($${cost.toFixed(2)})`;
+        }
+
+        case 'add_meal': {
+          const day = String(p.day || getTodayWeekdayShort());
+          const slot: 'breakfast' | 'lunch' | 'dinner' =
+            p.slot === 'breakfast' || p.slot === 'lunch' ? p.slot : 'dinner';
+          const meal = String(p.meal || '').trim();
+          if (!meal) return null;
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            meals: {
+              ...prev.meals,
+              [day]: {
+                ...(prev.meals?.[day] || { breakfast: '', lunch: '', dinner: '' }),
+                [slot]: meal,
+              },
+            },
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Set ${day} ${slot} to "${meal}"`;
+        }
+
+        case 'add_recipe': {
+          const rTitle = String(p.title || 'New Recipe').trim();
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            recipes: [
+              {
+                id: `rec-ai-${Date.now()}`,
+                title: rTitle,
+                prepTime: String(p.prepTime || '30 mins'),
+                servings: String(p.servings || '4'),
+                ingredients: Array.isArray(p.ingredients) ? p.ingredients : [],
+                steps: String(p.steps || ''),
+                addedBy: me,
+              },
+              ...(prev.recipes || []),
+            ],
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Saved recipe "${rTitle}"`;
+        }
+
+        case 'add_note': {
+          const nTitle = String(p.title || 'Quick Note').trim();
+          const nContent = String(p.content || '').trim();
+          const isPriv = p.private === true;
+          const now = Date.now();
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            notes: [
+              {
+                id: `note-ai-${now}`,
+                title: nTitle,
+                content: nContent,
+                color: '#FEF3C7',
+                category: 'General',
+                pinned: false,
+                createdBy: me,
+                sharedWith: isPriv ? ['PRIVATE'] : ['ALL'],
+                createdAt: now,
+                updatedAt: now,
+              },
+              ...(prev.notes || []),
+            ],
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Saved note "${nTitle}"`;
+        }
+
+        case 'add_special_day': {
+          const sTitle = String(p.title || 'Special Day').trim();
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            specialDays: [
+              {
+                id: `sd-ai-${Date.now()}`,
+                title: sTitle,
+                date: String(p.date || todayIso),
+                emoji: String(p.emoji || '🎉'),
+                category: String(p.category || 'Celebration'),
+              },
+              ...(prev.specialDays || []),
+            ],
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Added Special Day "${sTitle}"`;
+        }
+
+        case 'add_timetable': {
+          const tTitle = String(p.title || 'Schedule Block').trim();
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            timetable: [
+              {
+                id: `tt-ai-${Date.now()}`,
+                day: String(p.day || getTodayWeekdayShort()),
+                startTime: String(p.startTime || '9:00 AM'),
+                endTime: String(p.endTime || '10:00 AM'),
+                title: tTitle,
+                memberName: String(p.memberName || me),
+                color: '#EC4899',
+              },
+              ...(prev.timetable || []),
+            ],
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Added "${tTitle}" to Timetable`;
+        }
+
+        case 'add_prescription': {
+          const medName = String(p.medicationName || p.name || 'Medicine').trim();
+          const dosage = String(p.dosage || '1 tablet');
+          const scheduleTimes = String(p.scheduleTimes || '8:00 AM');
+          const memberName = String(p.memberName || 'Senior Member');
+          const reminderIds = await NotificationService.scheduleMedicineReminders({
+            memberName,
+            medicationName: medName,
+            dosage,
+            scheduleTimes,
+          });
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            prescriptions: [
+              {
+                id: `rx-ai-${Date.now()}`,
+                memberName,
+                assignedTo: String(p.assignedTo || me),
+                medicationName: medName,
+                dosage,
+                scheduleTimes,
+                frequency: 'Daily',
+                reminderEnabled: true,
+                reminderIds,
+                takenToday: false,
+                updatedAt: Date.now(),
+              },
+              ...(prev.prescriptions || []),
+            ],
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Added medicine alarm for ${medName} (${scheduleTimes})`;
+        }
+
+        case 'add_senior_suggestion': {
+          const text = String(p.text || '').trim();
+          if (!text) return null;
+          await FamilyHubService.getInstance().updateHubData(circleId, (prev) => ({
+            ...prev,
+            seniorSuggestions: [
+              {
+                id: `sug-ai-${Date.now()}`,
+                memberName: me,
+                text,
+                category: 'General',
+                createdAt: Date.now(),
+              },
+              ...(prev.seniorSuggestions || []),
+            ],
+          }));
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return 'Posted suggestion to Senior Care';
+        }
+
+        case 'send_message': {
+          const text = String(p.text || '').trim();
+          if (!text) return null;
+          await sendMessage(text);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return 'Sent message to Family Chat';
+        }
+
+        case 'start_walk_home': {
+          const dest = String(p.destinationName || 'Home');
+          const mins = Math.max(5, Number(p.durationMin) || 20);
+          await startSafetyTimer({
+            destinationName: dest,
+            durationMin: mins,
+            safePin: '1234',
+          });
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return `Started ${mins}-min Walk-Home Guard to ${dest}`;
+        }
+
+        case 'toggle_ghost_mode': {
+          const enable = Boolean(p.enabled);
+          await setGhostMode({ ...ghostMode, enabled: enable });
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          return enable ? 'Ghost Mode turned ON' : 'Ghost Mode turned OFF';
+        }
+
+        default:
+          return null;
+      }
+    } catch {
+      return null;
+    }
+  };
+
+  // Built-in multi-turn interactive agent (asks relevant follow-up questions & executes actions!)
+  const runLocalAgent = async (text: string): Promise<{ reply: string; actionBadge?: string }> => {
+    const q = text.trim().toLowerCase();
     const hub = await FamilyHubService.getInstance().getHubData(circleId).catch(() => null);
+    const memberNames = [userProfile.name, ...members.map((m) => m.name)].filter(Boolean);
 
-    if (hasImage && !question.trim()) {
+    // 0. Cancel active follow-up flow
+    if (pendingFlow && /^(cancel|stop|nevermind|never mind|forget it)$/i.test(q)) {
+      setPendingFlow(null);
+      return { reply: 'Cancelled! What else can I help you with?' };
+    }
+
+    // 1. Continue an active multi-turn slot-filling flow!
+    if (pendingFlow) {
+      const flow = pendingFlow;
+
+      if (flow.type === 'add_pantry_item' && flow.step === 'qty_and_expiry') {
+        const qtyMatch = text.match(/(\d+(?:\.\d+)?)\s*([a-zA-Z]+)?/);
+        const dateMatch = text.match(/(\d{4}-\d{2}-\d{2})/);
+        const qty = qtyMatch ? parseFloat(qtyMatch[1]) : 1;
+        const unit = qtyMatch && qtyMatch[2] && !/^skip$/i.test(qtyMatch[2]) ? qtyMatch[2] : 'pcs';
+        const expiry = dateMatch ? dateMatch[1] : undefined;
+        const payload: Record<string, any> = { ...flow.data, quantity: qty, unit, expiry };
+        setPendingFlow(null);
+        const badge = await executeAction({ type: 'add_pantry_item', payload });
+        return {
+          reply: `Done! I've added ${qty} ${unit} of ${payload.name}${expiry ? ` (exp. ${expiry})` : ''} to your Pantry.`,
+          actionBadge: badge || undefined,
+        };
+      }
+
+      if (flow.type === 'add_task' && flow.step === 'who_when') {
+        const matchedMember = memberNames.find((n) => n && q.includes(n.toLowerCase()));
+        const timeMatch = text.match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm))/i);
+        const payload: Record<string, any> = {
+          ...flow.data,
+          assignedTo: matchedMember || userProfile.name || 'All Family',
+          dueTime: timeMatch ? `Today · ${timeMatch[1].toUpperCase()}` : 'Today · 6:00 PM',
+        };
+        setPendingFlow(null);
+        const badge = await executeAction({ type: 'add_task', payload });
+        return {
+          reply: `All set! Assigned "${payload.title}" to ${payload.assignedTo} (${payload.dueTime}) with a reminder.`,
+          actionBadge: badge || undefined,
+        };
+      }
+
+      if (flow.type === 'add_expense' && flow.step === 'amount') {
+        const moneyMatch = text.match(/\$?\s*(\d+(?:\.\d{1,2})?)/);
+        if (!moneyMatch) {
+          return { reply: 'How much was the expense? (e.g. "$25" or "18.50")' };
+        }
+        const payload: Record<string, any> = { ...flow.data, amount: parseFloat(moneyMatch[1]) };
+        setPendingFlow(null);
+        const badge = await executeAction({ type: 'add_expense', payload });
+        return {
+          reply: `Done! Logged $${Number(payload.amount).toFixed(2)} for "${payload.title}" in your Budget.`,
+          actionBadge: badge || undefined,
+        };
+      }
+
+      if (flow.type === 'add_calendar_event' && flow.step === 'date_time') {
+        const dateMatch = text.match(/(\d{4}-\d{2}-\d{2})/);
+        const timeMatch = text.match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm))/i);
+        const payload: Record<string, any> = {
+          ...flow.data,
+          date: dateMatch ? dateMatch[1] : getLocalTodayIso(),
+          time: timeMatch ? timeMatch[1].toUpperCase() : '4:00 PM',
+        };
+        setPendingFlow(null);
+        const badge = await executeAction({ type: 'add_calendar_event', payload });
+        return {
+          reply: `Added "${payload.title}" to Calendar on ${payload.date} at ${payload.time}.`,
+          actionBadge: badge || undefined,
+        };
+      }
+
+      if (flow.type === 'add_prescription' && flow.step === 'dosage_time') {
+        const timeMatch = text.match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm))/i);
+        const payload: Record<string, any> = {
+          ...flow.data,
+          dosage: text.replace(timeMatch?.[0] || '', '').replace(/[,;]/g, ' ').trim() || '1 tablet',
+          scheduleTimes: timeMatch ? timeMatch[1].toUpperCase() : '8:00 AM',
+        };
+        setPendingFlow(null);
+        const badge = await executeAction({ type: 'add_prescription', payload });
+        return {
+          reply: `Done! Scheduled medicine alarm for ${payload.medicationName} (${payload.dosage}) at ${payload.scheduleTimes}.`,
+          actionBadge: badge || undefined,
+        };
+      }
+    }
+
+    // 2. Detect Action Intents
+    // Pantry add
+    const pantryMatch = text.match(/add\s+(?:(\d+(?:\.\d+)?)\s*([a-zA-Z]+)\s+(?:of\s+)?)?(.+?)\s+to\s+(?:the\s+)?pantry/i);
+    if (pantryMatch) {
+      const hasQty = Boolean(pantryMatch[1]);
+      const name = titleCase(pantryMatch[3].trim());
+      if (hasQty) {
+        const payload = { name, quantity: parseFloat(pantryMatch[1]), unit: pantryMatch[2] || 'pcs' };
+        const badge = await executeAction({ type: 'add_pantry_item', payload });
+        return { reply: `Added ${payload.quantity} ${payload.unit} of ${name} to your Pantry!`, actionBadge: badge || undefined };
+      }
+      setPendingFlow({ type: 'add_pantry_item', data: { name }, step: 'qty_and_expiry' });
       return {
-        text: 'Image received. Add a short note like "Whole Foods $68.40" or "Soccer practice 2026-12-23 4:30 PM" and I will extract it straight into your Family Hub.',
+        reply: `Got it — adding **${name}** to your Pantry! How much (e.g. "2 cartons", "1 kg") and an optional expiry date (YYYY-MM-DD, or say "skip")?`,
       };
     }
 
-    if (/where|location|everyone|find|member/i.test(q)) {
-      if (members.length === 0) return { text: 'No other members are currently in your nest.' };
+    // Grocery / shopping list add
+    const groceryMatch = text.match(/add\s+(.+?)\s+to\s+(?:the\s+)?(?:grocer(?:y|ies)|shopping\s+list|list)/i);
+    if (groceryMatch) {
+      const item = titleCase(groceryMatch[1].trim());
+      const badge = await executeAction({ type: 'add_grocery_item', payload: { name: item } });
+      return { reply: `Added **${item}** to your Weekly Groceries list!`, actionBadge: badge || undefined };
+    }
+
+    // Ghost Mode toggle
+    if (/ghost\s*mode/i.test(q)) {
+      const enable = !/(off|disable|stop)/i.test(q);
+      const badge = await executeAction({ type: 'toggle_ghost_mode', payload: { enabled: enable } });
+      return {
+        reply: enable ? 'Ghost Mode is now **ON** — your exact location is hidden.' : 'Ghost Mode is now **OFF** — sharing live location.',
+        actionBadge: badge || undefined,
+      };
+    }
+
+    // Walk-Home Guard
+    if (/walk[\s-]*home|guard\s+timer/i.test(q)) {
+      const minsMatch = q.match(/(\d+)\s*(?:min|m)/i);
+      const mins = minsMatch ? parseInt(minsMatch[1], 10) : 20;
+      const badge = await executeAction({ type: 'start_walk_home', payload: { destinationName: 'Home', durationMin: mins } });
+      return { reply: `Walk-Home Guard started for **${mins} minutes** to Home.`, actionBadge: badge || undefined };
+    }
+
+    // Send message to Family Chat
+    const msgMatch = text.match(/(?:send\s+(?:a\s+)?message|tell\s+(?:the\s+)?family|text\s+family)\s*[:,-]?\s+(.+)/i);
+    if (msgMatch) {
+      const msgText = msgMatch[1].trim();
+      const badge = await executeAction({ type: 'send_message', payload: { text: msgText } });
+      return { reply: `Sent to Family Chat: "${msgText}"`, actionBadge: badge || undefined };
+    }
+
+    // Note creation
+    const noteMatch = text.match(/(?:create|add|save|take)\s+(?:a\s+)?note\s*[:,-]?\s+(.+)/i);
+    if (noteMatch) {
+      const content = noteMatch[1].trim();
+      const badge = await executeAction({
+        type: 'add_note',
+        payload: { title: content.slice(0, 32), content, private: /private/i.test(q) },
+      });
+      return { reply: `Saved your note: "${content.slice(0, 48)}"`, actionBadge: badge || undefined };
+    }
+
+    // Expense logging
+    if (/(expense|spent|\$\s*\d|bought)/i.test(q)) {
+      const moneyMatch = text.match(/\$?\s*(\d+(?:\.\d{1,2})?)/);
+      const titleClean = text
+        .replace(/(?:add|log|record|spent|expense|bought|for|on|\$\s*\d+(?:\.\d{1,2})?)/gi, '')
+        .trim() || 'Family Expense';
+      if (moneyMatch) {
+        const amount = parseFloat(moneyMatch[1]);
+        const badge = await executeAction({
+          type: 'add_expense',
+          payload: { title: titleCase(titleClean), amount, category: /food|grocer|milk/i.test(q) ? 'Food' : 'Household' },
+        });
+        return { reply: `Logged **$${amount.toFixed(2)}** for "${titleCase(titleClean)}" in Budget!`, actionBadge: badge || undefined };
+      }
+      setPendingFlow({ type: 'add_expense', data: { title: titleCase(titleClean) }, step: 'amount' });
+      return { reply: `Sure — how much did you spend on "${titleCase(titleClean)}"?` };
+    }
+
+    // Task / Reminder creation
+    const taskMatch = text.match(/(?:remind\s+|add\s+(?:a\s+)?task\s+|assign\s+(?:a\s+)?task\s+)(.+)/i);
+    if (taskMatch) {
+      const body = taskMatch[1].trim();
+      const timeMatch = text.match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm))/i);
+      const matchedMember = memberNames.find((n) => n && body.toLowerCase().includes(n.toLowerCase()));
+      if (/medicine|pill|rx|tablet/i.test(body)) {
+        const medClean = body.replace(/(?:to\s+take|medicine|at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm))/gi, '').trim() || 'Medicine';
+        setPendingFlow({
+          type: 'add_prescription',
+          data: { memberName: matchedMember || 'Senior Member', medicationName: titleCase(medClean) },
+          step: 'dosage_time',
+        });
+        return {
+          reply: `Adding a medicine alarm for **${titleCase(medClean)}**! What dosage and time(s) (e.g. "1 tablet, 8:00 AM")?`,
+        };
+      }
+      if (timeMatch || matchedMember) {
+        const payload = {
+          title: body,
+          assignedTo: matchedMember || userProfile.name || 'All Family',
+          dueTime: timeMatch ? `Today · ${timeMatch[1].toUpperCase()}` : 'Today · 6:00 PM',
+        };
+        const badge = await executeAction({ type: 'add_task', payload });
+        return { reply: `Task added: "${body}" for ${payload.assignedTo} (${payload.dueTime}).`, actionBadge: badge || undefined };
+      }
+      setPendingFlow({ type: 'add_task', data: { title: body }, step: 'who_when' });
+      return { reply: `Who should do "${body}" and at what time (e.g. "Sarah at 5 PM")?` };
+    }
+
+    // Calendar event creation
+    const calMatch = text.match(/(?:schedule|add\s+(?:an?\s+)?event)\s+(.+)/i);
+    if (calMatch) {
+      const titleClean = calMatch[1].trim();
+      const dateMatch = text.match(/(\d{4}-\d{2}-\d{2})/);
+      const timeMatch = text.match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm))/i);
+      if (dateMatch || timeMatch) {
+        const payload = {
+          title: titleClean,
+          date: dateMatch ? dateMatch[1] : getLocalTodayIso(),
+          time: timeMatch ? timeMatch[1].toUpperCase() : '4:00 PM',
+        };
+        const badge = await executeAction({ type: 'add_calendar_event', payload });
+        return { reply: `Scheduled "${titleClean}" on ${payload.date} at ${payload.time}.`, actionBadge: badge || undefined };
+      }
+      setPendingFlow({ type: 'add_calendar_event', data: { title: titleClean }, step: 'date_time' });
+      return { reply: `When should I schedule "${titleClean}"? (e.g. "2026-12-30 at 5:30 PM")` };
+    }
+
+    // Meal setter
+    const mealMatch = text.match(/(?:set|plan)\s+(breakfast|lunch|dinner)\s+(?:to|as|for)\s+(.+)/i);
+    if (mealMatch) {
+      const slot = mealMatch[1].toLowerCase() as 'breakfast' | 'lunch' | 'dinner';
+      const meal = titleCase(mealMatch[2].trim());
+      const badge = await executeAction({ type: 'add_meal', payload: { day: getTodayWeekdayShort(), slot, meal } });
+      return { reply: `Set today's **${slot}** to **${meal}**!`, actionBadge: badge || undefined };
+    }
+
+    // 3. Live Read Queries
+    if (/where|location|everyone|find|battery/i.test(q)) {
+      if (members.length === 0) return { reply: 'No other members are currently in your nest.' };
       const lines = members.map((m) => {
         const batt = m.last_location?.battery_percentage;
         const loc = m.status_text || m.location_name || 'Active';
         return `• ${m.name}: ${loc}${batt !== undefined ? ` (${batt}%)` : ''}`;
       });
-      return { text: `Live circle locations:\n${lines.join('\n')}` };
+      return { reply: `Live circle locations:\n${lines.join('\n')}` };
     }
 
     if (/weather|rain|temp|forecast|storm/i.test(q)) {
-      if (!liveWeather) return { text: 'Weather is still syncing. Open Weather & Radar to refresh.' };
+      if (!liveWeather) return { reply: 'Weather is still syncing. Refresh Weather & Radar on the map.' };
       const todayDaily = liveWeather.daily?.[0];
       const range = todayDaily ? ` (High ${todayDaily.maxC}°C / Low ${todayDaily.minC}°C, ${todayDaily.precipProb}% rain)` : '';
       return {
-        text: `${liveWeather.temperatureC}°C, ${liveWeather.condition}${range}. Feels like ${liveWeather.feelsLikeC}°C, wind ${liveWeather.windKmh} km/h, humidity ${liveWeather.humidityPct}%.${liveWeather.severeAlert ? `\nAlert: ${liveWeather.severeAlert}` : ''}`,
+        reply: `${liveWeather.temperatureC}°C, ${liveWeather.condition}${range}. Wind ${liveWeather.windKmh} km/h, humidity ${liveWeather.humidityPct}%.`,
       };
     }
 
-    if (/dinner|meal|lunch|breakfast|eat/i.test(q)) {
-      const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date().getDay()];
+    if (/pantry|stock/i.test(q)) {
+      const items = hub?.pantry || [];
+      if (items.length === 0) return { reply: 'Your Pantry is empty right now. Say "Add milk to pantry" to start!' };
+      return {
+        reply: `Pantry (${items.length} items):\n${items.slice(0, 8).map((p) => `• ${p.name}: ${p.quantity} ${p.unit}`).join('\n')}`,
+      };
+    }
+
+    if (/dinner|meal|lunch|breakfast/i.test(q)) {
+      const weekday = getTodayWeekdayShort();
       const plan = hub?.meals?.[weekday];
-      if (!plan) return { text: `No meal plan set for ${weekday} yet.` };
+      if (!plan) return { reply: `No meal plan set for ${weekday} yet. Say "Set dinner to pasta"!` };
       return {
-        text: `${weekday} meals:\n• Breakfast: ${plan.breakfast || '—'}\n• Lunch: ${plan.lunch || '—'}\n• Dinner: ${plan.dinner || '—'}`,
+        reply: `${weekday} meals:\n• Breakfast: ${plan.breakfast || '—'}\n• Lunch: ${plan.lunch || '—'}\n• Dinner: ${plan.dinner || '—'}`,
       };
     }
 
-    if (/budget|spend|spent|money|expense|limit/i.test(q)) {
-      if (!hub) return { text: 'Budget is unavailable right now.' };
+    if (/budget|spend|spent|money|limit/i.test(q)) {
+      if (!hub) return { reply: 'Budget is unavailable right now.' };
       const spent = hub.budget.transactions.filter((t) => t.type === 'expense').reduce((a, b) => a + b.amount, 0);
-      const income = hub.budget.transactions.filter((t) => t.type === 'income').reduce((a, b) => a + b.amount, 0);
-      const rem = Math.max(0, hub.budget.monthlyLimit + income - spent);
+      const rem = Math.max(0, hub.budget.monthlyLimit - spent);
       return {
-        text: `Budget snapshot:\n• Limit: $${hub.budget.monthlyLimit.toFixed(0)}\n• Spent: $${spent.toFixed(2)}\n• Remaining: $${rem.toFixed(2)}`,
+        reply: `Budget snapshot:\n• Limit: $${hub.budget.monthlyLimit.toFixed(0)}\n• Spent: $${spent.toFixed(2)}\n• Remaining: $${rem.toFixed(2)}`,
       };
     }
 
-    if (/task|chore|todo|remind/i.test(q)) {
+    if (/task|chore|todo/i.test(q)) {
       const open = (hub?.tasks || []).filter((t) => !t.done);
-      if (open.length === 0) return { text: 'All tasks are completed.' };
+      if (open.length === 0) return { reply: 'All tasks are completed!' };
       return {
-        text: `${open.length} open task${open.length === 1 ? '' : 's'}:\n${open.slice(0, 6).map((t) => `• ${t.title} (${t.assignedTo})`).join('\n')}`,
+        reply: `${open.length} open task(s):\n${open.slice(0, 6).map((t) => `• ${t.title} (${t.assignedTo})`).join('\n')}`,
       };
     }
 
-    if (/calendar|schedule|event|today|plan|summary|pulse/i.test(q)) {
-      const todayStr = new Date().toISOString().split('T')[0];
-      const upcoming = (hub?.calendar || []).filter((e) => e.date >= todayStr).sort((a, b) => a.date.localeCompare(b.date));
+    if (/summary|pulse|today|schedule|calendar/i.test(q)) {
+      const openTasks = (hub?.tasks || []).filter((t) => !t.done).length;
       const activeTimers = safetyTimers.filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED').length;
       const overdue = elderlyCheckIns.filter((c) => c.status === 'OVERDUE').length;
-      const openTasks = (hub?.tasks || []).filter((t) => !t.done).length;
       return {
-        text:
-          `Daily summary:\n• ${members.length} members tracked\n• ${openTasks} open task(s)\n• ${activeTimers} active Walk-Home timer(s)\n• ${overdue} overdue senior check-in(s)\n• ${hazards.length} active hazard(s)` +
-          (upcoming.length > 0 ? `\n\nNext event:\n• ${upcoming[0].date} ${upcoming[0].time} — ${upcoming[0].title}` : ''),
+        reply: `Daily summary:\n• ${members.length} members tracked\n• ${openTasks} open task(s)\n• ${(hub?.pantry || []).length} pantry item(s)\n• ${activeTimers} active Walk-Home timer(s)\n• ${overdue} overdue senior check-in(s)\n• ${hazards.length} active hazard(s)`,
       };
-    }
-
-    if (/\$\s*\d|\d{1,2}:\d{2}|\d{4}-\d{2}-\d{2}/.test(question)) {
-      try {
-        const res = await ApiService.parseAiText(circleId, question, 'auto');
-        if (res.suggestions?.length) {
-          return {
-            text: `Found ${res.suggestions.length} item${res.suggestions.length === 1 ? '' : 's'} ready to add:\n${res.suggestions.map((s) => `• ${s.summary}`).join('\n')}`,
-            suggestions: res.suggestions,
-          };
-        }
-      } catch {}
-      const parsed = parseTextLocally(question, [userProfile.name, ...members.map((m) => m.name)].filter(Boolean));
-      if (parsed.length > 0) {
-        return {
-          text: `Found ${parsed.length} item${parsed.length === 1 ? '' : 's'} ready to add:\n${parsed.map((s) => `• ${s.summary}`).join('\n')}`,
-          suggestions: parsed,
-        };
-      }
     }
 
     return {
-      text: 'I can help with: "Where is everyone?", "Weather?", "Today\'s dinner?", "Budget left?", "Pending tasks?", "Daily summary", or paste a flyer/receipt line to add it to your Hub.',
+      reply: 'I can do anything in OUR NEST! Try:\n• "Add milk to pantry"\n• "Add eggs to groceries"\n• "Remind Sarah to stretch at 5 PM"\n• "Log $32 fuel expense"\n• "Set dinner to pasta"\n• "Create note: WiFi password is..."\n• "Turn on ghost mode"\n• "Start 20 min walk home"',
+    };
+  };
+
+  const buildContextSnapshot = async () => {
+    const hub = await FamilyHubService.getInstance().getHubData(circleId).catch(() => null);
+    return {
+      user: userProfile.name,
+      members: members.map((m) => ({ name: m.name, location: m.location_name, battery: m.last_location?.battery_percentage })),
+      today: getLocalTodayIso(),
+      weekday: getTodayWeekdayShort(),
+      pantryCount: hub?.pantry?.length || 0,
+      openTasks: (hub?.tasks || []).filter((t) => !t.done).map((t) => t.title).slice(0, 8),
+      weather: liveWeather ? `${liveWeather.temperatureC}°C ${liveWeather.condition}` : null,
+      ghostMode: ghostMode.enabled,
     };
   };
 
@@ -229,77 +872,142 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
     setPendingImageUri(null);
     setShowAttachMenu(false);
 
-    const userMsg: ChatMsg = {
-      id: `u-${Date.now()}`,
-      role: 'user',
-      text: clean || 'Attached image',
-      imageUri: img || undefined,
-      time: nowStr(),
-    };
-    setMessages((prev) => [...prev, userMsg]);
-    scrollToEnd();
+    appendMsg({ role: 'user', text: clean || 'Attached image', imageUri: img || undefined });
+    setIsBusy(true);
 
-    const reply = await buildReply(clean, Boolean(img));
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `a-${Date.now() + 1}`,
+    try {
+      // Try Cloud Gemini AI Assistant first (if GEMINI_API_KEY is configured server-side)
+      if (!pendingFlow && clean) {
+        try {
+          const fn = httpsCallable(functions, 'aiFamilyAssistant');
+          const context = await buildContextSnapshot();
+          const res: any = await fn({
+            message: clean,
+            history: messages.slice(-8).map((m) => ({ role: m.role, text: m.text })),
+            context,
+          });
+          if (res?.data && res.data.fallbackToLocal === false) {
+            const badge = await executeAction(res.data.action);
+            appendMsg({
+              role: 'assistant',
+              text: String(res.data.reply || 'Done!'),
+              actionBadge: badge || undefined,
+            });
+            return;
+          }
+        } catch {}
+      }
+
+      // Built-in multi-turn interactive agent (always works offline/without API key!)
+      const localRes = await runLocalAgent(clean);
+      appendMsg({
         role: 'assistant',
-        text: reply.text,
-        suggestions: reply.suggestions,
-        time: nowStr(),
-      },
-    ]);
-    scrollToEnd();
+        text: localRes.reply,
+        actionBadge: localRes.actionBadge,
+      });
+    } finally {
+      setIsBusy(false);
+    }
   };
 
-  const handleImportSuggestions = async (msgId: string, suggestions: ParsedSuggestion[]) => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    await FamilyHubService.getInstance().updateHubData(circleId, (prev) => {
-      const nextCal = [...prev.calendar];
-      const nextTasks = [...prev.tasks];
-      const nextTxs = [...prev.budget.transactions];
-      suggestions.forEach((s, idx) => {
-        if (s.target === 'calendar') {
-          nextCal.unshift({
-            id: `cal-ai-${Date.now()}-${idx}`,
-            title: s.item.title,
-            date: s.item.date || new Date().toISOString().split('T')[0],
-            time: s.item.time || '4:00 PM',
-            memberName: s.item.memberName || 'All Family',
-            color: s.item.color || '#2F5FD0',
-          });
-        } else if (s.target === 'budget') {
-          nextTxs.unshift({
-            id: `tx-ai-${Date.now()}-${idx}`,
-            title: s.item.title,
-            amount: Number(s.item.amount || 0),
-            type: 'expense',
-            category: s.item.category || 'Household',
-            date: s.item.date || new Date().toISOString().split('T')[0],
-            memberName: userProfile.name,
-          });
-        } else if (s.target === 'task') {
-          nextTasks.unshift({
-            id: `task-ai-${Date.now()}-${idx}`,
-            title: s.item.title,
-            assignedTo: s.item.assignedTo || 'All Family',
-            assignedBy: userProfile.name,
-            dueTime: s.item.dueTime || 'Today',
-            done: false,
-            priority: 'normal',
-            createdAt: Date.now(),
-          });
-        }
+  // Voice Mode Recording Handlers
+  const startVoiceRecording = async () => {
+    try {
+      const perm = await Audio.requestPermissionsAsync();
+      if (!perm.granted) {
+        showDialog({
+          title: 'Microphone Permission',
+          message: 'Allow microphone access to speak commands to the AI Assistant.',
+          type: 'warning',
+        });
+        return;
+      }
+      await Audio.setAudioModeAsync({
+        allowsRecordingIOS: true,
+        playsInSilentModeIOS: true,
       });
-      return { ...prev, calendar: nextCal, tasks: nextTasks, budget: { ...prev.budget, transactions: nextTxs } };
-    });
-    setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, imported: true } : m)));
-    showDialog({
-      title: 'Added to Family Hub',
-      message: `Imported ${suggestions.length} item${suggestions.length === 1 ? '' : 's'}.`,
-      type: 'success',
-    });
+      const { recording } = await Audio.Recording.createAsync(
+        Audio.RecordingOptionsPresets.HIGH_QUALITY
+      );
+      recordingRef.current = recording;
+      setIsRecording(true);
+      setRecSeconds(0);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      recTimerRef.current = setInterval(() => {
+        setRecSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      showDialog({
+        title: 'Voice Unavailable',
+        message: 'Could not start audio recording on this device.',
+        type: 'warning',
+      });
+    }
+  };
+
+  const cancelVoiceRecording = async () => {
+    if (recTimerRef.current) {
+      clearInterval(recTimerRef.current);
+      recTimerRef.current = null;
+    }
+    const rec = recordingRef.current;
+    recordingRef.current = null;
+    setIsRecording(false);
+    setRecSeconds(0);
+    if (rec) {
+      await rec.stopAndUnloadAsync().catch(() => {});
+    }
+  };
+
+  const finishAndSendVoice = async () => {
+    if (recTimerRef.current) {
+      clearInterval(recTimerRef.current);
+      recTimerRef.current = null;
+    }
+    const rec = recordingRef.current;
+    recordingRef.current = null;
+    setIsRecording(false);
+    const dur = recSeconds;
+    setRecSeconds(0);
+    if (!rec) return;
+
+    setIsBusy(true);
+    try {
+      await rec.stopAndUnloadAsync();
+      const uri = rec.getURI();
+      if (!uri) return;
+      const audioBase64 = await blobToBase64(uri);
+      const context = await buildContextSnapshot();
+
+      try {
+        const fn = httpsCallable(functions, 'aiFamilyAssistant');
+        const res: any = await fn({
+          audioBase64,
+          audioMimeType: 'audio/mp4',
+          history: messages.slice(-8).map((m) => ({ role: m.role, text: m.text })),
+          context,
+        });
+        if (res?.data && res.data.fallbackToLocal === false) {
+          const spoken = String(res.data.transcript || '').trim() || `Voice command (${dur}s)`;
+          appendMsg({ role: 'user', text: spoken, isVoice: true });
+          const badge = await executeAction(res.data.action);
+          appendMsg({
+            role: 'assistant',
+            text: String(res.data.reply || 'Done!'),
+            actionBadge: badge || undefined,
+          });
+          return;
+        }
+      } catch {}
+
+      appendMsg({ role: 'user', text: `Voice command (${dur}s)`, isVoice: true });
+      appendMsg({
+        role: 'assistant',
+        text: 'Voice audio captured! To enable live cloud voice transcription & execution, set GEMINI_API_KEY in Firebase Functions (`firebase functions:secrets:set GEMINI_API_KEY`). Meanwhile, you can tap your keyboard microphone to dictate directly into the chat box!',
+      });
+    } finally {
+      setIsBusy(false);
+    }
   };
 
   const handlePickImage = async (fromCamera: boolean) => {
@@ -318,19 +1026,15 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
     setShowAttachMenu(false);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     const { addedCount } = await FamilyHubService.getInstance().buildSmartWeeklyGroceries(circleId);
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `a-${Date.now()}`,
-        role: 'assistant',
-        text: addedCount > 0
-          ? `Added ${addedCount} unique meal & recipe item${addedCount === 1 ? '' : 's'} to Weekly Groceries.`
-          : 'All meal plan and recipe ingredients are already in your Weekly Groceries list.',
-        time: nowStr(),
-      },
-    ]);
-    scrollToEnd();
+    appendMsg({
+      role: 'assistant',
+      text: addedCount > 0
+        ? `Added ${addedCount} unique meal & recipe item${addedCount === 1 ? '' : 's'} to Weekly Groceries.`
+        : 'All meal plan and recipe ingredients are already in your Weekly Groceries list.',
+    });
   };
+
+  const formatSec = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -344,21 +1048,42 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
           </TouchableOpacity>
           <View style={styles.headerCenter}>
             <Text style={styles.headerTitle}>AI Assistant</Text>
-            <Text style={styles.headerSub}>Family chat helper</Text>
+            <Text style={styles.headerSub}>
+              {voiceModeEnabled ? 'Voice Mode Ready' : 'Ask or command anything'}
+            </Text>
           </View>
-          <TouchableOpacity
-            style={styles.iconCircleBtn}
-            onPress={() => setMessages([{ id: `reset-${Date.now()}`, role: 'assistant', text: 'Chat cleared. How can I help?', time: nowStr() }])}
-          >
-            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-              <Path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-            </Svg>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            <TouchableOpacity
+              style={[styles.iconCircleBtn, voiceModeEnabled && { backgroundColor: '#2F5FD0' }]}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setVoiceModeEnabled((v) => !v);
+              }}
+            >
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={voiceModeEnabled ? '#FFFFFF' : '#17203A'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                <Path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
+              </Svg>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.iconCircleBtn}
+              onPress={() => {
+                setPendingFlow(null);
+                setMessages([{ id: `reset-${Date.now()}`, role: 'assistant', text: 'Chat cleared. How can I help?', time: nowStr() }]);
+              }}
+            >
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              </Svg>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <ScrollView
           ref={scrollRef}
           style={{ flex: 1, paddingHorizontal: 16, paddingTop: 14 }}
+          nestedScrollEnabled={true}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: 16, gap: 10 }}
         >
           {messages.map((m) => (
@@ -369,24 +1094,35 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
               {m.imageUri && (
                 <Image source={{ uri: m.imageUri }} style={styles.bubbleImage} resizeMode="cover" />
               )}
-              <Text style={[styles.bubbleText, m.role === 'user' && { color: '#FFFFFF' }]}>{m.text}</Text>
-              {m.suggestions && m.suggestions.length > 0 && (
-                <TouchableOpacity
-                  style={[styles.importBtn, m.imported && { backgroundColor: '#DCFCE7' }]}
-                  disabled={m.imported}
-                  onPress={() => handleImportSuggestions(m.id, m.suggestions!)}
-                >
-                  <Text style={[styles.importBtnText, m.imported && { color: '#059669' }]}>
-                    {m.imported ? 'Added to Hub' : 'Add to Family Hub'}
+              {m.isVoice && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke={m.role === 'user' ? '#DBEAFE' : '#2F5FD0'} strokeWidth={2.4}>
+                    <Path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                    <Path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  </Svg>
+                  <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 10.5, color: m.role === 'user' ? '#DBEAFE' : '#2F5FD0' }}>
+                    VOICE COMMAND
                   </Text>
-                </TouchableOpacity>
+                </View>
+              )}
+              <Text style={[styles.bubbleText, m.role === 'user' && { color: '#FFFFFF' }]}>{m.text}</Text>
+              {m.actionBadge && (
+                <View style={styles.actionDoneBadge}>
+                  <Text style={styles.actionDoneText}>✓ {m.actionBadge}</Text>
+                </View>
               )}
               <Text style={[styles.bubbleTime, m.role === 'user' && { color: '#DBEAFE' }]}>{m.time}</Text>
             </View>
           ))}
+          {isBusy && (
+            <View style={[styles.bubble, styles.bubbleAi, { flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
+              <ActivityIndicator size="small" color="#2F5FD0" />
+              <Text style={styles.cardSub}>Thinking...</Text>
+            </View>
+          )}
         </ScrollView>
 
-        {/* Bottom + Attachment Tray & Minimal Composer */}
+        {/* Bottom Composer with Voice Mode Recorder */}
         <View style={styles.composerWrap}>
           {pendingImageUri && (
             <View style={styles.pendingImgRow}>
@@ -441,33 +1177,71 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
             </View>
           )}
 
-          <View style={styles.composerRow}>
-            <TouchableOpacity
-              style={[styles.plusBtn, showAttachMenu && { backgroundColor: '#2F5FD0' }]}
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                setShowAttachMenu(!showAttachMenu);
-              }}
-            >
-              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={showAttachMenu ? '#FFFFFF' : '#17203A'} strokeWidth={2.5} strokeLinecap="round">
-                <Path d={showAttachMenu ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
-              </Svg>
-            </TouchableOpacity>
-            <TextInput
-              style={styles.chatInput}
-              placeholder="Message AI Assistant..."
-              placeholderTextColor="#94A3B8"
-              value={input}
-              onChangeText={setInput}
-              onSubmitEditing={() => handleSend()}
-              returnKeyType="send"
-            />
-            <TouchableOpacity style={styles.sendCircleBtn} onPress={() => handleSend()}>
-              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
-                <Path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
-              </Svg>
-            </TouchableOpacity>
-          </View>
+          {isRecording ? (
+            <View style={styles.recordingBar}>
+              <TouchableOpacity style={styles.recCancelBtn} onPress={cancelVoiceRecording}>
+                <Text style={styles.recCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <View style={styles.recCenter}>
+                <View style={styles.recRedDot} />
+                <Text style={styles.recStatusText}>Listening · {formatSec(recSeconds)}</Text>
+              </View>
+              <TouchableOpacity style={styles.recSendBtn} onPress={finishAndSendVoice}>
+                <Text style={styles.recSendText}>Send Voice</Text>
+              </TouchableOpacity>
+            </View>
+          ) : voiceModeEnabled ? (
+            <View style={styles.voiceModePanel}>
+              <TouchableOpacity
+                style={styles.bigMicBtn}
+                onPress={startVoiceRecording}
+                activeOpacity={0.85}
+              >
+                <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                  <Path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
+                </Svg>
+              </TouchableOpacity>
+              <Text style={styles.voiceModeHint}>Tap to speak a command (e.g. "Add milk to pantry")</Text>
+              <TouchableOpacity onPress={() => setVoiceModeEnabled(false)}>
+                <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#2F5FD0' }}>Switch to keyboard</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.composerRow}>
+              <TouchableOpacity
+                style={[styles.plusBtn, showAttachMenu && { backgroundColor: '#2F5FD0' }]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setShowAttachMenu(!showAttachMenu);
+                }}
+              >
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={showAttachMenu ? '#FFFFFF' : '#17203A'} strokeWidth={2.5} strokeLinecap="round">
+                  <Path d={showAttachMenu ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
+                </Svg>
+              </TouchableOpacity>
+              <TextInput
+                style={styles.chatInput}
+                placeholder="Ask or command AI..."
+                placeholderTextColor="#94A3B8"
+                value={input}
+                onChangeText={setInput}
+                onSubmitEditing={() => handleSend()}
+                returnKeyType="send"
+              />
+              <TouchableOpacity style={styles.micCircleBtn} onPress={startVoiceRecording}>
+                <Svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                  <Path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
+                </Svg>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.sendCircleBtn} onPress={() => handleSend()}>
+                <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
+                </Svg>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
       </View>
     </Modal>
@@ -557,7 +1331,7 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
           </View>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ScrollView style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           {liveWeather?.isSevere && liveWeather.severeAlert && (
             <View style={[styles.card, { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5' }]}>
               <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#DC2626' }}>SEVERE WEATHER ADVISORY</Text>
@@ -732,8 +1506,14 @@ const styles = StyleSheet.create({
   bubbleImage: { width: 200, height: 140, borderRadius: 12 },
   bubbleText: { fontFamily: 'Nunito-Bold', fontSize: 13.5, color: '#17203A', lineHeight: 19 },
   bubbleTime: { fontFamily: 'Nunito-Bold', fontSize: 10, color: '#94A3B8', alignSelf: 'flex-end' },
-  importBtn: { backgroundColor: '#EFF6FF', borderRadius: 10, paddingVertical: 7, paddingHorizontal: 12, alignSelf: 'flex-start', borderWidth: 1, borderColor: '#BFDBFE' },
-  importBtnText: { fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#2F5FD0' },
+  actionDoneBadge: {
+    backgroundColor: '#DCFCE7',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    alignSelf: 'flex-start',
+  },
+  actionDoneText: { fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#047857' },
   composerWrap: { backgroundColor: '#FFFFFF', borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingHorizontal: 12, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 28 : 12, gap: 8 },
   pendingImgRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#F8FAFC', borderRadius: 12, padding: 8, borderWidth: 1, borderColor: '#E2E8F0' },
   pendingThumb: { width: 38, height: 38, borderRadius: 8 },
@@ -742,9 +1522,43 @@ const styles = StyleSheet.create({
   attachIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   attachLabel: { fontFamily: 'Nunito-Bold', fontSize: 11.5, color: '#334155' },
   composerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  plusBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
-  chatInput: { flex: 1, height: 42, backgroundColor: '#F8FAFC', borderRadius: 21, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 16, fontFamily: 'Nunito-Bold', fontSize: 14, color: '#17203A' },
+  plusBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
+  chatInput: { flex: 1, height: 42, backgroundColor: '#F8FAFC', borderRadius: 21, borderWidth: 1, borderColor: '#E2E8F0', paddingHorizontal: 14, fontFamily: 'Nunito-Bold', fontSize: 14, color: '#17203A' },
+  micCircleBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', alignItems: 'center', justifyContent: 'center' },
   sendCircleBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#2F5FD0', alignItems: 'center', justifyContent: 'center' },
+  recordingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FEF2F2',
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1.5,
+    borderColor: '#FECACA',
+  },
+  recCancelBtn: { paddingHorizontal: 10, paddingVertical: 6 },
+  recCancelText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13, color: '#64748B' },
+  recCenter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  recRedDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#EF4444' },
+  recStatusText: { fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: '#DC2626' },
+  recSendBtn: { backgroundColor: '#2F5FD0', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 7 },
+  recSendText: { fontFamily: 'Nunito-ExtraBold', fontSize: 13, color: '#FFFFFF' },
+  voiceModePanel: { alignItems: 'center', paddingVertical: 10, gap: 8 },
+  bigMicBtn: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#2F5FD0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 6,
+    shadowColor: '#2F5FD0',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+  },
+  voiceModeHint: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569', textAlign: 'center' },
   weatherMetricsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   metricPill: { backgroundColor: '#FFFFFF', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, borderWidth: 1, borderColor: '#BFDBFE' },
   metricText: { fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#1E3A8A' },

@@ -1,0 +1,24 @@
+[debug] [2026-12-27T19:51:12.066Z] ----------------------------------------------------------------------
+[debug] [2026-12-27T19:51:12.068Z] Command:       C:\Program Files\nodejs\node.exe C:\Users\nbnnp\AppData\Local\npm-cache\_npx\ba4f1959e38407b5\node_modules\firebase-tools\lib\bin\firebase.js deploy --only firestore:rules,storage,functions --project safefamily-safety-app --non-interactive
+[debug] [2026-12-27T19:51:12.068Z] CLI Version:   16.0.1
+[debug] [2026-12-27T19:51:12.068Z] Platform:      win32
+[debug] [2026-12-27T19:51:12.068Z] Node Version:  v24.19.0
+[debug] [2026-12-27T19:51:12.068Z] Detected Agent: antigravity
+[debug] [2026-12-27T19:51:12.068Z] Time:          Mon Dec 28 2026 01:36:12 GMT+0545 (Nepal Time)
+[debug] [2026-12-27T19:51:12.069Z] ----------------------------------------------------------------------
+[debug] 
+[debug] [2026-12-27T19:51:14.018Z] > command requires scopes: ["email","openid","https://www.googleapis.com/auth/cloudplatformprojects.readonly","https://www.googleapis.com/auth/firebase","https://www.googleapis.com/auth/cloud-platform"]
+[debug] [2026-12-27T19:51:14.018Z] > authorizing via signed-in user (sadhananabin@gmail.com)
+[debug] [2026-12-27T19:51:14.018Z] [iam] checking project safefamily-safety-app for permissions ["cloudfunctions.functions.create","cloudfunctions.functions.delete","cloudfunctions.functions.get","cloudfunctions.functions.list","cloudfunctions.functions.update","cloudfunctions.operations.get","datastore.indexes.create","datastore.indexes.delete","datastore.indexes.list","datastore.indexes.update","firebase.projects.get","firebaserules.releases.create","firebaserules.releases.update","firebaserules.rulesets.create"]
+[debug] [2026-12-27T19:51:14.030Z] Checked if tokens are valid: true, expires at: 1798403011478
+[debug] [2026-12-27T19:51:14.030Z] Checked if tokens are valid: true, expires at: 1798403011478
+[debug] [2026-12-27T19:51:14.031Z] >>> [apiv2][query] POST https://cloudresourcemanager.googleapis.com/v1/projects/safefamily-safety-app:testIamPermissions [none]
+[debug] [2026-12-27T19:51:14.031Z] >>> [apiv2][(partial)header] POST https://cloudresourcemanager.googleapis.com/v1/projects/safefamily-safety-app:testIamPermissions  x-goog-user-project=safefamily-safety-app
+[debug] [2026-12-27T19:51:14.032Z] >>> [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/safefamily-safety-app:testIamPermissions {"permissions":["cloudfunctions.functions.create","cloudfunctions.functions.delete","cloudfunctions.functions.get","cloudfunctions.functions.list","cloudfunctions.functions.update","cloudfunctions.operations.get","datastore.indexes.create","datastore.indexes.delete","datastore.indexes.list","datastore.indexes.update","firebase.projects.get","firebaserules.releases.create","firebaserules.releases.update","firebaserules.rulesets.create"]}
+[debug] [2026-12-27T19:51:14.563Z] <<< [apiv2][status] POST https://cloudresourcemanager.googleapis.com/v1/projects/safefamily-safety-app:testIamPermissions 200
+[debug] [2026-12-27T19:51:14.563Z] <<< [apiv2][body] POST https://cloudresourcemanager.googleapis.com/v1/projects/safefamily-safety-app:testIamPermissions {"permissions":["cloudfunctions.functions.create","cloudfunctions.functions.delete","cloudfunctions.functions.get","cloudfunctions.functions.list","cloudfunctions.functions.update","cloudfunctions.operations.get","datastore.indexes.create","datastore.indexes.delete","datastore.indexes.list","datastore.indexes.update","firebase.projects.get","firebaserules.releases.create","firebaserules.releases.update","firebaserules.rulesets.create"]}
+[debug] [2026-12-27T19:51:14.564Z] Checked if tokens are valid: true, expires at: 1798403011478
+[debug] [2026-12-27T19:51:14.564Z] Checked if tokens are valid: true, expires at: 1798403011478
+[debug] [2026-12-27T19:51:14.564Z] >>> [apiv2][query] POST https://iam.googleapis.com/v1/projects/safefamily-safety-app/serviceAccounts/safefamily-safety-app@appspot.gserviceaccount.com:testIamPermissions [none]
+[debug] [2026-12-27T19:51:14.564Z] >>> [apiv2][(partial)header] POST https://iam.googleapis.com/v1/projects/safefamily-safety-app/serviceAccounts/safefamily-safety-app@appspot.gserviceaccount.com:testIamPermissions  x-goog-user-project=safefamily-safety-app
+[debug] [2026-12-27T19:51:14.564Z] >>> [apiv2][body] POST https://iam.googleapis.com/v1/projects/safefamily-safety-app/serviceAccounts/safefamily-safety-app@appspot.gserviceaccount.com:testIamPermissions {"permissions":["iam.serviceAccounts.actAs"]}

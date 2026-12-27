@@ -404,6 +404,11 @@ rules_version = '2';
 //      - activities: list (optional, max 60 items)
 //      - updatedAt: timestamp (optional)
 //
+// 21. Subcollection: server-managed member geofence states
+//    Path: /circles/{circleId}/memberStates/{memberId}
+//    Access: Circle members may read; server-managed (Admin SDK write-only, client writes denied)
+//    Purpose: Previous geofence zone states used for background enter/exit evaluation
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -1621,6 +1626,16 @@ service cloud.firestore {
           resource.data.userId == request.auth.uid ||
           isCircleOrganizer(circleId)
         );
+      }
+
+      // =============================================================
+      // Subcollection 21: Server-Managed Member Geofence States
+      // Path: /circles/{circleId}/memberStates/{memberId}
+      // =============================================================
+      // Server-managed previous geofence zone states for background enter/exit evaluation (Admin SDK write-only)
+      match /memberStates/{memberId} {
+        allow read: if isMemberOfCircle(circleId);
+        allow write: if false;
       }
     }
 

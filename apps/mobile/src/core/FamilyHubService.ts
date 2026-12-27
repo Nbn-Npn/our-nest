@@ -111,6 +111,12 @@ export interface FamilyGalleryItem {
   createdAt: number;
 }
 
+export interface FamilyNoteDrawingPath {
+  d: string;
+  color: string;
+  width: number;
+}
+
 export interface FamilyNote {
   id: string;
   title: string;
@@ -120,6 +126,8 @@ export interface FamilyNote {
   pinned: boolean;
   createdBy: string;
   sharedWith: string[]; // ['PRIVATE'], ['ALL'], or specific member names
+  images?: string[];
+  drawings?: { paths: FamilyNoteDrawingPath[] };
   createdAt: number;
   updatedAt: number;
 }

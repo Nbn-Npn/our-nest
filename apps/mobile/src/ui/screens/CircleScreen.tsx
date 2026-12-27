@@ -13,8 +13,14 @@ import {
   Switch,
   Animated,
   PanResponder,
+  LayoutAnimation,
+  UIManager,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useGuardian } from '../../context/GuardianContext';
@@ -526,11 +532,14 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     persistTileOrder(reset);
   };
 
-  const createRadioPanResponder = (tileKey: string) =>
+  const isCustomOrder = tileOrder.some((k, i) => k !== DEFAULT_NEST_TILE_ORDER[i]);
+
+  const createBurgerPanResponder = (tileKey: string) =>
     PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, gs) =>
-        Math.abs(gs.dx) > 5 || Math.abs(gs.dy) > 5,
+      onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponderCapture: () => true,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
         const rect = tileRectsRef.current[tileKey];
@@ -538,8 +547,6 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         dragOriginRef.current = rect;
         lastSwapTargetRef.current = null;
         draggingKeyRef.current = tileKey;
-        setArrangeMode(true);
-        setSelectedSwapKey(tileKey);
         setDraggingKey(tileKey);
         setDragCardSize({ width: rect.width, height: rect.height });
         dragPos.setValue({ x: rect.x, y: rect.y });
@@ -572,6 +579,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
           if (fromIdx !== -1 && toIdx !== -1 && fromIdx !== toIdx) {
             const [moved] = curr.splice(fromIdx, 1);
             curr.splice(toIdx, 0, moved);
+            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
             tileOrderRef.current = curr;
             setTileOrder(curr);
             Haptics.selectionAsync();
@@ -584,6 +592,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         draggingKeyRef.current = null;
         dragOriginRef.current = null;
         lastSwapTargetRef.current = null;
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
         setDraggingKey(null);
         persistTileOrder(tileOrderRef.current);
       },
@@ -599,7 +608,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   const panRespondersMap = useMemo(() => {
     const map: Record<string, ReturnType<typeof PanResponder.create>> = {};
     for (const k of DEFAULT_NEST_TILE_ORDER) {
-      map[k] = createRadioPanResponder(k);
+      map[k] = createBurgerPanResponder(k);
     }
     return map;
   }, []);
@@ -955,37 +964,18 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         />
 
         {/* ============================================================ */}
-        {/* 1. REORDERABLE NEST TILES (RADIO BUTTON & DRAG TO ARRANGE)   */}
+        {/* 1. REORDERABLE NEST TILES (BURGER ICON DRAG-TO-ARRANGE)      */}
         {/* ============================================================ */}
-        {arrangeMode && (
-          <View style={styles.arrangeBar}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.arrangeBarTitle}>Arrange Nest Order</Text>
-              <Text style={styles.arrangeBarSub}>
-                {selectedSwapKey
-                  ? 'Tap another radio button to swap, or drag a radio dot'
-                  : 'Drag any radio button or tap two to swap tiles'}
-              </Text>
-            </View>
+        {isCustomOrder && (
+          <View style={styles.customOrderChipRow}>
             <TouchableOpacity style={styles.arrangeResetBtn} onPress={handleResetTileOrder}>
-              <Text style={styles.arrangeResetText}>Reset</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.arrangeDoneBtn}
-              onPress={() => {
-                setArrangeMode(false);
-                setSelectedSwapKey(null);
-                persistTileOrder(tileOrderRef.current);
-              }}
-            >
-              <Text style={styles.arrangeDoneText}>Done</Text>
+              <Text style={styles.arrangeResetText}>Reset Order</Text>
             </TouchableOpacity>
           </View>
         )}
 
         <View style={styles.hubGrid}>
           {orderedNestTiles.map((tile) => {
-            const isSelected = arrangeMode && selectedSwapKey === tile.key;
             const isBeingDragged = draggingKey === tile.key;
             const isFeatured = tile.key === 'people' || tile.key === 'places';
             const pan = panRespondersMap[tile.key];
@@ -1003,26 +993,15 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                     borderColor: (tile as any).cardBorder,
                     borderWidth: 1.5,
                   },
-                  isSelected && styles.hubCardSelected,
                   isBeingDragged && styles.hubCardDragPlaceholder,
                 ]}
               >
                 <TouchableOpacity
                   style={styles.hubCardInner}
                   onPress={() => {
-                    if (arrangeMode) {
-                      handleRadioTap(tile.key);
-                      return;
-                    }
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                     tile.onPress();
                   }}
-                  onLongPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                    setArrangeMode(true);
-                    setSelectedSwapKey(tile.key);
-                  }}
-                  delayLongPress={350}
                   activeOpacity={0.82}
                 >
                   <View style={styles.hubCardTop}>
@@ -1051,23 +1030,16 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                   </View>
                 </TouchableOpacity>
 
-                {/* Small Radio Button & Drag Handle (top-right) */}
+                {/* Burger Icon Drag Handle (press & drag directly to rearrange smoothly) */}
                 <View
                   {...(pan ? pan.panHandlers : {})}
-                  style={styles.radioHitArea}
+                  style={styles.burgerHitArea}
                 >
-                  <TouchableOpacity
-                    style={[
-                      styles.radioOuter,
-                      isSelected && styles.radioOuterActive,
-                      arrangeMode && !isSelected && styles.radioOuterArrange,
-                    ]}
-                    onPress={() => handleRadioTap(tile.key)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    activeOpacity={0.7}
-                  >
-                    {isSelected && <View style={styles.radioInnerDot} />}
-                  </TouchableOpacity>
+                  <View style={styles.burgerPill}>
+                    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth={2.4} strokeLinecap="round">
+                      <Path d="M4 7h16M4 12h16M4 17h16" />
+                    </Svg>
+                  </View>
                 </View>
               </View>
             );
@@ -1085,7 +1057,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                   height: dragCardSize.height,
                   transform: [
                     ...dragPos.getTranslateTransform(),
-                    { scale: 1.05 },
+                    { scale: 1.06 },
                   ],
                 },
                 (draggingTile.key === 'people' || draggingTile.key === 'places') && {
@@ -1103,8 +1075,10 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                   {draggingTile.icon}
                 </View>
               </View>
-              <View style={[styles.radioOuter, styles.radioOuterActive, styles.radioOverlayPos]}>
-                <View style={styles.radioInnerDot} />
+              <View style={[styles.burgerPill, styles.burgerPillActive, styles.burgerOverlayPos]}>
+                <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.4} strokeLinecap="round">
+                  <Path d="M4 7h16M4 12h16M4 17h16" />
+                </Svg>
               </View>
             </Animated.View>
           )}
@@ -2521,45 +2495,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
-  radioHitArea: {
+  customOrderChipRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginBottom: -6,
+  },
+  burgerHitArea: {
     position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 30,
-    height: 30,
+    top: 4,
+    right: 4,
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 10,
+    zIndex: 12,
   },
-  radioOuter: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 1.8,
-    borderColor: '#CBD5E1',
-    backgroundColor: 'rgba(255,255,255,0.9)',
+  burgerPill: {
+    width: 24,
+    height: 24,
+    borderRadius: 8,
+    backgroundColor: 'rgba(241, 245, 249, 0.92)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  radioOuterArrange: {
-    borderColor: '#64748B',
-    borderWidth: 2,
-  },
-  radioOuterActive: {
-    borderColor: '#2F5FD0',
-    borderWidth: 2,
-    backgroundColor: '#EFF6FF',
-  },
-  radioInnerDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+  burgerPillActive: {
     backgroundColor: '#2F5FD0',
   },
-  radioOverlayPos: {
+  burgerOverlayPos: {
     position: 'absolute',
-    top: 12,
-    right: 12,
+    top: 9,
+    right: 9,
   },
   arrangeBar: {
     flexDirection: 'row',

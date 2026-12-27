@@ -918,10 +918,10 @@ export const FirebaseService = {
     return await getDownloadURL(fileRef);
   },
 
-  // Upload Circle Media (Documents, Gallery, Recipes, Prescriptions) to Firebase Storage
+  // Upload Circle Media (Documents, Gallery, Recipes, Prescriptions, Notes) to Firebase Storage
   async uploadCircleMedia(
     circleId: string,
-    folder: 'documents' | 'gallery' | 'recipes' | 'prescriptions',
+    folder: 'documents' | 'gallery' | 'recipes' | 'prescriptions' | 'notes',
     uri: string
   ): Promise<string> {
     if (!circleId || !uri) return uri;

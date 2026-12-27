@@ -255,7 +255,19 @@ exports.onMessageCreated = onDocumentCreated(
   }
 );
 
-// Fan out live GPS updates to active non-expired public Guest Passes
+function haversineMetersServer(lat1, lon1, lat2, lon2) {
+  const R = 6371e3;
+  const p1 = (lat1 * Math.PI) / 180;
+  const p2 = (lat2 * Math.PI) / 180;
+  const dp = ((lat2 - lat1) * Math.PI) / 180;
+  const dl = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dp / 2) * Math.sin(dp / 2) +
+    Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+  return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+// Fan out live GPS updates to active Guest Passes AND run server-side Geofence evaluation
 exports.onLocationUpdated = onDocumentWritten(
   'circles/{circleId}/locations/{memberId}',
   async (event) => {
@@ -266,8 +278,10 @@ exports.onLocationUpdated = onDocumentWritten(
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return;
 
     const { circleId, memberId } = event.params;
+    const memberName = String(after.name || 'A member');
     const nowMs = Date.now();
-    // Look up member's active passes inside the circle (has createdById), then update public mirror
+
+    // 1. Live Guest Pass Fan-Out
     const circlePassesSnap = await db
       .collection(`circles/${circleId}/guestPasses`)
       .where('createdById', '==', memberId)
@@ -275,34 +289,125 @@ exports.onLocationUpdated = onDocumentWritten(
       .get()
       .catch(() => null);
 
-    if (!circlePassesSnap || circlePassesSnap.empty) return;
-
-    const updates = [];
-    circlePassesSnap.forEach((docSnap) => {
-      const p = docSnap.data() || {};
-      const token = p.token ? String(p.token).trim().toUpperCase() : '';
-      if (!token) return;
-      const rawExp = p.expiresAt;
-      const expMs =
-        rawExp && typeof rawExp.toMillis === 'function'
-          ? rawExp.toMillis()
-          : rawExp
-          ? new Date(rawExp).getTime()
-          : 0;
-      if (expMs && expMs < nowMs) return;
-      updates.push(
-        db.doc(`guestPasses/${token}`)
-          .update({
-            latitude: lat,
-            longitude: lng,
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          })
-          .catch(() => {})
-      );
-    });
-    if (updates.length > 0) {
-      await Promise.all(updates);
+    if (circlePassesSnap && !circlePassesSnap.empty) {
+      const updates = [];
+      circlePassesSnap.forEach((docSnap) => {
+        const p = docSnap.data() || {};
+        const token = p.token ? String(p.token).trim().toUpperCase() : '';
+        if (!token) return;
+        const rawExp = p.expiresAt;
+        const expMs =
+          rawExp && typeof rawExp.toMillis === 'function'
+            ? rawExp.toMillis()
+            : rawExp
+            ? new Date(rawExp).getTime()
+            : 0;
+        if (expMs && expMs < nowMs) return;
+        updates.push(
+          db.doc(`guestPasses/${token}`)
+            .update({
+              latitude: lat,
+              longitude: lng,
+              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            })
+            .catch(() => {})
+        );
+      });
+      if (updates.length > 0) await Promise.all(updates);
     }
+
+    // 2. Server-side Geofence Enter / Exit Evaluation (works even when app is killed!)
+    try {
+      const [zonesSnap, stateSnap] = await Promise.all([
+        db.collection(`circles/${circleId}/geofences`).get().catch(() => null),
+        db.doc(`circles/${circleId}/memberStates/${memberId}`).get().catch(() => null),
+      ]);
+      if (!zonesSnap || zonesSnap.empty) return;
+
+      const prevInside = Array.isArray(stateSnap?.data()?.insideZoneIds)
+        ? stateSnap.data().insideZoneIds.map(String)
+        : [];
+      const hasPrevState = Boolean(stateSnap && stateSnap.exists);
+      const currInside = [];
+      const alertsToCreate = [];
+
+      zonesSnap.forEach((zDoc) => {
+        const z = zDoc.data() || {};
+        if (z.is_active === false || z.isActive === false) return;
+        const zLat = Number(z.center?.latitude ?? z.centerLat ?? z.latitude);
+        const zLng = Number(z.center?.longitude ?? z.centerLng ?? z.longitude);
+        const radius = Math.max(30, Number(z.radius_meters ?? z.radiusMeters ?? 150));
+        if (!Number.isFinite(zLat) || !Number.isFinite(zLng)) return;
+
+        const dist = haversineMetersServer(lat, lng, zLat, zLng);
+        const isInside = dist <= radius;
+        if (isInside) currInside.push(zDoc.id);
+
+        if (!hasPrevState) return; // First fix initializes state without spamming alerts
+        const wasInside = prevInside.includes(zDoc.id);
+        const zoneName = String(z.name || 'Saved Zone');
+        const isDanger = String(z.type || z.zoneType || '').toUpperCase().includes('DANGER');
+
+        if (!wasInside && isInside) {
+          alertsToCreate.push({
+            type: isDanger ? 'danger' : 'arrival',
+            title: isDanger
+              ? `Danger Zone Alert: ${memberName} entered ${zoneName}`
+              : `${memberName} arrived at ${zoneName}`,
+            subtitle: isDanger
+              ? `Entered restricted/danger area (${Math.round(dist)}m from center)`
+              : `Safe zone arrival confirmed automatically`,
+            iconBg: isDanger ? '#FEE2E2' : '#DDF1EE',
+            iconStroke: isDanger ? '#DC2626' : '#0F7F72',
+          });
+        } else if (wasInside && !isInside) {
+          alertsToCreate.push({
+            type: isDanger ? 'danger' : 'departure',
+            title: isDanger
+              ? `${memberName} left danger zone ${zoneName}`
+              : `${memberName} left ${zoneName}`,
+            subtitle: isDanger
+              ? 'Moved outside danger zone boundary'
+              : 'Departed from saved place',
+            iconBg: isDanger ? '#ECFDF5' : '#EFF6FF',
+            iconStroke: isDanger ? '#059669' : '#2F5FD0',
+          });
+        }
+      });
+
+      const changed =
+        !hasPrevState ||
+        currInside.length !== prevInside.length ||
+        currInside.some((id) => !prevInside.includes(id));
+
+      if (changed) {
+        await db.doc(`circles/${circleId}/memberStates/${memberId}`).set(
+          {
+            insideZoneIds: currInside,
+            lastLat: lat,
+            lastLng: lng,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+
+      if (alertsToCreate.length > 0) {
+        await Promise.all(
+          alertsToCreate.map((a) => {
+            const ref = db.collection(`circles/${circleId}/alerts`).doc();
+            return ref.set({
+              id: ref.id,
+              circleId,
+              userId: memberId,
+              userName: memberName,
+              ...a,
+              timestamp: nowMs,
+            }).catch(() => {});
+          })
+        );
+      }
+    } catch {}
   }
 );
 
@@ -555,6 +660,121 @@ exports.checkOverdueElderlyCheckIns = onSchedule('every 15 minutes', async () =>
       iconBg: '#FEF3C7',
       iconStroke: '#D97706',
     }).catch(() => {});
+  }
+});
+
+// Daily TTL cleanup for expired guestPasses, hazards, old calls, and 30d+ history
+exports.cleanupExpiredData = onSchedule('every 24 hours', async () => {
+  const now = Date.now();
+  const oneDayAgo = new Date(now - 24 * 3600000);
+  const sevenDaysAgo = new Date(now - 7 * 24 * 3600000);
+  const thirtyDaysAgo = new Date(now - 30 * 24 * 3600000);
+
+  const deleteByQuery = async (q) => {
+    const snap = await q.limit(200).get().catch(() => null);
+    if (!snap || snap.empty) return;
+    const batch = db.batch();
+    snap.forEach((d) => batch.delete(d.ref));
+    await batch.commit().catch(() => {});
+  };
+
+  await Promise.all([
+    deleteByQuery(db.collection('guestPasses').where('expiresAt', '<', admin.firestore.Timestamp.fromDate(oneDayAgo))),
+    deleteByQuery(db.collectionGroup('hazards').where('expiresAt', '<', new Date(now).toISOString())),
+    deleteByQuery(db.collectionGroup('calls').where('createdAt', '<', admin.firestore.Timestamp.fromDate(sevenDaysAgo))),
+    deleteByQuery(db.collectionGroup('trips').where('createdAt', '<', admin.firestore.Timestamp.fromDate(thirtyDaysAgo))),
+    deleteByQuery(db.collectionGroup('routeDays').where('updatedAt', '<', admin.firestore.Timestamp.fromDate(thirtyDaysAgo))),
+    deleteByQuery(db.collectionGroup('timeline').where('timestamp', '<', thirtyDaysAgo.getTime())),
+  ]);
+});
+
+// Multimodal AI Family Assistant (Text + Voice Audio via Gemini 2.5 Flash)
+exports.aiFamilyAssistant = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Sign in required to use AI Assistant.');
+  }
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    return { fallbackToLocal: true };
+  }
+
+  const message = String(request.data?.message || '').trim();
+  const audioBase64 = request.data?.audioBase64 ? String(request.data.audioBase64) : '';
+  const audioMimeType = String(request.data?.audioMimeType || 'audio/mp4');
+  const history = Array.isArray(request.data?.history) ? request.data.history.slice(-10) : [];
+  const context = request.data?.context || {};
+
+  if (!message && !audioBase64) {
+    throw new HttpsError('invalid-argument', 'Provide a text message or voice command audio.');
+  }
+
+  const systemPrompt = [
+    'You are the OUR NEST family app AI assistant. You can answer questions about the family AND execute any app action directly.',
+    'Always respond ONLY with valid JSON matching this exact schema (no markdown fences):',
+    '{',
+    '  "transcript": "string (if audio was given, exact words spoken; else empty)",',
+    '  "reply": "string (short friendly response or follow-up question)",',
+    '  "action": { "type": "none|add_pantry_item|add_grocery_item|add_task|add_calendar_event|add_expense|add_subscription|add_meal|add_recipe|add_note|add_special_day|add_timetable|add_prescription|add_senior_suggestion|send_message|start_walk_home|toggle_ghost_mode", "payload": {} },',
+    '  "needsFollowUp": false',
+    '}',
+    'Rules:',
+    '- If the user asks to add/create something and key details are missing (e.g. "add milk to pantry" without quantity/expiry), set action.type="none", needsFollowUp=true, and ask a crisp follow-up question for the missing details (e.g. quantity, expiry or "skip").',
+    '- Once you have enough details (or the user says "skip"), emit the executable action.type and payload.',
+    'Family context JSON: ' + JSON.stringify(context).slice(0, 6000),
+  ].join('\n');
+
+  const userParts = [];
+  if (audioBase64) {
+    userParts.push({
+      inlineData: {
+        mimeType: audioMimeType,
+        data: audioBase64,
+      },
+    });
+    userParts.push({
+      text: message || 'Transcribe this voice command into "transcript" and respond/act accordingly.',
+    });
+  } else {
+    userParts.push({ text: message });
+  }
+
+  const contents = [
+    ...history.map((h) => ({
+      role: h.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: String(h.text || '').slice(0, 600) }],
+    })),
+    { role: 'user', parts: userParts },
+  ];
+
+  try {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents,
+        generationConfig: {
+          temperature: 0.3,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+    if (!res.ok) {
+      return { fallbackToLocal: true };
+    }
+    const json = await res.json();
+    const text = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const parsed = JSON.parse(text);
+    return {
+      fallbackToLocal: false,
+      transcript: String(parsed.transcript || ''),
+      reply: String(parsed.reply || 'Done!'),
+      action: parsed.action || { type: 'none', payload: {} },
+      needsFollowUp: Boolean(parsed.needsFollowUp),
+    };
+  } catch {
+    return { fallbackToLocal: true };
   }
 });
 

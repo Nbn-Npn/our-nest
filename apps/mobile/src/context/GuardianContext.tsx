@@ -397,7 +397,6 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [circleId, setCircleId] = useState('');
   const [circleName, setCircleName] = useState('');
   const [activeInviteCode, setActiveInviteCode] = useState('');
-  const [userRole] = useState<UserRole>(UserRole.PARENT);
   const [currentMotionState, setCurrentMotionState] = useState<MotionState>(MotionState.STATIONARY);
   const [currentLocation, setCurrentLocation] = useState<DeviceLocationPing | null>(null);
   const [telemetryLatencyMs, setTelemetryLatencyMs] = useState<number>(45);
@@ -431,6 +430,13 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     statusText: 'Active now',
   };
   const [userProfile, setUserProfile] = useState<UserProfile>(emptyProfile);
+  const userRole: UserRole = (() => {
+    const r = String(userProfile.role || '').trim().toUpperCase();
+    if (r === 'CHILD' || r === 'SON' || r === 'DAUGHTER' || r === 'TEEN' || r.includes('KID')) return UserRole.CHILD;
+    if (r === 'ELDERLY' || r === 'GRANDPARENT' || r === 'SENIOR') return UserRole.GRANDPARENT;
+    if (r === 'PET' || r === 'PET_TRACKER') return UserRole.PET;
+    return UserRole.PARENT;
+  })();
   const userProfileRef = useRef<UserProfile>(emptyProfile);
   userProfileRef.current = userProfile;
 
@@ -500,13 +506,14 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     });
   };
 
-  // Sync Home geofence center into TravelTrackingService for accurate ETA alerts
+  // Sync Home geofence center & radius into TravelTrackingService for accurate ETA alerts & indoor filter
   useEffect(() => {
     const home = geofences.find((g) => g.is_active !== false && g.name.toLowerCase().includes('home'));
     const lat = home?.center?.latitude ?? home?.coordinates?.[0]?.latitude;
     const lng = home?.center?.longitude ?? home?.coordinates?.[0]?.longitude;
+    const radius = home?.radius_meters ?? 90;
     if (lat !== undefined && lng !== undefined) {
-      TravelTrackingService.getInstance().setHomeLocation(lat, lng);
+      TravelTrackingService.getInstance().setHomeLocation(lat, lng, radius);
     }
   }, [geofences]);
 
@@ -2181,10 +2188,21 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   };
 
   const pingDevice = async (targetDeviceId: string) => {
-    setDevices((prev) =>
-      prev.map((d) => (d.id === targetDeviceId ? { ...d, lastSync: 'Pinged just now', status: 'ONLINE' } : d))
-    );
-    await ApiService.pingDevice(circleId, targetDeviceId).catch(() => {});
+    let updatedDev: ConnectedDeviceItem | null = null;
+    setDevices((prev) => {
+      const next = prev.map((d) => {
+        if (d.id === targetDeviceId) {
+          updatedDev = { ...d, lastSync: 'Pinged just now', status: 'ONLINE' };
+          return updatedDev;
+        }
+        return d;
+      });
+      AsyncStorage.setItem('@safefamily_saved_devices', JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+    if (circleId && updatedDev) {
+      await FirebaseService.saveDevice(circleId, updatedDev).catch(() => {});
+    }
   };
 
   const simulateDrivingTest = async () => {
@@ -2823,18 +2841,21 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       : payload.obdFaultCode
       ? `⚠️ OBD-II Fault: ${payload.obdFaultCode}`
       : payload.healthSummary || 'Diagnostics OK · All sensors nominal';
+    let updatedDev: ConnectedDeviceItem | null = null;
     setDevices((prev) => {
-      const next = prev.map((d) =>
-        d.id === targetDeviceId
-          ? {
-              ...d,
-              ...(payload.battery !== undefined ? { battery: payload.battery } : {}),
-              healthSummary: summaryText,
-              fallDetected: Boolean(payload.fallDetected),
-              lastSync: 'Checked just now',
-            }
-          : d
-      );
+      const next = prev.map((d) => {
+        if (d.id === targetDeviceId) {
+          updatedDev = {
+            ...d,
+            ...(payload.battery !== undefined ? { battery: payload.battery } : {}),
+            healthSummary: summaryText,
+            fallDetected: Boolean(payload.fallDetected),
+            lastSync: 'Checked just now',
+          };
+          return updatedDev;
+        }
+        return d;
+      });
       AsyncStorage.setItem('@safefamily_saved_devices', JSON.stringify(next)).catch(() => {});
       return next;
     });
@@ -2851,16 +2872,9 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         iconStroke: '#EF4444',
       }).catch(() => {});
     }
-    try {
-      const res = await ApiService.sendDeviceTelemetry(circleId, targetDeviceId, { ...payload, healthSummary: summaryText });
-      if (res?.device) {
-        setDevices((prev) => {
-          const next = prev.map((d) => (d.id === targetDeviceId ? { ...d, ...res.device } : d));
-          AsyncStorage.setItem('@safefamily_saved_devices', JSON.stringify(next)).catch(() => {});
-          return next;
-        });
-      }
-    } catch {}
+    if (circleId && updatedDev) {
+      await FirebaseService.saveDevice(circleId, updatedDev).catch(() => {});
+    }
   };
 
   const needsCircleSetup = Boolean(authUser && circlesResolved && userCircles.length === 0 && !circleId);
