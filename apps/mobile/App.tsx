@@ -559,7 +559,7 @@ const MainNavigation: React.FC = () => {
       {/* Inbox & Notifications Modal */}
       {isInboxOpen && (
       <InboxModal
-        visible={isInboxOpen}
+        visible={isInboxOpen && !activeCall}
         initialChatId={pendingInboxChatId}
         onClose={() => {
           setLastInboxSeenAt(Date.now());

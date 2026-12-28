@@ -77,6 +77,29 @@ export const auth: Auth = createPersistentAuth();
 export const storage = getStorage(app);
 export const functions = getFunctions(app);
 
+// Pure JS base64 -> Uint8Array decoder (works reliably in Hermes with no polyfills)
+function base64ToUint8Array(base64: string): Uint8Array {
+  const clean = base64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const lookup = new Uint8Array(256);
+  for (let i = 0; i < chars.length; i++) lookup[chars.charCodeAt(i)] = i;
+  let bufferLength = Math.floor((clean.length * 3) / 4);
+  if (clean.endsWith('==')) bufferLength -= 2;
+  else if (clean.endsWith('=')) bufferLength -= 1;
+  const bytes = new Uint8Array(Math.max(0, bufferLength));
+  let p = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const enc1 = lookup[clean.charCodeAt(i)];
+    const enc2 = lookup[clean.charCodeAt(i + 1)];
+    const enc3 = lookup[clean.charCodeAt(i + 2)];
+    const enc4 = lookup[clean.charCodeAt(i + 3)];
+    if (p < bytes.length) bytes[p++] = (enc1 << 2) | (enc2 >> 4);
+    if (p < bytes.length) bytes[p++] = ((enc2 & 15) << 4) | (enc3 >> 2);
+    if (p < bytes.length) bytes[p++] = ((enc3 & 3) << 6) | (enc4 & 63);
+  }
+  return bytes;
+}
+
 // Remove undefined keys so Firestore SDK never crashes on setDoc/updateDoc
 function stripUndefined<T extends Record<string, any>>(obj: T): Partial<T> {
   const out: Record<string, any> = {};
@@ -1056,17 +1079,34 @@ export const FirebaseService = {
   },
 
   // Circle Chat & Cloud Storage
-  async uploadChatImage(circleId: string, uri: string): Promise<string> {
+  async uploadChatImage(circleId: string, uri: string, base64?: string | null): Promise<string> {
+    if (!circleId) throw new Error('No active Nest selected.');
+    const filename = `img_${Date.now()}_${Math.random().toString(36).substring(2, 9)}.jpg`;
+    const fileRef = storageRef(storage, `circles/${circleId}/chat_media/${filename}`);
+    const metadata = { contentType: 'image/jpeg' };
+
     try {
-      const response = await fetch(uri);
-      const blob = await response.blob();
-      const filename = `img_${Date.now()}_${Math.random().toString(36).substring(7)}.jpg`;
-      const fileRef = storageRef(storage, `circles/${circleId}/chat_media/${filename}`);
-      await uploadBytes(fileRef, blob);
-      return await getDownloadURL(fileRef);
+      if (base64 && base64.length > 0) {
+        const bytes = base64ToUint8Array(base64);
+        await uploadBytes(fileRef, bytes, metadata);
+      } else {
+        const response = await fetch(uri);
+        const blob = await response.blob();
+        await uploadBytes(fileRef, blob, {
+          contentType: blob.type && blob.type.startsWith('image/') ? blob.type : 'image/jpeg',
+        });
+      }
+      const downloadUrl = await getDownloadURL(fileRef);
+      if (!downloadUrl || !downloadUrl.startsWith('http')) {
+        throw new Error('Invalid download URL returned from storage.');
+      }
+      return downloadUrl;
     } catch (e: any) {
-      console.log('[FirebaseService] Cloud Storage upload error, using local/data URI fallback:', e.message);
-      return uri;
+      console.log('[FirebaseService] Chat image upload failed:', e?.code, e?.message);
+      if (String(e?.code || '').includes('unauthorized') || String(e?.message || '').includes('403')) {
+        throw new Error('Photo upload blocked by permissions. Please make sure you are signed into this Nest.');
+      }
+      throw new Error(e?.message || 'Photo upload failed. Check your internet connection and try again.');
     }
   },
 

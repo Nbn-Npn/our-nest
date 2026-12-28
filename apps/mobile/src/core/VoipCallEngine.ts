@@ -1,3 +1,4 @@
+import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import {
   RTCPeerConnection,
   RTCSessionDescription,
@@ -108,19 +109,32 @@ async function resolveIceServers(): Promise<IceServerConfig[]> {
 class VoipCallEngineImpl {
   private pc: RTCPeerConnection | null = null;
   private localStream: MediaStream | null = null;
+  private remoteStream: MediaStream | null = null;
   private unsubs: Array<() => void> = [];
   private activeCallId: string | null = null;
   private onState: ((s: VoipConnectionState) => void) | null = null;
   private isMuted = false;
   private iceRestartAttempted = false;
   private lastOfferSdp = '';
+  private connectTimeout: ReturnType<typeof setTimeout> | null = null;
 
   private emit(state: VoipConnectionState) {
     this.onState?.(state);
   }
 
   private async prepareAudioSession(speakerOn: boolean) {
-    await Audio.requestPermissionsAsync().catch(() => {});
+    if (Platform.OS === 'android') {
+      const res = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+      if (res !== PermissionsAndroid.RESULTS.GRANTED) {
+        throw new Error('Microphone permission is required for voice calls.');
+      }
+      NativeModules.OurNestSos?.setCallAudioMode?.(true, speakerOn);
+      return;
+    }
+    const perm = await Audio.requestPermissionsAsync().catch(() => null);
+    if (perm && !perm.granted) {
+      throw new Error('Microphone permission is required for voice calls.');
+    }
     await Audio.setAudioModeAsync({
       allowsRecordingIOS: true,
       playsInSilentModeIOS: true,
@@ -175,12 +189,28 @@ class VoipCallEngineImpl {
     const candColName = role === 'caller' ? 'callerCandidates' : 'calleeCandidates';
     const candCol = collection(db, 'circles', circleId, 'calls', callId, candColName);
 
+    (pc as any).addEventListener('track', (event: any) => {
+      if (event?.track) {
+        try {
+          event.track.enabled = true;
+        } catch {}
+      }
+      if (event?.streams && event.streams[0]) {
+        this.remoteStream = event.streams[0] as MediaStream;
+      }
+    });
+
     (pc as any).addEventListener('icecandidate', (event: any) => {
-      if (event?.candidate) {
+      if (
+        event?.candidate &&
+        typeof event.candidate.candidate === 'string' &&
+        event.candidate.candidate.length > 0
+      ) {
         addDoc(candCol, {
           candidate: event.candidate.candidate,
           sdpMid: event.candidate.sdpMid ?? null,
-          sdpMLineIndex: event.candidate.sdpMLineIndex ?? null,
+          sdpMLineIndex:
+            typeof event.candidate.sdpMLineIndex === 'number' ? event.candidate.sdpMLineIndex : null,
         }).catch(() => {});
       }
     });
@@ -188,6 +218,10 @@ class VoipCallEngineImpl {
     (pc as any).addEventListener('connectionstatechange', () => {
       const state = String((pc as any).connectionState || '');
       if (state === 'connected') {
+        if (this.connectTimeout) {
+          clearTimeout(this.connectTimeout);
+          this.connectTimeout = null;
+        }
         this.iceRestartAttempted = false;
         this.emit('connected');
       } else if (state === 'connecting') {
@@ -208,6 +242,10 @@ class VoipCallEngineImpl {
     (pc as any).addEventListener('iceconnectionstatechange', () => {
       const ice = String((pc as any).iceConnectionState || '');
       if (ice === 'connected' || ice === 'completed') {
+        if (this.connectTimeout) {
+          clearTimeout(this.connectTimeout);
+          this.connectTimeout = null;
+        }
         this.iceRestartAttempted = false;
         this.emit('connected');
       } else if (ice === 'disconnected') {
@@ -275,6 +313,19 @@ class VoipCallEngineImpl {
       const answerSdp = data.answer?.sdp;
       if (answerSdp && answerSdp !== lastAnswerSdp) {
         lastAnswerSdp = answerSdp;
+        if (this.connectTimeout) clearTimeout(this.connectTimeout);
+        this.connectTimeout = setTimeout(() => {
+          if (this.activeCallId === callId && this.pc === pc) {
+            const st = String((pc as any).iceConnectionState || '');
+            if (st !== 'connected' && st !== 'completed') {
+              if (!this.iceRestartAttempted) {
+                this.attemptIceRestart(pc, circleId, callId);
+              } else {
+                this.emit('failed');
+              }
+            }
+          }
+        }, 15000);
         try {
           await pc.setRemoteDescription(
             new RTCSessionDescription({ type: 'answer', sdp: answerSdp })
@@ -340,6 +391,12 @@ class VoipCallEngineImpl {
     this.bindPeerConnectionEvents(pc, circleId, callId, 'callee');
 
     const callRef = doc(db, 'circles', circleId, 'calls', callId);
+    // Mark ACCEPTED immediately so fast taps never snap back to RINGING before caller's offer arrives
+    await updateDoc(callRef, {
+      status: 'ACCEPTED',
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+
     let remoteSet = false;
     const queuedCandidates: any[] = [];
 
@@ -413,6 +470,10 @@ class VoipCallEngineImpl {
   }
 
   async setSpeaker(enabled: boolean) {
+    if (Platform.OS === 'android') {
+      NativeModules.OurNestSos?.setCallAudioMode?.(true, enabled);
+      return;
+    }
     await Audio.setAudioModeAsync({
       allowsRecordingIOS: true,
       playsInSilentModeIOS: true,
@@ -423,6 +484,10 @@ class VoipCallEngineImpl {
   }
 
   async endCall(): Promise<void> {
+    if (this.connectTimeout) {
+      clearTimeout(this.connectTimeout);
+      this.connectTimeout = null;
+    }
     this.unsubs.forEach((u) => {
       try { u(); } catch {}
     });
@@ -436,6 +501,7 @@ class VoipCallEngineImpl {
       } catch {}
       this.localStream = null;
     }
+    this.remoteStream = null;
 
     if (this.pc) {
       try { this.pc.close(); } catch {}
@@ -449,6 +515,10 @@ class VoipCallEngineImpl {
     this.emit('idle');
     this.onState = null;
 
+    if (Platform.OS === 'android') {
+      NativeModules.OurNestSos?.setCallAudioMode?.(false, false);
+      return;
+    }
     await Audio.setAudioModeAsync({
       allowsRecordingIOS: false,
       playsInSilentModeIOS: true,

@@ -103,6 +103,8 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
   const [inputText, setInputText] = useState('');
   const [showChatSettings, setShowChatSettings] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [viewingImageUrl, setViewingImageUrl] = useState<string | null>(null);
+  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
 
   // Voice Note Recording & Playback state (ALL hooks before early return)
   const [isRecording, setIsRecording] = useState(false);
@@ -328,11 +330,13 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
-        quality: 0.75,
+        quality: 0.7,
+        base64: true,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const localUri = result.assets[0].uri;
+        const asset = result.assets[0];
+        const localUri = asset.uri;
         setIsUploadingImage(true);
 
         const targetCircleId = circleId;
@@ -341,7 +345,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
           showDialog({ title: 'No Active Nest', message: 'Create or join a nest first.', type: 'warning' });
           return;
         }
-        const cloudUrl = await FirebaseService.uploadChatImage(targetCircleId, localUri);
+        const cloudUrl = await FirebaseService.uploadChatImage(targetCircleId, localUri, asset.base64);
 
         await handleSendMessage(undefined, cloudUrl);
         setIsUploadingImage(false);
@@ -501,6 +505,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
         text: 'In-App Call',
         onPress: async () => {
           try {
+            onClose();
             await startMemberCall(peerMember);
           } catch (err: any) {
             showDialog({ title: 'Call Failed', message: err?.message || 'Could not place call.', type: 'danger' });
@@ -824,11 +829,20 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
                     <View key={m.id} style={styles.myBubbleRow}>
                       <View style={styles.myBubble}>
                         {m.imageUrl ? (
-                          <Image
-                            source={{ uri: m.imageUrl }}
-                            style={styles.bubbleImage}
-                            resizeMode="cover"
-                          />
+                          failedImageIds[m.id] || m.imageUrl.startsWith('file://') ? (
+                            <View style={styles.brokenImageBoxMe}>
+                              <Text style={styles.brokenImageTextMe}>Photo unavailable</Text>
+                            </View>
+                          ) : (
+                            <TouchableOpacity activeOpacity={0.9} onPress={() => setViewingImageUrl(m.imageUrl || null)}>
+                              <Image
+                                source={{ uri: m.imageUrl }}
+                                style={styles.bubbleImage}
+                                resizeMode="cover"
+                                onError={() => setFailedImageIds((prev) => ({ ...prev, [m.id]: true }))}
+                              />
+                            </TouchableOpacity>
+                          )
                         ) : null}
                         {isVoice && m.audioUrl ? (
                           <TouchableOpacity
@@ -878,11 +892,20 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
                         </Text>
                       )}
                       {m.imageUrl ? (
-                        <Image
-                          source={{ uri: m.imageUrl }}
-                          style={styles.bubbleImage}
-                          resizeMode="cover"
-                        />
+                        failedImageIds[m.id] || m.imageUrl.startsWith('file://') ? (
+                          <View style={styles.brokenImageBoxOther}>
+                            <Text style={styles.brokenImageTextOther}>Photo unavailable</Text>
+                          </View>
+                        ) : (
+                          <TouchableOpacity activeOpacity={0.9} onPress={() => setViewingImageUrl(m.imageUrl || null)}>
+                            <Image
+                              source={{ uri: m.imageUrl }}
+                              style={styles.bubbleImage}
+                              resizeMode="cover"
+                              onError={() => setFailedImageIds((prev) => ({ ...prev, [m.id]: true }))}
+                            />
+                          </TouchableOpacity>
+                        )
                       ) : null}
                       {isVoice && m.audioUrl ? (
                         <TouchableOpacity
@@ -1223,6 +1246,26 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
           </ScrollView>
         )}
       </View>
+
+      {/* Full-Screen Image Viewer */}
+      {viewingImageUrl && (
+        <View style={styles.imagePreviewOverlay}>
+          <TouchableOpacity
+            style={styles.imagePreviewClose}
+            onPress={() => setViewingImageUrl(null)}
+            activeOpacity={0.8}
+          >
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.5} strokeLinecap="round">
+              <Path d="M18 6L6 18M6 6l12 12" />
+            </Svg>
+          </TouchableOpacity>
+          <Image
+            source={{ uri: viewingImageUrl }}
+            style={styles.imagePreviewFull}
+            resizeMode="contain"
+          />
+        </View>
+      )}
     </Modal>
   );
 };
@@ -1568,6 +1611,58 @@ const styles = StyleSheet.create({
     height: 160,
     borderRadius: 14,
     marginBottom: 6,
+    backgroundColor: '#E2E8F0',
+  },
+  brokenImageBoxMe: {
+    width: 200,
+    height: 92,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  brokenImageTextMe: {
+    color: 'rgba(255,255,255,0.88)',
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12.5,
+  },
+  brokenImageBoxOther: {
+    width: 200,
+    height: 92,
+    borderRadius: 12,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  brokenImageTextOther: {
+    color: '#64748B',
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12.5,
+  },
+  imagePreviewOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(15, 23, 42, 0.96)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 999,
+  },
+  imagePreviewClose: {
+    position: 'absolute',
+    top: Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 16 : 56,
+    right: 18,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+  imagePreviewFull: {
+    width: '100%',
+    height: '82%',
   },
   attachButton: {
     width: 40,
