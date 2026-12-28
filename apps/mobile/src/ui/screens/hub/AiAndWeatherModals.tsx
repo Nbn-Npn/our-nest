@@ -23,6 +23,7 @@ import { functions } from '../../../core/firebase';
 import { FamilyHubService } from '../../../core/FamilyHubService';
 import { NotificationService } from '../../../core/NotificationService';
 import { useAppDialog } from '../../components/AppDialog';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 /* ============================================================================
  * 1. FULL-CAPABILITY AI ASSISTANT CHAT (MULTI-TURN ACTIONS + VOICE MODE)
@@ -108,6 +109,7 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
   visible,
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const {
     circleId,
     userProfile,
@@ -1037,7 +1039,7 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
   const formatSec = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -1079,7 +1081,7 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
           </View>
         </View>
 
-        <ScrollView
+        <ModalScrollView refreshTrigger={modalShowTick}
           ref={scrollRef}
           style={{ flex: 1, paddingHorizontal: 16, paddingTop: 14 }}
           nestedScrollEnabled={true}
@@ -1120,7 +1122,7 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
               <Text style={styles.cardSub}>Thinking...</Text>
             </View>
           )}
-        </ScrollView>
+        </ModalScrollView>
 
         {/* Bottom Composer with Voice Mode Recorder */}
         <View style={styles.composerWrap}>
@@ -1255,6 +1257,7 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
   visible,
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const {
     hazards,
     liveWeather,
@@ -1299,7 +1302,7 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -1331,7 +1334,7 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
           </View>
         </View>
 
-        <ScrollView style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           {liveWeather?.isSevere && liveWeather.severeAlert && (
             <View style={[styles.card, { backgroundColor: '#FEF2F2', borderColor: '#FCA5A5' }]}>
               <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#DC2626' }}>SEVERE WEATHER ADVISORY</Text>
@@ -1460,7 +1463,7 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
               );
             })
           )}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );

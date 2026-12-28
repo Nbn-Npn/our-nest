@@ -25,6 +25,7 @@ import {
 import { FirebaseService } from '../../../core/firebase';
 import { NotificationService } from '../../../core/NotificationService';
 import { useAppDialog } from '../../components/AppDialog';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 const RX_FREQUENCIES: FamilyPrescription['frequency'][] = [
   'Daily',
@@ -63,6 +64,7 @@ export const ElderlyCareModal: React.FC<{
   currentUserId = 'me',
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const {
     elderlyCheckIns,
     saveElderlyCheckIn,
@@ -314,7 +316,7 @@ export const ElderlyCareModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -337,7 +339,7 @@ export const ElderlyCareModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView
+        <ModalScrollView refreshTrigger={modalShowTick}
           style={styles.body}
           nestedScrollEnabled={true}
           keyboardShouldPersistTaps="handled"
@@ -604,11 +606,11 @@ export const ElderlyCareModal: React.FC<{
               </View>
             ))
           )}
-        </ScrollView>
+        </ModalScrollView>
 
         {/* History Modal */}
         {showHistory && (
-          <Modal visible={true} animationType="slide" onRequestClose={() => setShowHistory(false)}>
+          <Modal visible={true} animationType="slide" onShow={handleModalShow} onRequestClose={() => setShowHistory(false)}>
             <View style={styles.container}>
               <View style={styles.header}>
                 <TouchableOpacity style={styles.iconCircleBtn} onPress={() => setShowHistory(false)}>
@@ -622,7 +624,7 @@ export const ElderlyCareModal: React.FC<{
                 </View>
                 <View style={{ width: 38 }} />
               </View>
-              <ScrollView style={styles.body} nestedScrollEnabled={true} contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10 }}>
+              <ModalScrollView refreshTrigger={modalShowTick} style={styles.body} nestedScrollEnabled={true} contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10 }}>
                 {history.length === 0 ? (
                   <View style={styles.emptyCard}>
                     <Text style={styles.cardSub}>No check-in or medication logs recorded yet.</Text>
@@ -644,7 +646,7 @@ export const ElderlyCareModal: React.FC<{
                     </View>
                   ))
                 )}
-              </ScrollView>
+              </ModalScrollView>
             </View>
           </Modal>
         )}

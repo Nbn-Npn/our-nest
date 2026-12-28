@@ -14,6 +14,7 @@ import * as Haptics from 'expo-haptics';
 import { CircleMember } from '../../types';
 import { TravelTrackingService, getLocalDayRange } from '../../core/TravelTrackingService';
 import { useGuardian } from '../../context/GuardianContext';
+import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollView';
 
 interface DrivingReportModalProps {
   visible: boolean;
@@ -68,10 +69,12 @@ export const DrivingReportModal: React.FC<DrivingReportModalProps> = (props) => 
 };
 
 const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
+  visible,
   member,
   trips: externalTrips = [],
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { deviceId, userProfile } = useGuardian();
   const isMe =
     !member ||
@@ -305,7 +308,7 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
   ];
 
   return (
-    <Modal visible={true} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={true} animationType="slide" onShow={handleModalShow} onRequestClose={onClose}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
@@ -332,7 +335,8 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView
+        <ModalScrollView
+          refreshTrigger={modalShowTick}
           style={{ flex: 1 }}
           nestedScrollEnabled={true}
           showsVerticalScrollIndicator={false}
@@ -672,7 +676,7 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
               );
             })
           )}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );

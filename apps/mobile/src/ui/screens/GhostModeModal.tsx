@@ -11,6 +11,7 @@ import {
 import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { GhostModeSettings } from '../../context/GuardianContext';
+import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollView';
 
 interface GhostModeModalProps {
   visible: boolean;
@@ -39,6 +40,7 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [enabled, setEnabled] = useState(currentSettings.enabled);
   const [privacyMode, setPrivacyMode] = useState<'exact' | 'zone_only' | 'fuzzy'>(
     currentSettings.enabled ? (currentSettings.mode || 'fuzzy') : 'exact'
@@ -89,7 +91,7 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
   const radiusKm = (diameter / 2 / 1000).toFixed(1);
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.overlay} pointerEvents="box-none">
         <View style={styles.sheetContainer}>
           <View style={styles.dragPill} />
@@ -99,7 +101,7 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
             </Svg>
           </TouchableOpacity>
 
-          <ScrollView
+          <ModalScrollView refreshTrigger={modalShowTick}
             showsVerticalScrollIndicator={false}
             nestedScrollEnabled={true}
             keyboardShouldPersistTaps="handled"
@@ -313,7 +315,7 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
                 </Text>
               </TouchableOpacity>
             </View>
-          </ScrollView>
+          </ModalScrollView>
         </View>
       </View>
     </Modal>

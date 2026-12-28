@@ -28,6 +28,7 @@ import { GeofenceZone, CircleMember, UserRole, MotionState } from '../../types';
 import { useAppDialog } from '../components/AppDialog';
 import { DynamicTaskBanner } from '../components/DynamicTaskBanner';
 import { DeviceDetailModal } from './DeviceDetailModal';
+import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollView';
 import { FamilyHubService, CircleHubData } from '../../core/FamilyHubService';
 import {
   CirclePeopleModal,
@@ -118,6 +119,7 @@ const normalizeTileOrder = (saved?: string[] | null): string[] => {
 };
 
 interface CircleScreenProps {
+  isActive?: boolean;
   onSelectMember?: (member: CircleMember) => void;
   onEditZoneOnMap?: (zone: GeofenceZone) => void;
   onAddPlaceOnMap?: () => void;
@@ -126,6 +128,7 @@ interface CircleScreenProps {
 }
 
 export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
+  isActive = true,
   onSelectMember,
   onEditZoneOnMap,
   onAddPlaceOnMap,
@@ -911,7 +914,8 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
 
   return (
     <View style={styles.container}>
-      <ScrollView
+      <ModalScrollView
+        refreshTrigger={isActive}
         style={{ flex: 1 }}
         scrollEnabled={!draggingKey}
         contentContainerStyle={[
@@ -1083,7 +1087,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
             </Animated.View>
           )}
         </View>
-      </ScrollView>
+      </ModalScrollView>
 
       {/* ============================================================ */}
       {/* MODAL 0: EDIT CIRCLE & SETTINGS MODAL                        */}
@@ -1708,6 +1712,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         visible={activeHubTool === 'funGames'}
         circleName={circleName || 'OUR NEST'}
         memberCount={members.length + 1}
+        memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
         onClose={() => setActiveHubTool(null)}
       />
 

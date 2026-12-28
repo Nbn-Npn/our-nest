@@ -18,6 +18,7 @@ import { WidgetSyncService } from '../../../core/WidgetSyncService';
 import { CircleHubData } from '../../../core/FamilyHubService';
 import { LiveWeatherData } from '../../../core/WeatherService';
 import { useAppDialog } from '../../components/AppDialog';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 interface WidgetsModalProps {
   visible: boolean;
@@ -191,6 +192,7 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
   onClose,
 }) => {
   const { showDialog } = useAppDialog();
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [widgets, setWidgets] = useState<CustomWidgetConfig[]>(STARTER_WIDGETS);
   const [editing, setEditing] = useState<CustomWidgetConfig | null>(null);
 
@@ -282,7 +284,7 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={() => (editing ? setEditing(null) : onClose())}>
+    <Modal visible={visible} animationType="slide" onShow={handleModalShow} onRequestClose={() => (editing ? setEditing(null) : onClose())}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -312,7 +314,8 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
         </View>
 
         {editing ? (
-          <ScrollView
+          <ModalScrollView
+            refreshTrigger={modalShowTick}
             style={styles.body}
             nestedScrollEnabled={true}
             keyboardShouldPersistTaps="handled"
@@ -427,9 +430,10 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
                 <Text style={styles.primaryBtnText}>Save &amp; Pin</Text>
               </TouchableOpacity>
             </View>
-          </ScrollView>
+          </ModalScrollView>
         ) : (
-          <ScrollView
+          <ModalScrollView
+            refreshTrigger={modalShowTick}
             style={styles.body}
             nestedScrollEnabled={true}
             keyboardShouldPersistTaps="handled"
@@ -474,7 +478,7 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
                 </View>
               </View>
             ))}
-          </ScrollView>
+          </ModalScrollView>
         )}
       </View>
     </Modal>

@@ -21,7 +21,6 @@ import { CircleSetupScreen } from './src/ui/screens/CircleSetupScreen';
 import { CallModal } from './src/ui/screens/CallModal';
 import { WalkHomeTimerModal } from './src/ui/screens/hub/StandoutSafetyModals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator } from 'react-native';
 import { CircleMember, GeofenceZone } from './src/types';
 import { getDmThreadId } from './src/core/firebase';
 import { Theme } from './src/ui/theme';
@@ -198,12 +197,14 @@ const MainNavigation: React.FC = () => {
     setIsInboxOpen(true);
   }, [deviceId]);
 
+  const isAppReady = fontsLoaded && !authLoading && (!authUser || onboardingChecked);
+
   // Auth, First-Time Setup (Profile + Role + Nest + 7 Permission Pages) & Nest Setup Gates
   if (splashDone && (authLoading || (authUser && !onboardingChecked))) {
     return (
-      <SafeAreaView style={[styles.safeArea, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#FFF9EF' }]}>
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: '#FFF9EF' }]}>
         <StatusBar style="dark" />
-        <ActivityIndicator size="large" color="#2F5FD0" />
+        <AnimatedLogoSplash ready={false} showLoadingHint={true} onFinish={() => {}} />
       </SafeAreaView>
     );
   }
@@ -267,6 +268,7 @@ const MainNavigation: React.FC = () => {
         {visitedTabs.circle && (
           <View style={[styles.tabPane, activeTab !== 'circle' && styles.tabHidden]}>
             <CircleScreen
+              isActive={activeTab === 'circle'}
               onSelectMember={(member) => {
                 setSelectedCircleMember(member);
                 setIsMemberDetailOpen(true);
@@ -286,7 +288,7 @@ const MainNavigation: React.FC = () => {
         )}
         {visitedTabs.alerts && (
           <View style={[styles.tabPane, activeTab !== 'alerts' && styles.tabHidden]}>
-            <AlertsScreen onOpenMemberChat={openChatWithMember} />
+            <AlertsScreen isActive={activeTab === 'alerts'} onOpenMemberChat={openChatWithMember} />
           </View>
         )}
       </View>
@@ -510,7 +512,7 @@ const MainNavigation: React.FC = () => {
 
       {/* Animated Thread-to-Logo Launch Splash */}
       {!splashDone && (
-        <AnimatedLogoSplash ready={fontsLoaded && !authLoading} onFinish={() => setSplashDone(true)} />
+        <AnimatedLogoSplash ready={isAppReady} showLoadingHint={true} onFinish={() => setSplashDone(true)} />
       )}
     </SafeAreaView>
   );

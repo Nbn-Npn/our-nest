@@ -27,6 +27,7 @@ import {
   resolveKnownPackageName,
 } from '../../../core/AppBlockerService';
 import { NotificationService } from '../../../core/NotificationService';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -53,6 +54,7 @@ export const AppControlModal: React.FC<
     memberNames?: string[];
   }
 > = ({ visible, circleId, profiles, initialKidName, memberNames = [], onClose }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [selectedKid, setSelectedKid] = useState<string>(initialKidName || profiles[0]?.kidName || '');
   const [isAddingKid, setIsAddingKid] = useState(false);
   const [newKidName, setNewKidName] = useState('');
@@ -299,7 +301,7 @@ export const AppControlModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -322,7 +324,7 @@ export const AppControlModal: React.FC<
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           {/* Kid Switcher Pills + Add Kid */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, alignItems: 'center' }}>
             {profiles.map((k) => {
@@ -729,7 +731,7 @@ export const AppControlModal: React.FC<
               </View>
             );
           })}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );
@@ -764,6 +766,7 @@ export const TasksModal: React.FC<
     currentUserName?: string;
   }
 > = ({ visible, circleId, tasks, memberNames, currentUserName = 'YOU', onClose }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [title, setTitle] = useState('');
   const [selectedDate, setSelectedDate] = useState<Date>(() => {
     const d = new Date();
@@ -984,7 +987,7 @@ export const TasksModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -1000,7 +1003,7 @@ export const TasksModal: React.FC<
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Assign New Task / Reminder</Text>
             <TextInput
@@ -1180,7 +1183,7 @@ export const TasksModal: React.FC<
               )}
             </>
           )}
-        </ScrollView>
+        </ModalScrollView>
 
         {/* Date Selection Modal Window */}
         <Modal

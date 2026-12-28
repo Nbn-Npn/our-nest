@@ -28,6 +28,7 @@ import { useAppDialog } from '../components/AppDialog';
 import { ApiService } from '../../core/api';
 import { FirebaseService, CloudTimelineEvent } from '../../core/firebase';
 import { EmergencyAudioModal } from './EmergencyAudioModal';
+import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollView';
 import { DrivingRouteMapModal } from './DrivingRouteMapModal';
 import { DrivingReportModal } from './DrivingReportModal';
 import { TimelineHistoryModal } from './TimelineHistoryModal';
@@ -90,6 +91,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   onToggleTravelRoute,
   isTravelRouteActive = false,
 }) => {
+  const { modalShowTick } = useModalScrollFix(visible);
   const { width: winW, height: winH } = useWindowDimensions();
   const isWide = winW >= 600;
   const peekHeight = Math.max(220, Math.round(winH * (winW > winH ? 0.44 : 0.33)));
@@ -717,7 +719,8 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
           <View style={styles.dragHandle} />
         </View>
 
-        <ScrollView
+        <ModalScrollView
+          refreshTrigger={modalShowTick}
           style={styles.scrollContent}
           contentContainerStyle={styles.scrollContentContainer}
           showsVerticalScrollIndicator={false}
@@ -1502,7 +1505,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
               </View>
             </View>
 
-          </ScrollView>
+          </ModalScrollView>
         </Animated.View>
 
         {/* Ghost Mode Obfuscation Modal */}

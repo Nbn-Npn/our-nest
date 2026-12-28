@@ -19,6 +19,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useGuardian } from '../../../context/GuardianContext';
 import { FamilyHubService, FamilyIceCard, FamilyPrescription } from '../../../core/FamilyHubService';
 import { useAppDialog } from '../../components/AppDialog';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 /* ============================================================================
  * 1. WALK-HOME / TRANSIT SAFETY TIMER (DYNAMIC TRANSIT GUARD)
@@ -27,6 +28,7 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
   visible,
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const {
     safetyTimers,
     startSafetyTimer,
@@ -98,7 +100,7 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -114,7 +116,7 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}>
           {activeTimers.map((timer) => {
             const isEsc = timer.status === 'ESCALATED';
             return (
@@ -235,7 +237,7 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
               <Text style={styles.primaryBtnText}>Start Walk-Home Guard ({durationMin}m)</Text>
             </TouchableOpacity>
           </View>
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );
@@ -248,6 +250,7 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
   visible,
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { ghostMode, setGhostMode, guestPasses, createGuestPass, revokeGuestPass } = useGuardian();
   const { showDialog } = useAppDialog();
   const [guestName, setGuestName] = useState('');
@@ -288,7 +291,7 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -304,7 +307,7 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
           <View style={{ width: 38 }} />
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}>
           <View style={styles.card}>
             <Text style={styles.cardTitle}>My Location Privacy Mode</Text>
             <Text style={styles.cardSub}>
@@ -399,7 +402,7 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
               </View>
             ))
           )}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );
@@ -422,6 +425,7 @@ export const ElderlyCareModal: React.FC<{
   prescriptions?: FamilyPrescription[];
   onClose: () => void;
 }> = ({ visible, circleId = '', prescriptions = [], onClose }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const {
     elderlyCheckIns,
     saveElderlyCheckIn,
@@ -538,7 +542,7 @@ export const ElderlyCareModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -584,7 +588,7 @@ export const ElderlyCareModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView
+        <ModalScrollView refreshTrigger={modalShowTick}
           style={styles.body}
           nestedScrollEnabled={true}
           keyboardShouldPersistTaps="handled"
@@ -831,7 +835,7 @@ export const ElderlyCareModal: React.FC<{
               )}
             </>
           )}
-        </ScrollView>
+        </ModalScrollView>
 
         {!!viewingPhotoUri && (
           <Modal visible={true} transparent animationType="fade" onRequestClose={() => setViewingPhotoUri(null)}>
@@ -857,6 +861,7 @@ export const IceMedicalCardModal: React.FC<{
   iceCards: FamilyIceCard[];
   onClose: () => void;
 }> = ({ visible, circleId, iceCards, onClose }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
 
@@ -906,7 +911,7 @@ export const IceMedicalCardModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -926,7 +931,7 @@ export const IceMedicalCardModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 14 }}>
           {!isEditing && iceCards.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {iceCards.map((c) => {
@@ -1000,7 +1005,7 @@ export const IceMedicalCardModal: React.FC<{
               ))}
             </View>
           ) : null}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );

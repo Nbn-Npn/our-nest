@@ -24,6 +24,7 @@ import {
 } from '../../../core/FamilyHubService';
 import { FirebaseService } from '../../../core/firebase';
 import { useAppDialog } from '../../components/AppDialog';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -53,6 +54,7 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
   budget,
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
@@ -284,7 +286,7 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -337,7 +339,7 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
           </TouchableOpacity>
         </View>
 
-        <ScrollView
+        <ModalScrollView refreshTrigger={modalShowTick}
           style={styles.body}
           nestedScrollEnabled={true}
           keyboardShouldPersistTaps="handled"
@@ -660,7 +662,7 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
           ))}
             </>
           )}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );
@@ -680,6 +682,7 @@ const FolderSvg: React.FC<{ color?: string; size?: number }> = ({ color = '#4F46
 export const DocumentsModal: React.FC<
   HubModalBaseProps & { documents: FamilyDocument[]; folders?: string[] }
 > = ({ visible, circleId, userName, documents, folders = DEFAULT_FOLDERS, onClose }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -824,7 +827,7 @@ export const DocumentsModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -850,7 +853,7 @@ export const DocumentsModal: React.FC<
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           <TextInput
             style={styles.fullInput}
             placeholder="Search documents, folders, policies..."
@@ -1034,7 +1037,7 @@ export const DocumentsModal: React.FC<
               );
             })
           )}
-        </ScrollView>
+        </ModalScrollView>
 
         {previewUri && (
           <Modal visible transparent animationType="fade" onRequestClose={() => setPreviewUri(null)}>

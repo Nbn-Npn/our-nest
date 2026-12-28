@@ -1,483 +1,578 @@
 import React, { useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
   Modal,
-  TouchableOpacity,
-  ScrollView,
-  TextInput,
   Platform,
   StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import Svg, { Path, Rect, Circle, Line, Polygon } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Polygon, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
-import { useAppDialog } from '../../components/AppDialog';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
+import { SpinWheelGame } from './games/SpinWheelGame';
+import { TruthOrDareGame } from './games/TruthOrDareGame';
+import { ConnectFourGame } from './games/ConnectFourGame';
+import { SnakesLaddersGame } from './games/SnakesLaddersGame';
+import { TicTacToeGame } from './games/TicTacToeGame';
+import { MemoryMatchGame } from './games/MemoryMatchGame';
 
-interface FunGamesModalProps {
-  visible: boolean;
-  circleName?: string;
-  memberCount?: number;
-  onClose: () => void;
-}
+type GameId =
+  | 'spinWheel'
+  | 'truthOrDare'
+  | 'connectFour'
+  | 'snakesLadders'
+  | 'ticTacToe'
+  | 'memoryMatch';
 
-type GameModeCategory = 'party' | 'multiplayer';
-
-interface NestGameItem {
-  id: string;
+interface ArcadeGameMeta {
+  id: GameId;
   title: string;
-  category: GameModeCategory;
+  subtitle: string;
+  category: 'party' | 'board';
   players: string;
-  duration: string;
-  description: string;
+  badge: string;
+  bg: string;
+  border: string;
   accent: string;
-  bgStart: string;
-  bgSoft: string;
+  headerBg: string;
 }
 
-const GAME_CATALOG: NestGameItem[] = [
+const ARCADE_GAMES: ArcadeGameMeta[] = [
   {
-    id: 'game-trivia-nest',
-    title: 'Trivia Nest',
+    id: 'spinWheel',
+    title: 'Spin the Wheel',
+    subtitle: 'Custom random picker with carnival wheel & presets',
     category: 'party',
-    players: '2–10 Players',
-    duration: '10m',
-    description: 'Quick family quiz rounds across movies, science & fun facts.',
-    accent: '#2F5FD0',
-    bgStart: '#DBEAFE',
-    bgSoft: '#EFF6FF',
+    players: 'Any',
+    badge: 'FEATURED',
+    bg: '#2E1065',
+    border: '#FACC15',
+    accent: '#FACC15',
+    headerBg: '#1E0A3C',
   },
   {
-    id: 'game-charades',
-    title: 'Charades Dash',
-    category: 'party',
-    players: '3–12 Players',
-    duration: '15m',
-    description: 'Act out prompts fast before the room buzzer goes off!',
-    accent: '#DB2777',
-    bgStart: '#FCE7F3',
-    bgSoft: '#FDF2F8',
-  },
-  {
-    id: 'game-pictionary',
-    title: 'Quick Sketch',
-    category: 'party',
-    players: '3–8 Players',
-    duration: '15m',
-    description: 'Doodle silly words and race to guess who drew what.',
-    accent: '#D97706',
-    bgStart: '#FEF3C7',
-    bgSoft: '#FFFBEB',
-  },
-  {
-    id: 'game-truth-dare',
+    id: 'truthOrDare',
     title: 'Truth or Dare',
+    subtitle: 'Party spinner, Family & Chaos decks, live scoreboard',
     category: 'party',
-    players: '2–10 Players',
-    duration: '10m',
-    description: 'Wholesome family challenges & laughs for cozy nights.',
-    accent: '#7C3AED',
-    bgStart: '#EDE9FE',
-    bgSoft: '#F5F3FF',
+    players: '2–10P',
+    badge: 'PARTY',
+    bg: '#4C0519',
+    border: '#FB7185',
+    accent: '#FDA4AF',
+    headerBg: '#270F3F',
   },
   {
-    id: 'game-word-chain',
-    title: 'Word Chain Bomb',
+    id: 'connectFour',
+    title: 'Connect Four',
+    subtitle: 'Classic 7×6 disc drop — 2P or vs Smart Bot',
+    category: 'board',
+    players: '1–2P',
+    badge: 'BOARD',
+    bg: '#172554',
+    border: '#60A5FA',
+    accent: '#93C5FD',
+    headerBg: '#0F172A',
+  },
+  {
+    id: 'snakesLadders',
+    title: 'Snakes & Ladders',
+    subtitle: 'Colorful 6×6 race with wooden ladders & dice roll',
+    category: 'board',
+    players: '1–4P',
+    badge: 'BOARD',
+    bg: '#451A03',
+    border: '#FBBF24',
+    accent: '#FDE68A',
+    headerBg: '#78350F',
+  },
+  {
+    id: 'ticTacToe',
+    title: 'Neon Tic-Tac-Toe',
+    subtitle: 'Classic 3×3 + Infinity Mode (no ties ever!)',
+    category: 'board',
+    players: '1–2P',
+    badge: 'ARCADE',
+    bg: '#083344',
+    border: '#00E5FF',
+    accent: '#67E8F9',
+    headerBg: '#0B1120',
+  },
+  {
+    id: 'memoryMatch',
+    title: 'Memory Flip',
+    subtitle: 'Match colorful sticker pairs solo or 2P battle',
     category: 'party',
-    players: '2–8 Players',
-    duration: '5m',
-    description: 'Pass the phone quickly before the ticking timer pops.',
-    accent: '#059669',
-    bgStart: '#D1FAE5',
-    bgSoft: '#ECFDF5',
-  },
-  {
-    id: 'game-imposter',
-    title: 'Spot the Imposter',
-    category: 'party',
-    players: '4–10 Players',
-    duration: '12m',
-    description: 'Ask clever clues to uncover the secret imposter.',
-    accent: '#DC2626',
-    bgStart: '#FEE2E2',
-    bgSoft: '#FEF2F2',
-  },
-  {
-    id: 'game-ludo-nest',
-    title: 'Ludo Nest',
-    category: 'multiplayer',
-    players: '2–4 Online',
-    duration: '15m',
-    description: 'Classic board race with live turns & family reactions.',
-    accent: '#0284C7',
-    bgStart: '#E0F2FE',
-    bgSoft: '#F0F9FF',
-  },
-  {
-    id: 'game-uno-cards',
-    title: 'Crazy 8s Cards',
-    category: 'multiplayer',
-    players: '2–6 Online',
-    duration: '10m',
-    description: 'Match colors, skip turns & empty your hand first.',
-    accent: '#EA580C',
-    bgStart: '#FFEDD5',
-    bgSoft: '#FFF7ED',
-  },
-  {
-    id: 'game-bingo',
-    title: 'Family Bingo',
-    category: 'multiplayer',
-    players: '2–16 Online',
-    duration: '15m',
-    description: 'Play live synced Bingo cards with the whole family.',
-    accent: '#0F7F72',
-    bgStart: '#CCFBF1',
-    bgSoft: '#F0FDFA',
-  },
-  {
-    id: 'game-checkers-chess',
-    title: 'Mini Chess',
-    category: 'multiplayer',
-    players: '2 Online',
-    duration: '15m',
-    description: 'Relaxed turn-by-turn chess & checkers matches.',
-    accent: '#4F46E5',
-    bgStart: '#E0E7FF',
-    bgSoft: '#EEF2FF',
-  },
-  {
-    id: 'game-battleship',
-    title: 'Sea Battle',
-    category: 'multiplayer',
-    players: '2 Online',
-    duration: '12m',
-    description: 'Hide your fleet and guess coordinates across phones.',
-    accent: '#2563EB',
-    bgStart: '#DBEAFE',
-    bgSoft: '#EFF6FF',
-  },
-  {
-    id: 'game-trivia-duel',
-    title: 'Buzzer Duel',
-    category: 'multiplayer',
-    players: '2–6 Online',
-    duration: '8m',
-    description: 'Real-time trivia showdown with instant score crowns.',
-    accent: '#9333EA',
-    bgStart: '#F3E8FF',
-    bgSoft: '#FAF5FF',
+    players: '1–2P',
+    badge: 'PUZZLE',
+    bg: '#4A044E',
+    border: '#F472B6',
+    accent: '#FBCFE8',
+    headerBg: '#6366F1',
   },
 ];
 
-const GameArtwork: React.FC<{ game: NestGameItem }> = React.memo(({ game }) => {
-  const c = game.accent;
-  return (
-    <View style={[styles.artworkBanner, { backgroundColor: game.bgStart }]}>
-      <Svg width={96} height={64} viewBox="0 0 96 64">
-        <Circle cx="16" cy="14" r="18" fill={game.bgSoft} opacity={0.65} />
-        <Circle cx="84" cy="52" r="22" fill={game.bgSoft} opacity={0.55} />
+const GameArt: React.FC<{ id: GameId; size?: number }> = ({ id, size = 56 }) => {
+  switch (id) {
+    case 'spinWheel':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 64 64">
+          <Circle cx={32} cy={32} r={26} fill="#7C3AED" stroke="#FACC15" strokeWidth={4} />
+          <Path d="M32 32 L32 6 A26 26 0 0 1 58 32 Z" fill="#FF4D8D" />
+          <Path d="M32 32 L58 32 A26 26 0 0 1 32 58 Z" fill="#06B6D4" />
+          <Path d="M32 32 L32 58 A26 26 0 0 1 6 32 Z" fill="#10B981" />
+          <Path d="M32 32 L6 32 A26 26 0 0 1 32 6 Z" fill="#F59E0B" />
+          <Circle cx={32} cy={32} r={7.5} fill="#FACC15" stroke="#1E0A3C" strokeWidth={2.5} />
+          <Polygon points="32,12 27,2 37,2" fill="#FF2E63" stroke="#FFFFFF" strokeWidth={1.2} />
+        </Svg>
+      );
+    case 'truthOrDare':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 64 64">
+          <Rect x={8} y={14} width={28} height={38} rx={7} fill="#06B6D4" stroke="#FFFFFF" strokeWidth={2} transform="rotate(-10 22 33)" />
+          <Rect x={26} y={12} width={28} height={38} rx={7} fill="#F43F5E" stroke="#FFFFFF" strokeWidth={2} transform="rotate(10 40 31)" />
+          <Polygon points="40,22 42.5,27.5 48.5,28.2 44,32.5 45.2,38.5 40,35.5 34.8,38.5 36,32.5 31.5,28.2 37.5,27.5" fill="#FDE047" />
+        </Svg>
+      );
+    case 'connectFour':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 64 64">
+          <Rect x={6} y={10} width={52} height={44} rx={8} fill="#2563EB" stroke="#93C5FD" strokeWidth={2.5} />
+          <Circle cx={19} cy={23} r={5.5} fill="#0B1120" />
+          <Circle cx={32} cy={23} r={5.5} fill="#FACC15" />
+          <Circle cx={45} cy={23} r={5.5} fill="#EF4444" />
+          <Circle cx={19} cy={35} r={5.5} fill="#EF4444" />
+          <Circle cx={32} cy={35} r={5.5} fill="#EF4444" />
+          <Circle cx={45} cy={35} r={5.5} fill="#FACC15" />
+          <Circle cx={19} cy={46} r={5.5} fill="#FACC15" />
+          <Circle cx={32} cy={46} r={5.5} fill="#FACC15" />
+          <Circle cx={45} cy={46} r={5.5} fill="#EF4444" />
+        </Svg>
+      );
+    case 'snakesLadders':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 64 64">
+          <Rect x={6} y={6} width={52} height={52} rx={10} fill="#FEF3C7" stroke="#92400E" strokeWidth={3} />
+          <Line x1={16} y1={50} x2={28} y2={14} stroke="#B45309" strokeWidth={3.5} strokeLinecap="round" />
+          <Line x1={25} y1={52} x2={37} y2={16} stroke="#D97706" strokeWidth={3.5} strokeLinecap="round" />
+          <Line x1={19} y1={42} x2={28} y2={44} stroke="#92400E" strokeWidth={2.5} />
+          <Line x1={22} y1={32} x2={31} y2={34} stroke="#92400E" strokeWidth={2.5} />
+          <Line x1={25} y1={22} x2={34} y2={24} stroke="#92400E" strokeWidth={2.5} />
+          <Path d="M46 14 C 54 24, 34 32, 46 50" stroke="#16A34A" strokeWidth={6} strokeLinecap="round" fill="none" />
+          <Circle cx={46} cy={14} r={5} fill="#16A34A" />
+        </Svg>
+      );
+    case 'ticTacToe':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 64 64">
+          <Line x1={24} y1={8} x2={24} y2={56} stroke="#334155" strokeWidth={3} />
+          <Line x1={40} y1={8} x2={40} y2={56} stroke="#334155" strokeWidth={3} />
+          <Line x1={8} y1={24} x2={56} y2={24} stroke="#334155" strokeWidth={3} />
+          <Line x1={8} y1={40} x2={56} y2={40} stroke="#334155" strokeWidth={3} />
+          <Path d="M11 11 L20 20 M20 11 L11 20" stroke="#FF2E93" strokeWidth={3.8} strokeLinecap="round" />
+          <Path d="M28 28 L37 37 M37 28 L28 37" stroke="#FF2E93" strokeWidth={3.8} strokeLinecap="round" />
+          <Circle cx={48} cy={16} r={6} stroke="#00E5FF" strokeWidth={3.5} fill="none" />
+          <Circle cx={16} cy={48} r={6} stroke="#00E5FF" strokeWidth={3.5} fill="none" />
+          <Path d="M44 44 L53 53 M53 44 L44 53" stroke="#FF2E93" strokeWidth={3.8} strokeLinecap="round" />
+        </Svg>
+      );
+    default:
+      return (
+        <Svg width={size} height={size} viewBox="0 0 64 64">
+          <Rect x={8} y={10} width={22} height={22} rx={6} fill="#6366F1" stroke="#C7D2FE" strokeWidth={2} />
+          <Rect x={34} y={10} width={22} height={22} rx={6} fill="#FFE4E6" stroke="#F43F5E" strokeWidth={2} />
+          <Rect x={8} y={36} width={22} height={22} rx={6} fill="#FEF3C7" stroke="#F59E0B" strokeWidth={2} />
+          <Rect x={34} y={36} width={22} height={22} rx={6} fill="#6366F1" stroke="#C7D2FE" strokeWidth={2} />
+          <Circle cx={45} cy={21} r={5} fill="#F43F5E" />
+          <Polygon points="19,42 21,46 25,46.5 22,49 23,53 19,51 15,53 16,49 13,46.5 17,46" fill="#F59E0B" />
+        </Svg>
+      );
+  }
+};
 
-        {game.id === 'game-trivia-nest' && (
-          <>
-            <Circle cx="48" cy="32" r="22" fill="#FFFFFF" stroke={c} strokeWidth="3" />
-            <Circle cx="48" cy="32" r="13" fill={game.bgStart} stroke={c} strokeWidth="3" />
-            <Circle cx="48" cy="32" r="5" fill={c} />
-            <Line x1="60" y1="20" x2="72" y2="8" stroke="#17203A" strokeWidth="3" strokeLinecap="round" />
-          </>
-        )}
-        {game.id === 'game-charades' && (
-          <>
-            <Rect x="22" y="14" width="28" height="32" rx="12" fill="#FFFFFF" stroke={c} strokeWidth="2.8" />
-            <Circle cx="32" cy="26" r="2.5" fill={c} />
-            <Circle cx="42" cy="26" r="2.5" fill={c} />
-            <Path d="M30 35q6 6 12 0" stroke={c} strokeWidth="2.5" fill="none" strokeLinecap="round" />
-            <Rect x="48" y="20" width="26" height="30" rx="11" fill={c} opacity={0.9} />
-            <Circle cx="57" cy="32" r="2.2" fill="#FFFFFF" />
-            <Circle cx="65" cy="32" r="2.2" fill="#FFFFFF" />
-            <Path d="M55 41q6-4 12 0" stroke="#FFFFFF" strokeWidth="2.3" fill="none" strokeLinecap="round" />
-          </>
-        )}
-        {game.id === 'game-pictionary' && (
-          <>
-            <Path d="M48 12c-16 0-28 10-28 22 0 11 10 19 20 19 4 0 6-2 6-5 0-2-2-3-2-5 0-3 3-5 7-5h6c9 0 16-6 16-14 0-7-10-12-25-12z" fill="#FFFFFF" stroke={c} strokeWidth="2.8" />
-            <Circle cx="34" cy="28" r="4" fill="#EF4444" />
-            <Circle cx="44" cy="21" r="4" fill="#2F5FD0" />
-            <Circle cx="57" cy="22" r="4" fill="#10B981" />
-            <Circle cx="63" cy="32" r="4" fill="#F59E0B" />
-          </>
-        )}
-        {game.id === 'game-truth-dare' && (
-          <>
-            <Rect x="24" y="16" width="28" height="28" rx="7" fill="#FFFFFF" stroke={c} strokeWidth="2.8" />
-            <Circle cx="32" cy="24" r="2.8" fill={c} />
-            <Circle cx="44" cy="36" r="2.8" fill={c} />
-            <Circle cx="38" cy="30" r="2.8" fill={c} />
-            <Rect x="48" y="24" width="26" height="26" rx="7" fill={c} />
-            <Circle cx="56" cy="32" r="2.6" fill="#FFFFFF" />
-            <Circle cx="66" cy="42" r="2.6" fill="#FFFFFF" />
-          </>
-        )}
-        {game.id === 'game-word-chain' && (
-          <>
-            <Circle cx="48" cy="37" r="18" fill="#17203A" />
-            <Path d="M48 19v-7c0-3 4-5 8-3" stroke={c} strokeWidth="3" fill="none" strokeLinecap="round" />
-            <Circle cx="60" cy="11" r="4.5" fill="#F59E0B" />
-            <Path d="M40 31a10 10 0 0 1 6-3" stroke="#FFFFFF" strokeWidth="2.5" fill="none" strokeLinecap="round" />
-          </>
-        )}
-        {game.id === 'game-imposter' && (
-          <>
-            <Circle cx="43" cy="29" r="15" fill="#FFFFFF" stroke={c} strokeWidth="3.5" />
-            <Line x1="54" y1="40" x2="67" y2="53" stroke={c} strokeWidth="4.5" strokeLinecap="round" />
-            <Circle cx="43" cy="29" r="6" fill={game.bgStart} />
-          </>
-        )}
-        {game.id === 'game-ludo-nest' && (
-          <>
-            <Rect x="26" y="10" width="44" height="44" rx="8" fill="#FFFFFF" stroke={c} strokeWidth="2.5" />
-            <Rect x="30" y="14" width="16" height="16" rx="4" fill="#EF4444" />
-            <Rect x="50" y="14" width="16" height="16" rx="4" fill="#2F5FD0" />
-            <Rect x="30" y="34" width="16" height="16" rx="4" fill="#F59E0B" />
-            <Rect x="50" y="34" width="16" height="16" rx="4" fill="#10B981" />
-          </>
-        )}
-        {game.id === 'game-uno-cards' && (
-          <>
-            <Rect x="26" y="14" width="26" height="36" rx="6" fill="#EF4444" stroke="#FFFFFF" strokeWidth="2.5" />
-            <Rect x="44" y="12" width="26" height="38" rx="6" fill={c} stroke="#FFFFFF" strokeWidth="2.5" />
-            <Circle cx="57" cy="31" r="9" fill="#FFFFFF" opacity={0.95} />
-          </>
-        )}
-        {game.id === 'game-bingo' && (
-          <>
-            <Circle cx="36" cy="36" r="16" fill={c} />
-            <Circle cx="36" cy="36" r="8" fill="#FFFFFF" />
-            <Circle cx="60" cy="26" r="15" fill="#F59E0B" />
-            <Circle cx="60" cy="26" r="7.5" fill="#FFFFFF" />
-          </>
-        )}
-        {game.id === 'game-checkers-chess' && (
-          <>
-            <Polygon points="24,44 28,18 40,30 48,14 56,30 68,18 72,44" fill={c} stroke="#FFFFFF" strokeWidth="2" />
-            <Rect x="24" y="44" width="48" height="8" rx="3" fill="#17203A" />
-          </>
-        )}
-        {game.id === 'game-battleship' && (
-          <>
-            <Circle cx="48" cy="32" r="22" fill="#FFFFFF" stroke={c} strokeWidth="2.5" />
-            <Circle cx="48" cy="32" r="13" fill="none" stroke={c} strokeWidth="1.8" opacity={0.5} />
-            <Line x1="26" y1="32" x2="70" y2="32" stroke={c} strokeWidth="1.5" opacity={0.45} />
-            <Line x1="48" y1="10" x2="48" y2="54" stroke={c} strokeWidth="1.5" opacity={0.45} />
-            <Circle cx="58" cy="22" r="4.5" fill="#EF4444" />
-          </>
-        )}
-        {game.id === 'game-trivia-duel' && (
-          <>
-            <Polygon points="52,6 28,36 46,36 42,58 68,26 50,26" fill={c} stroke="#FFFFFF" strokeWidth="2" />
-          </>
-        )}
-      </Svg>
-    </View>
-  );
-});
+export interface FunGamesModalProps {
+  visible: boolean;
+  circleName: string;
+  memberCount: number;
+  memberNames?: string[];
+  onClose: () => void;
+}
 
 export const FunGamesModal: React.FC<FunGamesModalProps> = React.memo(({
   visible,
-  circleName = 'OUR NEST',
+  circleName,
+  memberCount,
+  memberNames = [],
   onClose,
 }) => {
-  const { showDialog } = useAppDialog();
-  const { isTablet, isLandscape, modalMaxWidth } = useResponsiveLayout();
-  const twoCol = isTablet || isLandscape;
-
-  const [filter, setFilter] = useState<'all' | GameModeCategory>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
+  const { isWide, modalMaxWidth } = useResponsiveLayout();
+  const [filter, setFilter] = useState<'all' | 'party' | 'board'>('all');
+  const [activeGame, setActiveGame] = useState<GameId | null>(null);
 
   const filteredGames = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return GAME_CATALOG.filter((g) => {
-      if (filter !== 'all' && g.category !== filter) return false;
-      if (!q) return true;
-      return g.title.toLowerCase().includes(q) || g.description.toLowerCase().includes(q);
-    });
-  }, [filter, searchQuery]);
+    if (filter === 'all') return ARCADE_GAMES;
+    return ARCADE_GAMES.filter((g) => g.category === filter);
+  }, [filter]);
+
+  const activeMeta = activeGame ? ARCADE_GAMES.find((g) => g.id === activeGame) || null : null;
 
   if (!visible) return null;
 
-  const handleOpenGame = (game: NestGameItem) => {
+  const handleBack = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    showDialog({
-      title: game.title,
-      message: `${game.category === 'party' ? 'Party Game' : 'Multiplayer'} · ${game.players} · ${game.duration}\n\n${game.description}\n\nReady to play with ${circleName}!`,
-      type: 'info',
-      buttons: [{ text: 'Awesome!', style: 'default' }],
-    });
+    if (activeGame) {
+      setActiveGame(null);
+    } else {
+      onClose();
+    }
+  };
+
+  const openGame = (id: GameId) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setActiveGame(id);
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+    <Modal
+      visible={visible}
+      animationType="slide"
+      onShow={handleModalShow}
+      onRequestClose={handleBack}
+    >
+      <View style={[styles.container, activeMeta && { backgroundColor: activeMeta.headerBg }]}>
+        <StatusBar
+          barStyle="light-content"
+          backgroundColor={activeMeta ? activeMeta.headerBg : '#120B29'}
+        />
 
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
-              <Path d="M18 6L6 18M6 6l12 12" />
+        {/* Arcade Top Bar */}
+        <View
+          style={[
+            styles.header,
+            { backgroundColor: activeMeta ? activeMeta.headerBg : '#120B29' },
+          ]}
+        >
+          <TouchableOpacity style={styles.backBtn} onPress={handleBack} activeOpacity={0.8}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round">
+              <Path d={activeMeta ? 'M15 18l-6-6 6-6' : 'M18 6L6 18M6 6l12 12'} />
             </Svg>
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Fun &amp; Games</Text>
-            <Text style={styles.headerSub}>Family party &amp; multiplayer</Text>
+            <Text style={styles.headerTitle}>
+              {activeMeta ? activeMeta.title : 'Family Arcade'}
+            </Text>
+            <Text style={styles.headerSub}>
+              {activeMeta
+                ? `${activeMeta.players} · Tap back for all games`
+                : `${circleName} · ${memberCount} ready to play`}
+            </Text>
           </View>
-          <View style={{ width: 38 }} />
+          <View style={{ width: 40 }} />
         </View>
 
-        <ScrollView
-          style={styles.body}
-          nestedScrollEnabled={true}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={[
-            styles.scrollContent,
-            { maxWidth: modalMaxWidth, alignSelf: 'center', width: '100%' },
-          ]}
-        >
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Find a game..."
-            placeholderTextColor="#94A3B8"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-          />
+        {/* Active Playable Game (inline — avoids nested Modal issues on Android) */}
+        {activeGame === 'spinWheel' && (
+          <SpinWheelGame memberNames={memberNames} refreshTrigger={modalShowTick} />
+        )}
+        {activeGame === 'truthOrDare' && (
+          <TruthOrDareGame memberNames={memberNames} refreshTrigger={modalShowTick} />
+        )}
+        {activeGame === 'connectFour' && (
+          <ConnectFourGame refreshTrigger={modalShowTick} />
+        )}
+        {activeGame === 'snakesLadders' && (
+          <SnakesLaddersGame memberNames={memberNames} refreshTrigger={modalShowTick} />
+        )}
+        {activeGame === 'ticTacToe' && (
+          <TicTacToeGame refreshTrigger={modalShowTick} />
+        )}
+        {activeGame === 'memoryMatch' && (
+          <MemoryMatchGame refreshTrigger={modalShowTick} />
+        )}
 
-          <View style={styles.chipRow}>
-            {([
-              { id: 'all', label: 'All (12)' },
-              { id: 'party', label: 'Party Games' },
-              { id: 'multiplayer', label: 'Multiplayer' },
-            ] as const).map((tab) => {
-              const active = filter === tab.id;
-              return (
-                <TouchableOpacity
-                  key={tab.id}
-                  style={[styles.chip, active && styles.chipActive]}
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setFilter(tab.id);
-                  }}
-                >
-                  <Text style={[styles.chipText, active && styles.chipTextActive]}>{tab.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <View style={[styles.gridWrap, twoCol && styles.gridWrapTwoCol]}>
-            {filteredGames.map((game) => (
-              <TouchableOpacity
-                key={game.id}
-                style={[styles.gameCard, twoCol && { width: '31.8%' }]}
-                onPress={() => handleOpenGame(game)}
-                activeOpacity={0.85}
-              >
-                <GameArtwork game={game} />
-                <View style={styles.cardBody}>
-                  <View style={styles.titleRow}>
-                    <Text style={styles.gameTitle} numberOfLines={1}>{game.title}</Text>
-                    <View style={[styles.catBadge, { backgroundColor: game.bgStart }]}>
-                      <Text style={[styles.catBadgeText, { color: game.accent }]}>
-                        {game.category === 'party' ? 'PARTY' : 'MULTI'}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.gameDesc} numberOfLines={2}>{game.description}</Text>
-                  <Text style={styles.metaText}>{game.players} · {game.duration}</Text>
+        {/* Vibrant Arcade Lobby */}
+        {!activeGame && (
+          <ModalScrollView
+            refreshTrigger={modalShowTick}
+            style={styles.body}
+            contentContainerStyle={[
+              styles.scrollContent,
+              { maxWidth: modalMaxWidth, alignSelf: 'center', width: '100%' },
+            ]}
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Hero Spotlight: Spin the Wheel */}
+            <TouchableOpacity
+              style={styles.heroCard}
+              activeOpacity={0.88}
+              onPress={() => openGame('spinWheel')}
+            >
+              <View style={styles.heroLeft}>
+                <View style={styles.heroPill}>
+                  <Text style={styles.heroPillText}>GAME NIGHT PICK</Text>
                 </View>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </ScrollView>
+                <Text style={styles.heroTitle}>Spin the Wheel</Text>
+                <Text style={styles.heroDesc}>
+                  Add your own choices, pick dinner, assign chores, or spin family members!
+                </Text>
+                <View style={styles.heroPlayBtn}>
+                  <Text style={styles.heroPlayText}>SPIN NOW</Text>
+                </View>
+              </View>
+              <GameArt id="spinWheel" size={88} />
+            </TouchableOpacity>
+
+            {/* Filter Chips */}
+            <View style={styles.chipRow}>
+              {([
+                { id: 'all', label: 'All (6)' },
+                { id: 'party', label: 'Party & Picker' },
+                { id: 'board', label: 'Board & Classic' },
+              ] as const).map((tab) => {
+                const active = filter === tab.id;
+                return (
+                  <TouchableOpacity
+                    key={tab.id}
+                    style={[styles.chip, active && styles.chipActive]}
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setFilter(tab.id);
+                    }}
+                  >
+                    <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                      {tab.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Colorful 2-Column Game Cards */}
+            <View style={styles.grid}>
+              {filteredGames.map((g) => (
+                <TouchableOpacity
+                  key={g.id}
+                  style={[
+                    styles.gameCard,
+                    {
+                      backgroundColor: g.bg,
+                      borderColor: g.border,
+                      width: isWide ? '31.5%' : '48.2%',
+                    },
+                  ]}
+                  activeOpacity={0.86}
+                  onPress={() => openGame(g.id)}
+                >
+                  <View style={styles.cardTopRow}>
+                    <View style={[styles.badge, { backgroundColor: g.accent }]}>
+                      <Text style={styles.badgeText}>{g.badge}</Text>
+                    </View>
+                    <Text style={styles.playersText}>{g.players}</Text>
+                  </View>
+
+                  <View style={styles.artStage}>
+                    <GameArt id={g.id} size={62} />
+                  </View>
+
+                  <Text style={styles.cardTitle} numberOfLines={1}>
+                    {g.title}
+                  </Text>
+                  <Text style={styles.cardDesc} numberOfLines={2}>
+                    {g.subtitle}
+                  </Text>
+
+                  <View style={[styles.playPill, { backgroundColor: g.accent }]}>
+                    <Text style={styles.playPillText}>PLAY ▶</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </ModalScrollView>
+        )}
       </View>
     </Modal>
   );
 });
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F3F7FF' },
+  container: { flex: 1, backgroundColor: '#120B29' },
   header: {
     paddingTop: Platform.OS === 'ios' ? 52 : 14,
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     paddingBottom: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: 'rgba(255,255,255,0.1)',
   },
-  iconCircleBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#F1F5F9',
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerCenter: { alignItems: 'center' },
-  headerTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 19, color: '#17203A' },
-  headerSub: { fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' },
-  body: { flex: 1 },
-  scrollContent: { padding: 16, paddingBottom: 64, gap: 12 },
-  searchInput: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    fontFamily: 'Nunito-Bold',
-    fontSize: 13.5,
-    color: '#17203A',
+  headerCenter: { alignItems: 'center', flex: 1 },
+  headerTitle: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 20,
+    color: '#FFFFFF',
+    letterSpacing: 0.4,
   },
-  chipRow: { flexDirection: 'row', gap: 8 },
+  headerSub: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12,
+    color: '#C4B5FD',
+  },
+  body: { flex: 1 },
+  scrollContent: { padding: 16, paddingBottom: 64, gap: 14 },
+  heroCard: {
+    backgroundColor: '#3B0764',
+    borderRadius: 24,
+    padding: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    borderWidth: 2.5,
+    borderColor: '#FACC15',
+    shadowColor: '#A855F7',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  heroLeft: { flex: 1, gap: 6 },
+  heroPill: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FACC15',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  heroPillText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 9.5,
+    color: '#1E0A3C',
+    letterSpacing: 0.9,
+  },
+  heroTitle: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 23,
+    color: '#FFFFFF',
+  },
+  heroDesc: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 12.5,
+    color: '#E9D5FF',
+    lineHeight: 17,
+  },
+  heroPlayBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FF4D8D',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 12,
+    marginTop: 4,
+  },
+  heroPlayText: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 13.5,
+    color: '#FFFFFF',
+    letterSpacing: 0.6,
+  },
+  chipRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   chip: {
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 14,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.14)',
   },
-  chipActive: { backgroundColor: '#2F5FD0', borderColor: '#2F5FD0' },
-  chipText: { fontFamily: 'Nunito-Bold', fontSize: 12.5, color: '#475569' },
-  chipTextActive: { color: '#FFFFFF', fontFamily: 'Nunito-ExtraBold' },
-  gridWrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12 },
-  gridWrapTwoCol: { justifyContent: 'flex-start', gap: 10 },
+  chipActive: {
+    backgroundColor: '#FACC15',
+    borderColor: '#FEF08A',
+  },
+  chipText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 12.5,
+    color: '#DDD6FE',
+  },
+  chipTextActive: {
+    color: '#1E0A3C',
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 12,
+  },
   gameCard: {
-    width: '48.6%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#17203A',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
+    borderRadius: 22,
+    padding: 13,
+    borderWidth: 2,
+    gap: 6,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.3,
     shadowRadius: 8,
-    elevation: 2,
+    elevation: 4,
   },
-  artworkBanner: {
-    height: 82,
+  cardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  badge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 7,
+  },
+  badgeText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 8.5,
+    color: '#0F172A',
+    letterSpacing: 0.6,
+  },
+  playersText: {
+    fontFamily: 'Nunito-ExtraBold',
+    fontSize: 10.5,
+    color: 'rgba(255,255,255,0.8)',
+  },
+  artStage: {
     alignItems: 'center',
     justifyContent: 'center',
+    paddingVertical: 8,
   },
-  cardBody: { padding: 12, gap: 5 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
-  gameTitle: { fontFamily: 'Fredoka-SemiBold', fontSize: 14.5, color: '#17203A', flex: 1 },
-  catBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
-  catBadgeText: { fontFamily: 'Nunito-ExtraBold', fontSize: 9, letterSpacing: 0.3 },
-  gameDesc: { fontFamily: 'Nunito-Bold', fontSize: 11.5, color: '#475569', lineHeight: 15.5 },
-  metaText: { fontFamily: 'Nunito-ExtraBold', fontSize: 10.5, color: '#64748B', marginTop: 2 },
+  cardTitle: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 15.5,
+    color: '#FFFFFF',
+  },
+  cardDesc: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+    color: 'rgba(255,255,255,0.82)',
+    lineHeight: 15.5,
+    minHeight: 31,
+  },
+  playPill: {
+    marginTop: 4,
+    paddingVertical: 7,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  playPillText: {
+    fontFamily: 'Fredoka-Bold',
+    fontSize: 12.5,
+    color: '#0F172A',
+    letterSpacing: 0.8,
+  },
 });

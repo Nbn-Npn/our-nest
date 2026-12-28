@@ -30,6 +30,7 @@ import {
 import { useAppDialog } from '../../components/AppDialog';
 import { FamilyCalendarGrid } from '../../components/FamilyCalendarGrid';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -54,6 +55,7 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
   specialDays,
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [emoji, setEmoji] = useState('🎉');
@@ -105,7 +107,7 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -128,7 +130,7 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', borderRadius: 14, padding: 3, gap: 3 }}>
             {(['list', 'calendar'] as const).map((mode) => (
               <TouchableOpacity
@@ -249,7 +251,7 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
               </View>
             );
           })}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );
@@ -276,6 +278,7 @@ export const MealsModal: React.FC<
   onOpenPantry,
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const { isTablet, isLandscape, modalMaxWidth } = useResponsiveLayout();
   const twoCol = isTablet || isLandscape;
@@ -439,7 +442,7 @@ export const MealsModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -475,7 +478,7 @@ export const MealsModal: React.FC<
           </ScrollView>
         </View>
 
-        <ScrollView
+        <ModalScrollView refreshTrigger={modalShowTick}
           style={styles.body}
            nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64,
             gap: 12,
@@ -716,7 +719,7 @@ export const MealsModal: React.FC<
             </TouchableOpacity>
           </View>
           )}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );

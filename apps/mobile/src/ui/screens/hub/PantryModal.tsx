@@ -20,6 +20,7 @@ import {
 } from '../../../core/FamilyHubService';
 import { useAppDialog } from '../../components/AppDialog';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 interface PantryModalProps {
   visible: boolean;
@@ -77,6 +78,7 @@ export const PantryModal: React.FC<PantryModalProps> = ({
   onClose,
   onOpenMealSuggestions,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const { isTablet, isLandscape, modalMaxWidth } = useResponsiveLayout();
   const twoCol = isTablet || isLandscape;
@@ -274,7 +276,7 @@ export const PantryModal: React.FC<PantryModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -297,7 +299,7 @@ export const PantryModal: React.FC<PantryModalProps> = ({
           </TouchableOpacity>
         </View>
 
-        <ScrollView
+        <ModalScrollView refreshTrigger={modalShowTick}
           style={styles.body}
           nestedScrollEnabled={true}
           keyboardShouldPersistTaps="handled"
@@ -608,7 +610,7 @@ export const PantryModal: React.FC<PantryModalProps> = ({
               })}
             </View>
           )}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );

@@ -14,6 +14,7 @@ import { useGuardian } from '../../context/GuardianContext';
 import { CloudAlert } from '../../core/firebase';
 import { CircleMember } from '../../types';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import { ModalScrollView } from '../components/ModalScrollView';
 
 type AlertFilter = 'all' | 'emergency' | 'places' | 'driving' | 'battery';
 
@@ -26,10 +27,11 @@ const FILTER_OPTIONS: Array<{ key: AlertFilter; label: string }> = [
 ];
 
 interface AlertsScreenProps {
+  isActive?: boolean;
   onOpenMemberChat?: (member: CircleMember) => void;
 }
 
-export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ onOpenMemberChat }) => {
+export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive = true, onOpenMemberChat }) => {
   const { alerts, members, startMemberCall } = useGuardian();
   const { isLandscape, isWide, contentMaxWidth } = useResponsiveLayout();
   const [activeFilter, setActiveFilter] = useState<AlertFilter>('all');
@@ -295,7 +297,8 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ onOpenMem
 
   return (
     <View style={styles.container}>
-      <ScrollView
+      <ModalScrollView
+        refreshTrigger={isActive}
         contentContainerStyle={[
           styles.scrollContent,
           {
@@ -392,7 +395,7 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ onOpenMem
             )}
           </>
         )}
-      </ScrollView>
+      </ModalScrollView>
     </View>
   );
 });

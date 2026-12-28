@@ -17,6 +17,7 @@ import * as Haptics from 'expo-haptics';
 import { CircleMember, GeofenceZone, getFamilyRoleTitle } from '../../../types';
 import { useAppDialog } from '../../components/AppDialog';
 import { useGuardian } from '../../../context/GuardianContext';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 export interface ConnectedDeviceItem {
   id: string;
@@ -56,6 +57,7 @@ export const CirclePeopleModal: React.FC<{
   onStartAudio,
   onVoiceOverride,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   if (!visible) return null;
 
   const { activeInviteCode } = useGuardian();
@@ -72,7 +74,7 @@ export const CirclePeopleModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -92,7 +94,7 @@ export const CirclePeopleModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10 }}>
           {/* Self Card */}
           <TouchableOpacity
             style={styles.itemCard}
@@ -183,7 +185,7 @@ export const CirclePeopleModal: React.FC<{
               </TouchableOpacity>
             );
           })}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );
@@ -201,10 +203,11 @@ export const CirclePlacesModal: React.FC<{
   onToggleZone: (id: string) => void;
   onDeleteZone: (id: string, name: string) => void;
 }> = ({ visible, geofences, onClose, onAddPlace, onEditZone, onToggleZone, onDeleteZone }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -230,7 +233,7 @@ export const CirclePlacesModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10 }}>
           {geofences.map((zone) => {
             const color = zone.color || '#2F5FD0';
             const isActive = zone.is_active !== false;
@@ -267,7 +270,7 @@ export const CirclePlacesModal: React.FC<{
               </View>
             );
           })}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );
@@ -284,10 +287,11 @@ export const CircleDevicesModal: React.FC<{
   onPairPress: () => void;
   onRemoveDevice: (id: string, name: string) => void;
 }> = ({ visible, devices, onClose, onSelectDevice, onPairPress, onRemoveDevice }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -313,7 +317,7 @@ export const CircleDevicesModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10 }}>
           {devices.map((dev) => (
             <TouchableOpacity
               key={dev.id}
@@ -342,7 +346,7 @@ export const CircleDevicesModal: React.FC<{
               </TouchableOpacity>
             </TouchableOpacity>
           ))}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );
@@ -357,6 +361,7 @@ export const CirclePetsModal: React.FC<{
   onClose: () => void;
   onSelectPet: (pet: CircleMember) => void;
 }> = ({ visible, petMembers, onClose, onSelectPet }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   if (!visible) return null;
 
@@ -385,7 +390,7 @@ export const CirclePetsModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -405,7 +410,7 @@ export const CirclePetsModal: React.FC<{
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10 }}>
           {petMembers.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.rowSub}>No pet GPS collars paired yet. Tap + to add one.</Text>
@@ -437,7 +442,7 @@ export const CirclePetsModal: React.FC<{
               </TouchableOpacity>
             ))
           )}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );

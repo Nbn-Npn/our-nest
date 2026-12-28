@@ -24,6 +24,7 @@ import {
 } from '../../../core/FamilyHubService';
 import { useAppDialog } from '../../components/AppDialog';
 import { FamilyCalendarGrid, CalendarDotItem } from '../../components/FamilyCalendarGrid';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -40,6 +41,7 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
   lists,
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [newItemText, setNewItemText] = useState('');
@@ -200,7 +202,7 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -239,7 +241,7 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
           </ScrollView>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64 }}>
           {activeList ? (
             <View style={styles.card}>
               <View style={styles.cardHeaderRow}>
@@ -365,7 +367,7 @@ export const ListsModal: React.FC<HubModalBaseProps & { lists: FamilyList[] }> =
               <Text style={styles.emptyHint}>Tap + to create your first shared family list.</Text>
             </View>
           )}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );
@@ -384,6 +386,7 @@ export const CalendarModal: React.FC<
     timetable?: FamilyTimetableEntry[];
   }
 > = ({ visible, circleId, events, memberNames, tasks = [], meals = {}, specialDays = [], timetable = [], onClose }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const todayStr = new Date().toISOString().split('T')[0];
   const [viewMode, setViewMode] = useState<'month' | 'week' | 'agenda'>('month');
@@ -596,7 +599,7 @@ export const CalendarModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -619,7 +622,7 @@ export const CalendarModal: React.FC<
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           {/* Cozi / FamilyWall View Mode Switcher */}
           <View style={styles.calModeRow}>
             {([
@@ -894,7 +897,7 @@ export const CalendarModal: React.FC<
               </View>
             ))
           ))}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );

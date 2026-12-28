@@ -18,6 +18,7 @@ import { RoutePlaybackModal } from './RoutePlaybackModal';
 import { MiniRouteMapPreview } from '../components/MiniRouteMapPreview';
 import { TravelPoint } from '../../data/travelHistory';
 import { useGuardian } from '../../context/GuardianContext';
+import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollView';
 
 interface TimelineHistoryModalProps {
   visible: boolean;
@@ -35,6 +36,7 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
   member,
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { deviceId, userProfile } = useGuardian();
   const isMe =
     !member ||
@@ -122,7 +124,7 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
   }, [displayName, selectedDayIndex, member?.name, isMe, visible]);
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onShow={handleModalShow} onRequestClose={onClose}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
@@ -195,7 +197,8 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
         </View>
 
         {/* Main Content */}
-        <ScrollView
+        <ModalScrollView
+          refreshTrigger={modalShowTick}
           style={{ flex: 1 }}
           nestedScrollEnabled={true}
           contentContainerStyle={styles.scrollContent}
@@ -314,7 +317,7 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
               </View>
             )}
           </View>
-        </ScrollView>
+        </ModalScrollView>
 
         {/* Route Playback Modal when tapping real route preview */}
         {isPlaybackOpen && dayPreviewPoints.length >= 2 && (

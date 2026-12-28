@@ -21,6 +21,7 @@ import { useGuardian } from '../../context/GuardianContext';
 import { FirebaseService } from '../../core/firebase';
 import { useAppDialog } from '../components/AppDialog';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
+import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollView';
 
 const getImagePicker = () => {
   try {
@@ -70,6 +71,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onClose,
   onReplayOnboarding,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const {
     deviceId,
     userProfile,
@@ -324,7 +326,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         </TouchableOpacity>
       </View>
 
-        <ScrollView
+        <ModalScrollView refreshTrigger={modalShowTick}
           style={{ flex: 1 }}
           showsVerticalScrollIndicator={false}
           nestedScrollEnabled={true}
@@ -1074,13 +1076,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </View>
 
           <View style={{ height: 40 }} />
-        </ScrollView>
+        </ModalScrollView>
 
         {/* Interactive Profile Edit Bottom Sheet Modal */}
         <Modal
           visible={isEditModalOpen}
           animationType="slide"
           transparent={true}
+          onShow={handleModalShow}
           onRequestClose={() => setIsEditModalOpen(false)}
         >
           <View style={styles.editOverlay}>
@@ -1098,7 +1101,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
               <Text style={styles.editSheetTitle}>Edit Profile</Text>
 
-              <ScrollView
+              <ModalScrollView refreshTrigger={modalShowTick}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.editSheetScroll}
                 bounces={false}
@@ -1251,7 +1254,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     ))}
                   </ScrollView>
                 </View>
-              </ScrollView>
+              </ModalScrollView>
 
               {/* Action Buttons Pinned at Bottom - 100% Always Visible Without Scrolling */}
               <View style={styles.editActionRow}>

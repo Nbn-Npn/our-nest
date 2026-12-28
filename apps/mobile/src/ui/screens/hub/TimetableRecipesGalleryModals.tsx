@@ -24,6 +24,7 @@ import {
 } from '../../../core/FamilyHubService';
 import { FirebaseService } from '../../../core/firebase';
 import { useAppDialog } from '../../components/AppDialog';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -42,6 +43,7 @@ function getTodayShort(): string {
 export const TimetableModal: React.FC<
   HubModalBaseProps & { timetable: FamilyTimetableEntry[]; memberNames: string[] }
 > = ({ visible, circleId, timetable, memberNames, onClose }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [selectedDay, setSelectedDay] = useState(getTodayShort());
   const [viewMode, setViewMode] = useState<'day' | 'week'>('day');
   const [title, setTitle] = useState('');
@@ -89,7 +91,7 @@ export const TimetableModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -132,7 +134,7 @@ export const TimetableModal: React.FC<
           </ScrollView>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           <View style={styles.segmentRow}>
             {(['day', 'week'] as const).map((m) => (
               <TouchableOpacity
@@ -265,7 +267,7 @@ export const TimetableModal: React.FC<
               </View>
             ))
           )}
-        </ScrollView>
+        </ModalScrollView>
       </View>
     </Modal>
   );
@@ -398,6 +400,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
   recipes,
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const [search, setSearch] = useState('');
   const [title, setTitle] = useState('');
@@ -585,7 +588,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -608,7 +611,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           <TextInput
             style={styles.fullInput}
             placeholder="Search recipes, cuisines, or ingredients..."
@@ -774,7 +777,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
               </View>
             ))
           )}
-        </ScrollView>
+        </ModalScrollView>
 
         {/* Interactive Cook Mode / Recipe Detail Modal */}
         {cookRecipe && (
@@ -801,7 +804,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
                   </Svg>
                 </TouchableOpacity>
               </View>
-              <ScrollView style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+              <ModalScrollView refreshTrigger={modalShowTick} style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
                 {!!cookRecipe.imageUri && (
                   <Image
                     source={{ uri: cookRecipe.imageUri }}
@@ -861,7 +864,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
                     {cookRecipe.steps || 'No instructions added yet.'}
                   </Text>
                 </View>
-              </ScrollView>
+              </ModalScrollView>
             </View>
           </Modal>
         )}
@@ -878,6 +881,7 @@ const DEFAULT_ALBUMS = ['Family Trips', 'Milestones', 'Everyday'];
 export const GalleryModal: React.FC<
   HubModalBaseProps & { gallery: FamilyGalleryItem[]; albums?: string[] }
 > = ({ visible, circleId, userName, gallery, albums = DEFAULT_ALBUMS, onClose }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const [selectedAlbum, setSelectedAlbum] = useState<string>('All');
   const [memberFilter, setMemberFilter] = useState<string>('All');
@@ -1014,7 +1018,7 @@ export const GalleryModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -1064,7 +1068,7 @@ export const GalleryModal: React.FC<
           </ScrollView>
         </View>
 
-        <ScrollView style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           {uploaders.length > 2 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {uploaders.map((u) => (
@@ -1106,7 +1110,7 @@ export const GalleryModal: React.FC<
               ))}
             </View>
           )}
-        </ScrollView>
+        </ModalScrollView>
 
         {viewingItem && viewingIndex !== null && (
           <Modal visible={true} transparent={true} animationType="fade" onRequestClose={() => setViewingIndex(null)}>

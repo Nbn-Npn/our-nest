@@ -24,6 +24,7 @@ import {
 } from '../../../core/FamilyHubService';
 import { FirebaseService } from '../../../core/firebase';
 import { useAppDialog } from '../../components/AppDialog';
+import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
 
 interface NotesModalProps {
   visible: boolean;
@@ -219,6 +220,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
   notes,
   onClose,
 }) => {
+  const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const [filterMode, setFilterMode] = useState<'all' | 'shared' | 'mine' | 'private'>('all');
   const [search, setSearch] = useState('');
@@ -511,7 +513,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
   );
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.header}>
@@ -534,7 +536,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
+        <ModalScrollView refreshTrigger={modalShowTick} style={styles.body} nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 12 }}>
           <TextInput
             style={styles.fullInput}
             placeholder="Search notes..."
@@ -581,10 +583,10 @@ export const NotesModal: React.FC<NotesModalProps> = ({
               <Text style={styles.emptyHint}>Add text, checklists, photos, or freehand pencil sketches.</Text>
             </TouchableOpacity>
           ) : null}
-        </ScrollView>
+        </ModalScrollView>
 
         {/* Full-Screen Note-Taking Editor Modal */}
-        <Modal visible={isEditorOpen} animationType="slide" onRequestClose={resetEditor}>
+        <Modal visible={isEditorOpen} animationType="slide" onRequestClose={resetEditor} onShow={handleModalShow}>
           <View style={[styles.editorScreen, { backgroundColor: color || '#FFFFFF' }]}>
             <StatusBar barStyle="dark-content" backgroundColor={color || '#FFFFFF'} />
 
@@ -704,7 +706,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
             )}
 
             {/* Main Open Note Canvas */}
-            <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 14 }}>
+            <ModalScrollView refreshTrigger={modalShowTick} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 18, paddingBottom: 40, gap: 14 }}>
               <TextInput
                 style={styles.canvasTitleInput}
                 placeholder="Title"
@@ -771,7 +773,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                 value={content}
                 onChangeText={setContent}
               />
-            </ScrollView>
+            </ModalScrollView>
 
             {/* Bottom Formatting & Media Toolbar */}
             <View style={styles.editorToolbar}>
