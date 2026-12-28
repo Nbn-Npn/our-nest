@@ -331,7 +331,6 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
         quality: 0.7,
-        base64: true,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -345,7 +344,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
           showDialog({ title: 'No Active Nest', message: 'Create or join a nest first.', type: 'warning' });
           return;
         }
-        const cloudUrl = await FirebaseService.uploadChatImage(targetCircleId, localUri, asset.base64);
+        const cloudUrl = await FirebaseService.uploadChatImage(targetCircleId, localUri);
 
         await handleSendMessage(undefined, cloudUrl);
         setIsUploadingImage(false);

@@ -33,7 +33,8 @@ import {
   User as FirebaseUser,
   Auth,
 } from 'firebase/auth';
-import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { getStorage, ref as storageRef, getDownloadURL } from 'firebase/storage';
+import * as FileSystem from 'expo-file-system';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { CircleMember, DeviceLocationPing, GeofenceZone, MotionState, UserRole } from '../types';
 
@@ -77,27 +78,67 @@ export const auth: Auth = createPersistentAuth();
 export const storage = getStorage(app);
 export const functions = getFunctions(app);
 
-// Pure JS base64 -> Uint8Array decoder (works reliably in Hermes with no polyfills)
-function base64ToUint8Array(base64: string): Uint8Array {
-  const clean = base64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  const lookup = new Uint8Array(256);
-  for (let i = 0; i < chars.length; i++) lookup[chars.charCodeAt(i)] = i;
-  let bufferLength = Math.floor((clean.length * 3) / 4);
-  if (clean.endsWith('==')) bufferLength -= 2;
-  else if (clean.endsWith('=')) bufferLength -= 1;
-  const bytes = new Uint8Array(Math.max(0, bufferLength));
-  let p = 0;
-  for (let i = 0; i < clean.length; i += 4) {
-    const enc1 = lookup[clean.charCodeAt(i)];
-    const enc2 = lookup[clean.charCodeAt(i + 1)];
-    const enc3 = lookup[clean.charCodeAt(i + 2)];
-    const enc4 = lookup[clean.charCodeAt(i + 3)];
-    if (p < bytes.length) bytes[p++] = (enc1 << 2) | (enc2 >> 4);
-    if (p < bytes.length) bytes[p++] = ((enc2 & 15) << 4) | (enc3 >> 2);
-    if (p < bytes.length) bytes[p++] = ((enc3 & 3) << 6) | (enc4 & 63);
+// Native Firebase Storage REST upload using expo-file-system (bypasses React Native's broken Blob/ArrayBuffer polyfill)
+async function uploadFileToFirebaseStorage(
+  storagePath: string,
+  localUri: string,
+  contentType: string
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Please sign in to upload files.');
   }
-  return bytes;
+  const idToken = await user.getIdToken();
+  const bucket = firebaseConfig.storageBucket;
+  const uploadUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket}/o?uploadType=media&name=${encodeURIComponent(
+    storagePath
+  )}`;
+
+  const res = await FileSystem.uploadAsync(uploadUrl, localUri, {
+    httpMethod: 'POST',
+    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+    headers: {
+      Authorization: `Firebase ${idToken}`,
+      'Content-Type': contentType,
+    },
+  });
+
+  if (res.status < 200 || res.status >= 300) {
+    let errMsg = `Storage upload failed (HTTP ${res.status}).`;
+    try {
+      const parsed = JSON.parse(res.body || '{}');
+      if (parsed?.error?.message) errMsg = String(parsed.error.message);
+    } catch {}
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Photo upload blocked by permissions. Please make sure you are a member of this Nest.');
+    }
+    throw new Error(errMsg);
+  }
+
+  let data: any = {};
+  try {
+    data = JSON.parse(res.body || '{}');
+  } catch {}
+
+  const rawTokens = typeof data?.downloadTokens === 'string' ? data.downloadTokens : '';
+  const firstToken = rawTokens.split(',').map((t: string) => t.trim()).filter(Boolean)[0];
+  if (firstToken) {
+    return `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(
+      data.name || storagePath
+    )}?alt=media&token=${encodeURIComponent(firstToken)}`;
+  }
+
+  // Fallback to SDK getDownloadURL if token wasn't returned inline
+  return await getDownloadURL(storageRef(storage, data.name || storagePath));
+}
+
+function guessImageContentType(uri: string): string {
+  const lower = (uri || '').toLowerCase().split('?')[0];
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  return 'image/jpeg';
 }
 
 // Remove undefined keys so Firestore SDK never crashes on setDoc/updateDoc
@@ -1049,12 +1090,10 @@ export const FirebaseService = {
     if (uri.startsWith('data:')) {
       throw new Error('Base64 avatars are not supported in Firestore. Please choose a photo file.');
     }
-    const response = await fetch(uri);
-    const blob = await response.blob();
-    const filename = `avatar_${Date.now()}.jpg`;
-    const fileRef = storageRef(storage, `users/${userId}/avatar/${filename}`);
-    await uploadBytes(fileRef, blob, { contentType: blob.type || 'image/jpeg' });
-    return await getDownloadURL(fileRef);
+    const contentType = guessImageContentType(uri);
+    const ext = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
+    const filename = `avatar_${Date.now()}.${ext}`;
+    return await uploadFileToFirebaseStorage(`users/${userId}/avatar/${filename}`, uri, contentType);
   },
 
   // Upload Circle Media (Documents, Gallery, Recipes, Prescriptions, Notes) to Firebase Storage
@@ -1066,74 +1105,49 @@ export const FirebaseService = {
     if (!circleId || !uri) return uri;
     if (uri.startsWith('http://') || uri.startsWith('https://')) return uri;
     try {
-      const response = await fetch(uri);
-      const blob = await response.blob();
-      const filename = `${folder}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`;
-      const fileRef = storageRef(storage, `circles/${circleId}/${folder}/${filename}`);
-      await uploadBytes(fileRef, blob, { contentType: blob.type || 'image/jpeg' });
-      return await getDownloadURL(fileRef);
+      const contentType = guessImageContentType(uri);
+      const ext =
+        contentType === 'application/pdf'
+          ? 'pdf'
+          : contentType === 'image/png'
+          ? 'png'
+          : contentType === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+      const filename = `${folder}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      return await uploadFileToFirebaseStorage(`circles/${circleId}/${folder}/${filename}`, uri, contentType);
     } catch (e: any) {
       console.log(`[FirebaseService] ${folder} Storage upload error:`, e?.message || e);
       return uri;
     }
   },
 
-  // Circle Chat & Cloud Storage
-  async uploadChatImage(circleId: string, uri: string, base64?: string | null): Promise<string> {
+  // Circle Chat & Cloud Storage (native binary upload — never crashes on Hermes Blob polyfill)
+  async uploadChatImage(circleId: string, uri: string, _base64?: string | null): Promise<string> {
     if (!circleId) throw new Error('No active Nest selected.');
-    const filename = `img_${Date.now()}_${Math.random().toString(36).substring(2, 9)}.jpg`;
-    const fileRef = storageRef(storage, `circles/${circleId}/chat_media/${filename}`);
-    const metadata = { contentType: 'image/jpeg' };
-
-    try {
-      if (base64 && base64.length > 0) {
-        const bytes = base64ToUint8Array(base64);
-        await uploadBytes(fileRef, bytes, metadata);
-      } else {
-        const response = await fetch(uri);
-        const blob = await response.blob();
-        await uploadBytes(fileRef, blob, {
-          contentType: blob.type && blob.type.startsWith('image/') ? blob.type : 'image/jpeg',
-        });
-      }
-      const downloadUrl = await getDownloadURL(fileRef);
-      if (!downloadUrl || !downloadUrl.startsWith('http')) {
-        throw new Error('Invalid download URL returned from storage.');
-      }
-      return downloadUrl;
-    } catch (e: any) {
-      console.log('[FirebaseService] Chat image upload failed:', e?.code, e?.message);
-      if (String(e?.code || '').includes('unauthorized') || String(e?.message || '').includes('403')) {
-        throw new Error('Photo upload blocked by permissions. Please make sure you are signed into this Nest.');
-      }
-      throw new Error(e?.message || 'Photo upload failed. Check your internet connection and try again.');
-    }
+    if (!uri) throw new Error('No photo selected.');
+    if (uri.startsWith('http://') || uri.startsWith('https://')) return uri;
+    const contentType = guessImageContentType(uri);
+    const ext = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
+    const filename = `img_${Date.now()}_${Math.random().toString(36).substring(2, 9)}.${ext}`;
+    return await uploadFileToFirebaseStorage(`circles/${circleId}/chat_media/${filename}`, uri, contentType);
   },
 
   // Upload voice note (.m4a) to Firebase Storage, with base64 data URI fallback for short clips
   async uploadChatAudio(circleId: string, uri: string): Promise<string> {
-    const response = await fetch(uri);
-    const blob = await response.blob();
+    const filename = `voice_${Date.now()}_${Math.random().toString(36).substring(7)}.m4a`;
     try {
-      const filename = `voice_${Date.now()}_${Math.random().toString(36).substring(7)}.m4a`;
-      const fileRef = storageRef(storage, `circles/${circleId}/chat_audio/${filename}`);
-      await uploadBytes(fileRef, blob, { contentType: 'audio/mp4' });
-      return await getDownloadURL(fileRef);
+      return await uploadFileToFirebaseStorage(`circles/${circleId}/chat_audio/${filename}`, uri, 'audio/mp4');
     } catch (e: any) {
       console.log('[FirebaseService] Audio Storage upload failed, trying inline base64 fallback:', e?.message);
-      if (blob.size <= 450 * 1024) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            if (typeof reader.result === 'string') resolve(reader.result);
-            else reject(new Error('Could not encode voice note.'));
-          };
-          reader.onerror = () => reject(new Error('Could not read voice note file.'));
-          reader.readAsDataURL(blob);
+      const info = await FileSystem.getInfoAsync(uri).catch(() => null);
+      if (info && info.exists && (info.size || 0) <= 450 * 1024) {
+        const b64 = await FileSystem.readAsStringAsync(uri, {
+          encoding: FileSystem.EncodingType.Base64,
         });
-        return dataUrl;
+        return `data:audio/mp4;base64,${b64}`;
       }
-      throw new Error('Voice note is too large for inline fallback. Enable Firebase Storage to send longer clips.');
+      throw new Error('Voice note upload failed. Check your connection and try again.');
     }
   },
 
