@@ -25,6 +25,63 @@ import { CircleMember, GeofenceZone } from './src/types';
 import { getDmThreadId } from './src/core/firebase';
 import { Theme } from './src/ui/theme';
 
+const formatTimerRemaining = (expiresAt: string | number, nowMs: number) => {
+  const exp = new Date(expiresAt).getTime();
+  const diffSec = Math.max(0, Math.floor((exp - nowMs) / 1000));
+  const m = Math.floor(diffSec / 60);
+  const s = diffSec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+};
+
+interface GlobalWalkHomeBannerProps {
+  primaryTimer: any;
+  extraCount: number;
+  onPress: () => void;
+}
+
+const GlobalWalkHomeBanner: React.FC<GlobalWalkHomeBannerProps> = React.memo(({
+  primaryTimer,
+  extraCount,
+  onPress,
+}) => {
+  const [nowMs, setNowMs] = useState(Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  return (
+    <TouchableOpacity
+      activeOpacity={0.9}
+      onPress={onPress}
+      style={[
+        styles.globalWalkHomeBanner,
+        primaryTimer.status === 'ESCALATED' && styles.globalWalkHomeBannerEsc,
+      ]}
+    >
+      <View style={styles.walkBannerLeft}>
+        <View style={styles.walkBannerDot} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.walkBannerTitle} numberOfLines={1}>
+            {primaryTimer.status === 'ESCALATED' ? 'WALK-HOME ESCALATED' : 'WALK-HOME GUARD ACTIVE'}
+          </Text>
+          <Text style={styles.walkBannerSub} numberOfLines={1}>
+            {primaryTimer.userName} → {primaryTimer.destinationName}
+            {extraCount > 0 ? ` (+${extraCount} more)` : ''}
+          </Text>
+        </View>
+      </View>
+      <View style={styles.walkBannerRight}>
+        <Text style={styles.walkBannerCountdown}>
+          {primaryTimer.status === 'ESCALATED' ? 'OVERDUE' : formatTimerRemaining(primaryTimer.expiresAt, nowMs)}
+        </Text>
+        <Text style={styles.walkBannerOpen}>Open ›</Text>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
 const MainNavigation: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavTab>('map');
   const [visitedTabs, setVisitedTabs] = useState<{ map: boolean; circle: boolean; alerts: boolean }>({
@@ -52,7 +109,6 @@ const MainNavigation: React.FC = () => {
   const [onboardingChecked, setOnboardingChecked] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
   const [isGlobalWalkHomeOpen, setIsGlobalWalkHomeOpen] = useState(false);
-  const [bannerNowMs, setBannerNowMs] = useState(Date.now());
 
   const routeDeepLink = useCallback((url: string | null) => {
     if (!url) return;
@@ -122,20 +178,6 @@ const MainNavigation: React.FC = () => {
   );
   const primaryActiveTimer = activeSafetyTimers[0] || null;
 
-  useEffect(() => {
-    if (activeSafetyTimers.length === 0) return;
-    const t = setInterval(() => setBannerNowMs(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [activeSafetyTimers.length]);
-
-  const formatTimerRemaining = (expiresAt: string | number) => {
-    const exp = new Date(expiresAt).getTime();
-    const diffSec = Math.max(0, Math.floor((exp - bannerNowMs) / 1000));
-    const m = Math.floor(diffSec / 60);
-    const s = diffSec % 60;
-    return `${m}:${String(s).padStart(2, '0')}`;
-  };
-
   const hasUnreadInbox = messages.some(
     (m) => m.senderId !== deviceId && (m.timestamp || 0) > lastInboxSeenAt
   );
@@ -167,14 +209,6 @@ const MainNavigation: React.FC = () => {
   }, [authUser?.uid, authLoading]);
 
   const [fontsLoaded] = useFonts({
-    Fredoka_400Regular: require('./assets/fonts/Fredoka-Regular.ttf'),
-    Fredoka_500Medium: require('./assets/fonts/Fredoka-Medium.ttf'),
-    Fredoka_600SemiBold: require('./assets/fonts/Fredoka-SemiBold.ttf'),
-    Fredoka_700Bold: require('./assets/fonts/Fredoka-Bold.ttf'),
-    Nunito_400Regular: require('./assets/fonts/Nunito-Regular.ttf'),
-    Nunito_600SemiBold: require('./assets/fonts/Nunito-SemiBold.ttf'),
-    Nunito_700Bold: require('./assets/fonts/Nunito-Bold.ttf'),
-    Nunito_800ExtraBold: require('./assets/fonts/Nunito-ExtraBold.ttf'),
     'Fredoka-Regular': require('./assets/fonts/Fredoka-Regular.ttf'),
     'Fredoka-Medium': require('./assets/fonts/Fredoka-Medium.ttf'),
     'Fredoka-SemiBold': require('./assets/fonts/Fredoka-SemiBold.ttf'),
@@ -187,6 +221,32 @@ const MainNavigation: React.FC = () => {
     'Fredoka': require('./assets/fonts/Fredoka-SemiBold.ttf'),
     'Nunito': require('./assets/fonts/Nunito-Bold.ttf'),
   });
+
+  const handleClearPendingZone = useCallback(() => {
+    setPendingZoneEdit(null);
+    setPendingAddPlace(false);
+  }, []);
+  const handleClearPendingQuickAction = useCallback(() => setPendingQuickAction(null), []);
+  const handleClearPendingHubTool = useCallback(() => setPendingHubTool(null), []);
+  const handleSelectCircleMember = useCallback((member: CircleMember) => {
+    setSelectedCircleMember(member);
+    setIsMemberDetailOpen(true);
+  }, []);
+  const handleEditZoneOnMap = useCallback((zone: GeofenceZone) => {
+    setPendingZoneEdit(zone);
+    handleTabChange('map');
+  }, [handleTabChange]);
+  const handleAddPlaceOnMap = useCallback(() => {
+    setPendingAddPlace(true);
+    handleTabChange('map');
+  }, [handleTabChange]);
+  const handleInboxPress = useCallback(() => {
+    setLastInboxSeenAt(Date.now());
+    setIsInboxOpen(true);
+  }, []);
+  const handleCirclePress = useCallback(() => setIsCircleSelectorOpen(true), []);
+  const handleProfilePress = useCallback(() => setIsProfileOpen(true), []);
+  const handleOpenGlobalWalkHome = useCallback(() => setIsGlobalWalkHomeOpen(true), []);
 
   const openChatWithMember = useCallback((member: CircleMember) => {
     setSelectedCircleMember(null);
@@ -257,32 +317,20 @@ const MainNavigation: React.FC = () => {
             onOpenMemberChat={openChatWithMember}
             pendingZoneEdit={pendingZoneEdit}
             pendingAddPlace={pendingAddPlace}
-            onClearPendingZone={() => {
-              setPendingZoneEdit(null);
-              setPendingAddPlace(false);
-            }}
+            onClearPendingZone={handleClearPendingZone}
             pendingQuickAction={pendingQuickAction}
-            onClearPendingQuickAction={() => setPendingQuickAction(null)}
+            onClearPendingQuickAction={handleClearPendingQuickAction}
           />
         </View>
         {visitedTabs.circle && (
           <View style={[styles.tabPane, activeTab !== 'circle' && styles.tabHidden]}>
             <CircleScreen
               isActive={activeTab === 'circle'}
-              onSelectMember={(member) => {
-                setSelectedCircleMember(member);
-                setIsMemberDetailOpen(true);
-              }}
-              onEditZoneOnMap={(zone) => {
-                setPendingZoneEdit(zone);
-                handleTabChange('map');
-              }}
-              onAddPlaceOnMap={() => {
-                setPendingAddPlace(true);
-                handleTabChange('map');
-              }}
+              onSelectMember={handleSelectCircleMember}
+              onEditZoneOnMap={handleEditZoneOnMap}
+              onAddPlaceOnMap={handleAddPlaceOnMap}
               pendingHubTool={pendingHubTool}
-              onClearPendingHubTool={() => setPendingHubTool(null)}
+              onClearPendingHubTool={handleClearPendingHubTool}
             />
           </View>
         )}
@@ -301,44 +349,19 @@ const MainNavigation: React.FC = () => {
           profileColor={userProfile.avatarColor}
           profileAvatarUrl={userProfile.avatar_url}
           hasUnreadInbox={hasUnreadInbox}
-          onInboxPress={() => {
-            setLastInboxSeenAt(Date.now());
-            setIsInboxOpen(true);
-          }}
-          onCirclePress={() => setIsCircleSelectorOpen(true)}
-          onProfilePress={() => setIsProfileOpen(true)}
+          onInboxPress={handleInboxPress}
+          onCirclePress={handleCirclePress}
+          onProfilePress={handleProfilePress}
         />
       )}
 
       {/* Global Walk-Home Guard Banner across ALL pages when active */}
       {primaryActiveTimer && !isInboxOpen && !isProfileOpen && !isMemberDetailOpen && (
-        <TouchableOpacity
-          activeOpacity={0.9}
-          onPress={() => setIsGlobalWalkHomeOpen(true)}
-          style={[
-            styles.globalWalkHomeBanner,
-            primaryActiveTimer.status === 'ESCALATED' && styles.globalWalkHomeBannerEsc,
-          ]}
-        >
-          <View style={styles.walkBannerLeft}>
-            <View style={styles.walkBannerDot} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.walkBannerTitle} numberOfLines={1}>
-                {primaryActiveTimer.status === 'ESCALATED' ? 'WALK-HOME ESCALATED' : 'WALK-HOME GUARD ACTIVE'}
-              </Text>
-              <Text style={styles.walkBannerSub} numberOfLines={1}>
-                {primaryActiveTimer.userName} → {primaryActiveTimer.destinationName}
-                {activeSafetyTimers.length > 1 ? ` (+${activeSafetyTimers.length - 1} more)` : ''}
-              </Text>
-            </View>
-          </View>
-          <View style={styles.walkBannerRight}>
-            <Text style={styles.walkBannerCountdown}>
-              {primaryActiveTimer.status === 'ESCALATED' ? 'OVERDUE' : formatTimerRemaining(primaryActiveTimer.expiresAt)}
-            </Text>
-            <Text style={styles.walkBannerOpen}>Open ›</Text>
-          </View>
-        </TouchableOpacity>
+        <GlobalWalkHomeBanner
+          primaryTimer={primaryActiveTimer}
+          extraCount={activeSafetyTimers.length - 1}
+          onPress={handleOpenGlobalWalkHome}
+        />
       )}
 
       {isGlobalWalkHomeOpen && (

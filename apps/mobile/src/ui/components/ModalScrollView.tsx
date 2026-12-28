@@ -12,11 +12,9 @@ export function useModalScrollFix(visible: boolean) {
   useEffect(() => {
     if (!visible) return;
     setModalShowTick((t) => t + 1);
-    const t1 = setTimeout(() => setModalShowTick((t) => t + 1), 120);
-    const t2 = setTimeout(() => setModalShowTick((t) => t + 1), 300);
+    const t1 = setTimeout(() => setModalShowTick((t) => t + 1), 160);
     return () => {
       clearTimeout(t1);
-      clearTimeout(t2);
     };
   }, [visible]);
 
@@ -68,21 +66,16 @@ export const ModalScrollView = React.forwardRef<ScrollView, ModalScrollViewProps
       if (refreshTrigger === false) return;
       hasScrolledRef.current = false;
 
-      const t1 = setTimeout(() => setLayoutNudge((prev) => (prev === 1 ? 0 : 1)), 80);
-      const t2 = setTimeout(() => {
+      const t1 = setTimeout(() => {
+        setLayoutNudge((prev) => (prev === 1 ? 0 : 1));
         if (!hasScrolledRef.current) {
           innerRef.current?.scrollTo({ y: 0, animated: false });
           innerRef.current?.flashScrollIndicators?.();
         }
-      }, 180);
-      const t3 = setTimeout(() => setLayoutNudge((prev) => (prev === 1 ? 0 : 1)), 200);
-      const t4 = setTimeout(() => setLayoutNudge((prev) => (prev === 1 ? 0 : 1)), 360);
+      }, 120);
 
       return () => {
         clearTimeout(t1);
-        clearTimeout(t2);
-        clearTimeout(t3);
-        clearTimeout(t4);
       };
     }, [refreshTrigger]);
 

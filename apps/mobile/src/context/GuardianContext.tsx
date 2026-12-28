@@ -786,7 +786,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     telemetry.init(
       `${wsBase}/ws/telemetry?user_id=${encodeURIComponent(deviceId)}&circle_id=${encodeURIComponent(circleId)}`,
       httpBase,
-      (latMs) => setTelemetryLatencyMs(latMs)
+      (latMs) => setTelemetryLatencyMs((prev) => (Math.abs(prev - latMs) >= 15 ? latMs : prev))
     );
 
     telemetry.setOnMemberLocationUpdate((update) => {
@@ -1376,21 +1376,19 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         AsyncStorage.setItem('@safefamily_ghost_mode', JSON.stringify(expiredState)).catch(() => {});
       }
 
-      // Throttle local React state updates to avoid UI re-render storms while stationary
+      // Throttle local React state updates & disk persistence to avoid UI/IO storms while stationary
       const movedFromUi =
         lastUiPingLat !== 0
           ? getHaversineDistance(lastUiPingLat, lastUiPingLng, ping.latitude, ping.longitude)
           : 999;
-      if (movedFromUi >= 8 || now - lastUiPingTime >= 5000) {
+      if (movedFromUi >= 8 || now - lastUiPingTime >= 15000) {
         lastUiPingLat = ping.latitude;
         lastUiPingLng = ping.longitude;
         lastUiPingTime = now;
         setCurrentLocation(ping);
+        OfflineSmsFallback.saveLastBreadcrumb(ping).catch(() => {});
+        AsyncStorage.setItem('@safefamily_last_gps_ping', JSON.stringify(ping)).catch(() => {});
       }
-
-      // Always persist last known breadcrumb + battery for Offline SMS SOS Fallback & instant cold start
-      OfflineSmsFallback.saveLastBreadcrumb(ping).catch(() => {});
-      AsyncStorage.setItem('@safefamily_last_gps_ping', JSON.stringify(ping)).catch(() => {});
 
       // Keep live weather synced with user's actual GPS (every 10m or >5km move)
       const prevW = lastWeatherFetchRef.current;

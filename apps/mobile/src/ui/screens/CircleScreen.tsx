@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -912,6 +912,16 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     .filter((t): t is (typeof allNestTiles)[number] => Boolean(t));
   const draggingTile = draggingKey ? tileByKey.get(draggingKey) : null;
 
+  const handleCloseHubTool = useCallback(() => setActiveHubTool(null), []);
+  const memberNamesList = useMemo(
+    () => [userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)],
+    [userProfile.name, peopleMembers]
+  );
+  const activeGuardCount = useMemo(
+    () => safetyTimers.filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED').length,
+    [safetyTimers]
+  );
+
   return (
     <View style={styles.container}>
       <ModalScrollView
@@ -1496,225 +1506,267 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
       {/* ============================================================ */}
       {/* MODAL 3: CONNECTED DEVICE DETAIL & DIAGNOSTICS MODAL        */}
       {/* ============================================================ */}
-      <DeviceDetailModal
-        visible={!!selectedDevice}
-        device={selectedDevice}
-        onClose={() => setSelectedDevice(null)}
-        onPingDevice={async (dev) => {
-          await pingDevice(dev.id);
-          showDialog({
-            title: 'Ringing Device',
-            message: `Dispatched continuous audio chime beacon to ${dev.name}.`,
-            type: 'info',
-          });
-        }}
-        onRunHealthCheck={async (dev) => {
-          const msg = dev.type === 'OBD'
-            ? 'OBD-II OK · Battery 12.6V · No DTC faults'
-            : 'Watch OK · HR nominal · Fall sensor armed';
-          await sendDeviceTelemetry(dev.id, { healthSummary: msg, fallDetected: false });
-          setSelectedDevice({ ...dev, healthSummary: msg, lastSync: 'Checked just now' });
-          showDialog({
-            title: 'Diagnostics Complete',
-            message: `${dev.name}: ${msg}`,
-            type: 'success',
-          });
-        }}
-        onUnpairDevice={(dev) => handleRemoveDevice(dev.id, dev.name)}
-      />
+      {!!selectedDevice && (
+        <DeviceDetailModal
+          visible={true}
+          device={selectedDevice}
+          onClose={() => setSelectedDevice(null)}
+          onPingDevice={async (dev) => {
+            await pingDevice(dev.id);
+            showDialog({
+              title: 'Ringing Device',
+              message: `Dispatched continuous audio chime beacon to ${dev.name}.`,
+              type: 'info',
+            });
+          }}
+          onRunHealthCheck={async (dev) => {
+            const msg = dev.type === 'OBD'
+              ? 'OBD-II OK · Battery 12.6V · No DTC faults'
+              : 'Watch OK · HR nominal · Fall sensor armed';
+            await sendDeviceTelemetry(dev.id, { healthSummary: msg, fallDetected: false });
+            setSelectedDevice({ ...dev, healthSummary: msg, lastSync: 'Checked just now' });
+            showDialog({
+              title: 'Diagnostics Complete',
+              message: `${dev.name}: ${msg}`,
+              type: 'success',
+            });
+          }}
+          onUnpairDevice={(dev) => handleRemoveDevice(dev.id, dev.name)}
+        />
+      )}
 
       {/* ============================================================ */}
-      {/* ALL-IN-ONE FAMILY HUB MODALS                                 */}
+      {/* ALL-IN-ONE FAMILY HUB MODALS (Lazy-mounted for speed & RAM)  */}
       {/* ============================================================ */}
       {hubData && (
         <>
-          <ListsModal
-            visible={activeHubTool === 'lists'}
-            circleId={circleId}
-            lists={hubData.lists}
-            onClose={() => setActiveHubTool(null)}
-          />
-          <CalendarModal
-            visible={activeHubTool === 'calendar'}
-            circleId={circleId}
-            events={hubData.calendar}
-            tasks={hubData.tasks || []}
-            meals={hubData.meals}
-            specialDays={hubData.specialDays || []}
-            timetable={hubData.timetable || []}
-            memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
-            onClose={() => setActiveHubTool(null)}
-          />
-          <BudgetModal
-            visible={activeHubTool === 'budget'}
-            circleId={circleId}
-            userName={userProfile.name || 'YOU'}
-            budget={hubData.budget}
-            onClose={() => setActiveHubTool(null)}
-          />
-          <DocumentsModal
-            visible={activeHubTool === 'documents'}
-            circleId={circleId}
-            userName={userProfile.name || 'YOU'}
-            documents={hubData.documents}
-            folders={hubData.documentFolders || []}
-            onClose={() => setActiveHubTool(null)}
-          />
-          <SpecialDaysModal
-            visible={activeHubTool === 'specialDays'}
-            circleId={circleId}
-            specialDays={hubData.specialDays}
-            onClose={() => setActiveHubTool(null)}
-          />
-          <PantryModal
-            visible={activeHubTool === 'pantry'}
-            circleId={circleId}
-            pantry={hubData.pantry || []}
-            currentUserName={userProfile.name || 'Member'}
-            onClose={() => setActiveHubTool(null)}
-            onOpenMealSuggestions={() => {
-              setMealsInitialMode('suggest');
-              setActiveHubTool('meals');
-            }}
-          />
-          <MealsModal
-            visible={activeHubTool === 'meals'}
-            circleId={circleId}
-            meals={hubData.meals}
-            recipes={hubData.recipes || []}
-            pantry={hubData.pantry || []}
-            initialViewMode={mealsInitialMode}
-            onOpenPantry={() => setActiveHubTool('pantry')}
-            onClose={() => setActiveHubTool(null)}
-          />
-          <TimetableModal
-            visible={activeHubTool === 'timetable'}
-            circleId={circleId}
-            userName={userProfile.name || 'YOU'}
-            timetable={hubData.timetable}
-            memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
-            onClose={() => setActiveHubTool(null)}
-          />
-          <RecipesModal
-            visible={activeHubTool === 'recipes'}
-            circleId={circleId}
-            userName={userProfile.name || 'YOU'}
-            recipes={hubData.recipes}
-            onClose={() => setActiveHubTool(null)}
-          />
-          <GalleryModal
-            visible={activeHubTool === 'gallery'}
-            circleId={circleId}
-            userName={userProfile.name || 'YOU'}
-            gallery={hubData.gallery}
-            albums={hubData.galleryAlbums || []}
-            onClose={() => setActiveHubTool(null)}
-          />
-          <TasksModal
-            visible={activeHubTool === 'tasks'}
-            circleId={circleId}
-            tasks={hubData.tasks || []}
-            currentUserName={userProfile.name || 'YOU'}
-            memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
-            onClose={() => setActiveHubTool(null)}
-          />
-          <NotesModal
-            visible={activeHubTool === 'notes'}
-            circleId={circleId}
-            currentUserName={userProfile.name || 'YOU'}
-            memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
-            notes={hubData.notes || []}
-            onClose={() => setActiveHubTool(null)}
-          />
+          {activeHubTool === 'lists' && (
+            <ListsModal
+              visible={true}
+              circleId={circleId}
+              lists={hubData.lists}
+              onClose={handleCloseHubTool}
+            />
+          )}
+          {activeHubTool === 'calendar' && (
+            <CalendarModal
+              visible={true}
+              circleId={circleId}
+              events={hubData.calendar}
+              tasks={hubData.tasks || []}
+              meals={hubData.meals}
+              specialDays={hubData.specialDays || []}
+              timetable={hubData.timetable || []}
+              memberNames={memberNamesList}
+              onClose={handleCloseHubTool}
+            />
+          )}
+          {activeHubTool === 'budget' && (
+            <BudgetModal
+              visible={true}
+              circleId={circleId}
+              userName={userProfile.name || 'YOU'}
+              budget={hubData.budget}
+              onClose={handleCloseHubTool}
+            />
+          )}
+          {activeHubTool === 'documents' && (
+            <DocumentsModal
+              visible={true}
+              circleId={circleId}
+              userName={userProfile.name || 'YOU'}
+              documents={hubData.documents}
+              folders={hubData.documentFolders || []}
+              onClose={handleCloseHubTool}
+            />
+          )}
+          {activeHubTool === 'specialDays' && (
+            <SpecialDaysModal
+              visible={true}
+              circleId={circleId}
+              specialDays={hubData.specialDays}
+              onClose={handleCloseHubTool}
+            />
+          )}
+          {activeHubTool === 'pantry' && (
+            <PantryModal
+              visible={true}
+              circleId={circleId}
+              pantry={hubData.pantry || []}
+              currentUserName={userProfile.name || 'Member'}
+              onClose={handleCloseHubTool}
+              onOpenMealSuggestions={() => {
+                setMealsInitialMode('suggest');
+                setActiveHubTool('meals');
+              }}
+            />
+          )}
+          {activeHubTool === 'meals' && (
+            <MealsModal
+              visible={true}
+              circleId={circleId}
+              meals={hubData.meals}
+              recipes={hubData.recipes || []}
+              pantry={hubData.pantry || []}
+              initialViewMode={mealsInitialMode}
+              onOpenPantry={() => setActiveHubTool('pantry')}
+              onClose={handleCloseHubTool}
+            />
+          )}
+          {activeHubTool === 'timetable' && (
+            <TimetableModal
+              visible={true}
+              circleId={circleId}
+              userName={userProfile.name || 'YOU'}
+              timetable={hubData.timetable}
+              memberNames={memberNamesList}
+              onClose={handleCloseHubTool}
+            />
+          )}
+          {activeHubTool === 'recipes' && (
+            <RecipesModal
+              visible={true}
+              circleId={circleId}
+              userName={userProfile.name || 'YOU'}
+              recipes={hubData.recipes}
+              onClose={handleCloseHubTool}
+            />
+          )}
+          {activeHubTool === 'gallery' && (
+            <GalleryModal
+              visible={true}
+              circleId={circleId}
+              userName={userProfile.name || 'YOU'}
+              gallery={hubData.gallery}
+              albums={hubData.galleryAlbums || []}
+              onClose={handleCloseHubTool}
+            />
+          )}
+          {activeHubTool === 'tasks' && (
+            <TasksModal
+              visible={true}
+              circleId={circleId}
+              tasks={hubData.tasks || []}
+              currentUserName={userProfile.name || 'YOU'}
+              memberNames={memberNamesList}
+              onClose={handleCloseHubTool}
+            />
+          )}
+          {activeHubTool === 'notes' && (
+            <NotesModal
+              visible={true}
+              circleId={circleId}
+              currentUserName={userProfile.name || 'YOU'}
+              memberNames={memberNamesList}
+              notes={hubData.notes || []}
+              onClose={handleCloseHubTool}
+            />
+          )}
         </>
       )}
 
       {/* ============================================================ */}
       {/* CORE CIRCLE MODALS: PEOPLE, PLACES, DEVICES, PETS            */}
       {/* ============================================================ */}
-      <CirclePeopleModal
-        visible={activeHubTool === 'people'}
-        selfMember={currentUserAsMember}
-        selfAvatarUrl={userProfile.avatar_url}
-        selfInitial={userProfile.initial}
-        selfColor={userProfile.avatarColor}
-        selfRole={userProfile.role || 'Mom'}
-        peopleMembers={peopleMembers}
-        onClose={() => setActiveHubTool(null)}
-        onSelectMember={(m) => onSelectMember?.(m)}
-        onStartAudio={(userId, name) => {
-          startAmbientAudio(userId);
-          showDialog({
-            title: 'Ambient Audio',
-            message: `Connecting to stealth audio feed on ${name}'s phone...`,
-            type: 'info',
-          });
-        }}
-        onVoiceOverride={(userId, name) => {
-          triggerParentVoiceOverride(userId);
-          showDialog({
-            title: 'Voice Override',
-            message: `Dispatched forced loudspeaker call to ${name}.`,
-            type: 'warning',
-          });
-        }}
-      />
-      <CirclePlacesModal
-        visible={activeHubTool === 'places'}
-        geofences={geofences}
-        onClose={() => setActiveHubTool(null)}
-        onAddPlace={handleAddPlace}
-        onEditZone={handleOpenEditZone}
-        onToggleZone={handleTogglePlace}
-        onDeleteZone={handleDeletePlace}
-      />
-      <CircleDevicesModal
-        visible={activeHubTool === 'devices'}
-        devices={devices}
-        onClose={() => setActiveHubTool(null)}
-        onSelectDevice={(dev) => setSelectedDevice(dev)}
-        onPairPress={() => setIsPairModalOpen(true)}
-        onRemoveDevice={handleRemoveDevice}
-      />
-      <CirclePetsModal
-        visible={activeHubTool === 'pets'}
-        petMembers={petMembers}
-        onClose={() => setActiveHubTool(null)}
-        onSelectPet={(pet) => onSelectMember?.(pet)}
-      />
+      {activeHubTool === 'people' && (
+        <CirclePeopleModal
+          visible={true}
+          selfMember={currentUserAsMember}
+          selfAvatarUrl={userProfile.avatar_url}
+          selfInitial={userProfile.initial}
+          selfColor={userProfile.avatarColor}
+          selfRole={userProfile.role || 'Mom'}
+          peopleMembers={peopleMembers}
+          onClose={handleCloseHubTool}
+          onSelectMember={(m) => onSelectMember?.(m)}
+          onStartAudio={(userId, name) => {
+            startAmbientAudio(userId);
+            showDialog({
+              title: 'Ambient Audio',
+              message: `Connecting to stealth audio feed on ${name}'s phone...`,
+              type: 'info',
+            });
+          }}
+          onVoiceOverride={(userId, name) => {
+            triggerParentVoiceOverride(userId);
+            showDialog({
+              title: 'Voice Override',
+              message: `Dispatched forced loudspeaker call to ${name}.`,
+              type: 'warning',
+            });
+          }}
+        />
+      )}
+      {activeHubTool === 'places' && (
+        <CirclePlacesModal
+          visible={true}
+          geofences={geofences}
+          onClose={handleCloseHubTool}
+          onAddPlace={handleAddPlace}
+          onEditZone={handleOpenEditZone}
+          onToggleZone={handleTogglePlace}
+          onDeleteZone={handleDeletePlace}
+        />
+      )}
+      {activeHubTool === 'devices' && (
+        <CircleDevicesModal
+          visible={true}
+          devices={devices}
+          onClose={handleCloseHubTool}
+          onSelectDevice={(dev) => setSelectedDevice(dev)}
+          onPairPress={() => setIsPairModalOpen(true)}
+          onRemoveDevice={handleRemoveDevice}
+        />
+      )}
+      {activeHubTool === 'pets' && (
+        <CirclePetsModal
+          visible={true}
+          petMembers={petMembers}
+          onClose={handleCloseHubTool}
+          onSelectPet={(pet) => onSelectMember?.(pet)}
+        />
+      )}
 
       {/* Senior Care (Check-Ins + Prescriptions), AI Assistant, Widgets & Fun & Games */}
-      <ElderlyCareModal
-        visible={activeHubTool === 'elderlyCare'}
-        circleId={circleId}
-        prescriptions={hubData?.prescriptions || []}
-        suggestions={hubData?.seniorSuggestions || []}
-        history={hubData?.seniorHistory || []}
-        memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
-        currentUserName={userProfile.name || 'YOU'}
-        currentUserId={deviceId || 'me'}
-        onClose={() => setActiveHubTool(null)}
-      />
-      <AiAssistantModal
-        visible={activeHubTool === 'aiAssistant'}
-        onClose={() => setActiveHubTool(null)}
-      />
-      <WidgetsModal
-        visible={activeHubTool === 'widgets'}
-        circleName={circleName || 'OUR NEST'}
-        memberCount={members.length + 1}
-        liveWeather={liveWeather}
-        hubData={hubData}
-        activeGuardCount={safetyTimers.filter((t) => t.status === 'ACTIVE' || t.status === 'ESCALATED').length}
-        onClose={() => setActiveHubTool(null)}
-      />
-      <FunGamesModal
-        visible={activeHubTool === 'funGames'}
-        circleName={circleName || 'OUR NEST'}
-        memberCount={members.length + 1}
-        memberNames={[userProfile.name || 'YOU', ...peopleMembers.map((m) => m.name)]}
-        onClose={() => setActiveHubTool(null)}
-      />
+      {activeHubTool === 'elderlyCare' && (
+        <ElderlyCareModal
+          visible={true}
+          circleId={circleId}
+          prescriptions={hubData?.prescriptions || []}
+          suggestions={hubData?.seniorSuggestions || []}
+          history={hubData?.seniorHistory || []}
+          memberNames={memberNamesList}
+          currentUserName={userProfile.name || 'YOU'}
+          currentUserId={deviceId || 'me'}
+          onClose={handleCloseHubTool}
+        />
+      )}
+      {activeHubTool === 'aiAssistant' && (
+        <AiAssistantModal
+          visible={true}
+          onClose={handleCloseHubTool}
+        />
+      )}
+      {activeHubTool === 'widgets' && (
+        <WidgetsModal
+          visible={true}
+          circleName={circleName || 'OUR NEST'}
+          memberCount={members.length + 1}
+          liveWeather={liveWeather}
+          hubData={hubData}
+          activeGuardCount={activeGuardCount}
+          onClose={handleCloseHubTool}
+        />
+      )}
+      {activeHubTool === 'funGames' && (
+        <FunGamesModal
+          visible={true}
+          circleName={circleName || 'OUR NEST'}
+          memberCount={members.length + 1}
+          memberNames={memberNamesList}
+          onClose={handleCloseHubTool}
+        />
+      )}
 
       {/* Floating AI Assistant Chat Button (Bottom-Right Corner) */}
       <TouchableOpacity
