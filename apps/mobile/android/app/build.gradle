@@ -92,8 +92,8 @@ android {
         applicationId 'com.guardiannet.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.2.0"
+        versionCode 3
+        versionName "1.2.1"
         def isBundleBuild = gradle.startParameter.taskNames.any { it.toLowerCase().contains('bundle') }
         ndk {
             if (isBundleBuild) {

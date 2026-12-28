@@ -3,44 +3,61 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Delete Account — OUR NEST</title>
+  <title>Delete Account &amp; Data — OUR NEST</title>
   <style>
-    :root { --bg:#FFF9EF; --card:#FFFFFF; --ink:#17203A; --muted:#475569; --blue:#2F5FD0; --red:#DC2626; --line:#E2E8F0; }
+    :root { --bg:#FFF9EF; --card:#FFFFFF; --ink:#17203A; --muted:#475569; --blue:#2F5FD0; --red:#DC2626; --green:#059669; --line:#E2E8F0; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.65; }
-    .wrap { max-width: 720px; margin: 0 auto; padding: 32px 20px 64px; }
+    .wrap { max-width: 740px; margin: 0 auto; padding: 32px 20px 64px; }
     a.back { color: var(--blue); text-decoration: none; font-weight: 700; font-size: 14px; }
-    h1 { margin: 12px 0 8px; font-size: 27px; }
+    h1 { margin: 12px 0 8px; font-size: 28px; }
     .card { background: var(--card); border-radius: 18px; padding: 20px; margin-bottom: 14px; border: 1px solid var(--line); }
     h2 { margin: 0 0 8px; font-size: 17px; }
     ol, ul { padding-left: 20px; color: var(--muted); font-size: 14.5px; }
     p { color: var(--muted); font-size: 14.5px; margin: 0 0 10px; }
-    .warn { background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B; border-radius: 14px; padding: 12px 14px; font-size: 13.5px; }
+    .warn { background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B; border-radius: 14px; padding: 12px 14px; font-size: 13.5px; margin-top: 10px; }
+    .good { background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; border-radius: 14px; padding: 12px 14px; font-size: 13.5px; margin-top: 10px; }
+    a.btn { display: inline-block; background: var(--red); color: #FFFFFF; text-decoration: none; font-weight: 700; font-size: 14px; padding: 11px 18px; border-radius: 12px; margin-top: 6px; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <a class="back" href="/">← Back to OUR NEST</a>
-    <h1>Delete Your OUR NEST Account</h1>
-    <p>You can permanently delete your OUR NEST account (<code>com.guardiannet.app</code>) and associated data at any time.</p>
+    <h1>Delete Your OUR NEST Account &amp; Data</h1>
+    <p>You can permanently delete your <strong>OUR NEST</strong> account (<code>com.guardiannet.app</code>) and personal data at any time using either option below.</p>
 
     <div class="card">
-      <h2>Option 1: Delete Directly Inside the App (Instant)</h2>
+      <h2>Option 1: Delete Instantly Inside the App</h2>
       <ol>
-        <li>Open <strong>OUR NEST</strong> on your phone and ensure you are signed in.</li>
+        <li>Open <strong>OUR NEST</strong> on your device and sign in to your account.</li>
         <li>Tap your <strong>Profile avatar</strong> in the top-right corner.</li>
         <li>Scroll to <strong>Account &amp; Privacy</strong> and tap <strong>Delete Account</strong>.</li>
-        <li>Confirm deletion. Your account is removed immediately.</li>
+        <li>Confirm deletion. Our server cleans up your profile, memberships, and credentials immediately.</li>
       </ol>
-      <div class="warn"><strong>What is permanently deleted:</strong> Your Firebase Authentication credentials, your <code>/users/{uid}</code> profile document, your push notification token, and your memberships across all Family Nests. Shared group messages sent inside other members' nests remain part of the nest history unless cleared by the nest organizer.</div>
+      <div class="good"><strong>Processing time:</strong> Immediate (automated via Cloud Function <code>deleteUserAccountData</code> + Firebase Auth account removal).</div>
     </div>
 
     <div class="card">
-      <h2>Option 2: Request Deletion by Email</h2>
-      <p>If you no longer have access to the app, send an email from the address registered with your account to <a href="mailto:support@safefamily.io?subject=Delete%20My%20OUR%20NEST%20Account">support@safefamily.io</a> with the subject <strong>"Delete My OUR NEST Account"</strong>. Requests are processed within 7 days.</p>
+      <h2>Option 2: Request Deletion Online (Without the App)</h2>
+      <p>If you uninstalled the app or can no longer sign in, send a deletion request from your registered email address with the subject <strong>"Delete My OUR NEST Account"</strong>.</p>
+      <a class="btn" href="mailto:sadhananabin@gmail.com?subject=Delete%20My%20OUR%20NEST%20Account&body=Please%20permanently%20delete%20my%20OUR%20NEST%20account%20and%20associated%20personal%20data.">Email Deletion Request</a>
+      <p style="margin-top:10px;font-size:13px;">Support email: <a href="mailto:sadhananabin@gmail.com" style="color:var(--blue)">sadhananabin@gmail.com</a> · Processed within <strong>7 days</strong>.</p>
     </div>
 
-    <p style="text-align:center;font-size:13px;margin-top:24px"><a href="/privacy.html" style="color:var(--blue)">Privacy Policy &amp; Data Safety</a></p>
+    <div class="card">
+      <h2>What Data Is Deleted vs. Retained</h2>
+      <ul>
+        <li><strong>Permanently deleted:</strong> Firebase Authentication account, <code>/users/{uid}</code> profile, notification preferences, FCM push tokens, pending join requests, your member record &amp; live location pin across every Nest, and uploaded profile avatar.</li>
+        <li><strong>Retained (shared household records):</strong> Messages, photos, recipes, or shared household lists previously posted inside another organizer's Family Nest remain visible to remaining Nest members unless cleared by a Nest organizer. You may request specific shared item removal by email.</li>
+      </ul>
+      <div class="warn"><strong>Note:</strong> Account deletion is permanent and cannot be undone.</div>
+    </div>
+
+    <p style="text-align:center;font-size:13px;margin-top:24px">
+      <a href="/privacy.html" style="color:var(--blue)">Privacy Policy</a> ·
+      <a href="/terms.html" style="color:var(--blue)">Terms of Service</a> ·
+      <a href="/support.html" style="color:var(--blue)">Support</a>
+    </p>
   </div>
 </body>
 </html>

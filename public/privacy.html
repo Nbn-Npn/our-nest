@@ -8,7 +8,7 @@
     :root { --bg:#FFF9EF; --card:#FFFFFF; --ink:#17203A; --muted:#475569; --blue:#2F5FD0; --teal:#0F7F72; --line:#E2E8F0; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.65; }
-    .wrap { max-width: 780px; margin: 0 auto; padding: 32px 20px 64px; }
+    .wrap { max-width: 800px; margin: 0 auto; padding: 32px 20px 64px; }
     a.back { color: var(--blue); text-decoration: none; font-weight: 700; font-size: 14px; }
     h1 { margin: 12px 0 4px; font-size: 28px; }
     .meta { color: #64748B; font-size: 13px; margin-bottom: 22px; }
@@ -17,6 +17,9 @@
     h2 { margin: 0 0 8px; font-size: 17px; color: var(--ink); }
     p, li { margin: 0 0 8px; color: var(--muted); font-size: 14.5px; }
     ul { padding-left: 20px; margin: 6px 0 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13.5px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--muted); }
+    th { color: var(--ink); background: #F8FAFC; }
     footer { text-align: center; color: #64748B; font-size: 13px; margin-top: 26px; }
   </style>
 </head>
@@ -24,60 +27,82 @@
   <div class="wrap">
     <a class="back" href="/">← Back to OUR NEST</a>
     <h1>Privacy Policy &amp; Data Safety</h1>
-    <div class="meta">Effective date: December 22, 2026 · App: OUR NEST (<code>com.guardiannet.app</code>) · Version 1.2.0</div>
+    <div class="meta">Effective date: December 28, 2026 · App: OUR NEST (<code>com.guardiannet.app</code>) · Version 1.2.1</div>
 
     <div class="hero">
-      <strong>Your family data stays private.</strong> OUR NEST has no third-party ads, never sells or rents personal location data, and shares information strictly within your private Family Nest.
+      <strong>Your family data stays strictly private.</strong> OUR NEST contains no third-party advertising, never sells or rents personal or location data, and restricts access solely to approved members of your private Family Nest.
     </div>
 
     <div class="card">
-      <h2>1. Account &amp; Profile Information</h2>
-      <p>When you create an account using Email/Password or Google Sign-In, we store your name, email address, selected family role, optional phone number, and profile photo in Google Firebase Authentication and Cloud Firestore so members of your nest can recognize, message, and call you.</p>
+      <h2>1. Data We Collect &amp; Purpose</h2>
+      <table>
+        <thead>
+          <tr><th>Data Category</th><th>Examples</th><th>Purpose</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Account &amp; Profile</td><td>Name, email, role, optional phone &amp; avatar</td><td>Authentication (Email / Google Sign-In) and Nest member identity</td></tr>
+          <tr><td>Precise Location (Foreground &amp; Background)</td><td>GPS coordinates, speed, heading, route history</td><td>Live Nest map, safe-zone alerts, Walk-Home Guard, driving summary, SOS breadcrumbs</td></tr>
+          <tr><td>Audio &amp; Media</td><td>Chat photos, voice notes, WebRTC voice calls, prescription images</td><td>Private Family Chat, member-to-member calling, Senior Care records, shared Gallery</td></tr>
+          <tr><td>Activity &amp; Device Telemetry</td><td>Battery %, motion state, accelerometer crash signals</td><td>Low-battery warnings, travel mode detection, vehicle crash alerting</td></tr>
+          <tr><td>Shared Family Hub Data</td><td>Lists, calendar, pantry, tasks, budget, notes, check-ins</td><td>Private household organization synced strictly inside your Nest</td></tr>
+          <tr><td>Push Tokens (FCM)</td><td>Firebase Cloud Messaging device token</td><td>Real-time SOS alarms, join requests, messages, calls, and safety alerts</td></tr>
+        </tbody>
+      </table>
     </div>
 
     <div class="card">
-      <h2>2. Foreground &amp; Background Location Tracking</h2>
-      <p>OUR NEST collects precise GPS location in the foreground and background (even when the app is closed or not in use) strictly to provide:</p>
+      <h2>2. Background Location &amp; Motion Disclosure</h2>
+      <p>OUR NEST collects precise location data in the background—even when the app is closed or not in use—exclusively to power core family safety features:</p>
       <ul>
-        <li>Live family map sharing with invited nest members</li>
-        <li>Safe-zone (geofence) arrival and departure alerts</li>
-        <li>Walk-Home Guard safety timers and SOS emergency breadcrumbs</li>
-        <li>Driving trip detection and vehicle crash alerting</li>
+        <li>Live location updates for approved Family Nest members</li>
+        <li>Safe-zone (geofence) entry and exit notifications</li>
+        <li>Walk-Home Guard safety timers and Emergency SOS live breadcrumbs</li>
+        <li>Driving trip detection, telematics summaries, and crash detection</li>
       </ul>
-      <p>You can pause or fuzz your shared coordinates at any time using <strong>Ghost Mode</strong>.</p>
+      <p>You can pause or obscure your exact coordinates at any time using <strong>Ghost Mode</strong>.</p>
     </div>
 
     <div class="card">
-      <h2>3. Microphone &amp; Media</h2>
-      <p>Your microphone is accessed only when you tap to record a voice note inside Family Chat or during an active SOS / emergency override. Photos and voice notes you send in chat are stored securely in Firebase Cloud Storage and accessible to authenticated members of your nest.</p>
+      <h2>3. Approval-Based Private Family Nests</h2>
+      <p>No one can join your Family Nest just by possessing an invite code or scanning a QR code. Every join request enters a <strong>PENDING</strong> state and must be explicitly accepted by an existing member of your Nest. Direct unauthorized reads and writes are blocked by server-enforced Cloud Firestore and Cloud Storage Security Rules.</p>
     </div>
 
     <div class="card">
-      <h2>4. Push Notifications &amp; Device Telemetry</h2>
-      <p>We store your device push notification token (FCM) and basic safety status (battery percentage, motion state, connection status) to deliver real-time SOS alerts, chat messages, incoming calls, and low-battery warnings to your family.</p>
+      <h2>4. Full-Screen Emergency SOS Alarms</h2>
+      <p>When a Nest member activates Emergency SOS, OUR NEST uses Android's high-priority full-screen alarm notification (<code>USE_FULL_SCREEN_INTENT</code>) and alarm audio channel to wake other approved Nest members' screens (even when locked) and display the sender's emergency message and GPS coordinates. Cancelling SOS remotely silences active alarms.</p>
     </div>
 
     <div class="card">
-      <h2>5. Temporary Guest Pass Links</h2>
-      <p>If a nest member creates a Guest Pass, only the temporary location pin and member display name linked to that unguessable token are readable via the Guest Pass viewer until the pass expires or is revoked.</p>
+      <h2>5. AI Family Assistant</h2>
+      <p>When you voluntarily type or speak a prompt to the in-app AI Assistant, your request is processed via a secure Firebase Cloud Function using Google Gemini solely to answer your query or execute an explicit in-app action you requested (such as adding a pantry item or task). Private Nest data is never sold or used for third-party advertising.</p>
     </div>
 
     <div class="card">
-      <h2>6. Data Security &amp; Retention</h2>
-      <p>All network traffic uses HTTPS/TLS encryption in transit. Cloud Firestore and Cloud Storage Security Rules enforce authenticated nest membership so unauthorized users cannot access your family's data. Data is retained while your account remains active and deleted upon account deletion.</p>
+      <h2>6. Temporary Guest Pass Links</h2>
+      <p>If a Nest member intentionally creates a Guest Pass, only the temporary location pin and display name linked to that unguessable token are readable via the Guest Pass viewer until the pass expires or is revoked.</p>
     </div>
 
     <div class="card">
-      <h2>7. Account &amp; Data Deletion</h2>
-      <p>You may permanently delete your account and associated profile/membership data directly inside the app via <strong>Profile → Account &amp; Privacy → Delete Account</strong>, or follow the instructions on our <a href="/delete-account.html">Account Deletion page</a>.</p>
+      <h2>7. Security, Retention &amp; Third-Party Processors</h2>
+      <p>All data is encrypted in transit via HTTPS/TLS and processed on Google Cloud / Firebase infrastructure (Authentication, Cloud Firestore, Cloud Storage, Cloud Functions, Cloud Messaging). Temporary activity/telemetry records expire automatically according to retention policies, and account data is removed upon deletion. No third-party ad networks or data brokers receive your information.</p>
     </div>
 
     <div class="card">
-      <h2>8. Contact Us</h2>
-      <p>For privacy questions, data export requests, or manual deletion support, email <a href="mailto:support@safefamily.io">support@safefamily.io</a>.</p>
+      <h2>8. Children's Privacy &amp; Safety</h2>
+      <p>OUR NEST is a family safety tool intended for households. There is no public directory, open messaging, or stranger discovery. Please review our <a href="/child-safety.html" style="color:var(--blue)">Child Safety Standards (CSAE Policy)</a>.</p>
     </div>
 
-    <footer>© 2026 OUR NEST · Built on Google Firebase</footer>
+    <div class="card">
+      <h2>9. Account &amp; Data Deletion</h2>
+      <p>You can permanently delete your account inside the app at <strong>Profile → Account &amp; Privacy → Delete Account</strong>, or request deletion online via our <a href="/delete-account.html" style="color:var(--blue)">Account Deletion page</a>.</p>
+    </div>
+
+    <div class="card">
+      <h2>10. Contact Us</h2>
+      <p>For privacy inquiries, data access/export requests, or deletion support, contact: <a href="mailto:sadhananabin@gmail.com" style="color:var(--blue)">sadhananabin@gmail.com</a>.</p>
+    </div>
+
+    <footer>© 2026 OUR NEST · <a href="/terms.html" style="color:var(--blue)">Terms</a> · <a href="/child-safety.html" style="color:var(--blue)">Child Safety</a> · <a href="/support.html" style="color:var(--blue)">Support</a></footer>
   </div>
 </body>
 </html>

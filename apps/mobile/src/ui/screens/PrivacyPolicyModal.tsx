@@ -31,15 +31,15 @@ const SECTIONS = [
   },
   {
     title: 'Family Nest Data Sharing',
-    body: 'Your location, chat messages, voice notes, tasks, lists, calendar events, and notes are shared exclusively with members who join your private Family Nest via invite code. We never sell, rent, or share personal location or family data with advertisers or data brokers.',
+    body: 'Your location, chat messages, voice notes, tasks, lists, calendar events, and notes are shared exclusively with approved members of your private Family Nest. No one can join via code or QR without acceptance by an existing member. We never sell, rent, or share personal location or family data with advertisers or data brokers.',
   },
   {
     title: 'In-App Account & Data Deletion',
-    body: 'You may delete your OUR NEST account at any time from Profile -> Account & Privacy -> Delete Account. Deleting your account permanently removes your profile document, removes your memberships from all nests, and deletes your Firebase Authentication credentials.',
+    body: 'You may delete your OUR NEST account at any time from Profile -> Account & Privacy -> Delete Account, or online at https://safefamily-safety-app.web.app/delete-account.html. Deleting your account permanently removes your profile, memberships, push tokens, and Firebase Authentication credentials.',
   },
   {
     title: 'Security & Encryption',
-    body: 'All data is transmitted over TLS/HTTPS and protected by Cloud Firestore Security Rules that enforce authenticated nest membership so unauthorized accounts cannot read or write your family data.',
+    body: 'All data is transmitted over TLS/HTTPS and protected by Cloud Firestore and Storage Security Rules enforcing authenticated nest membership. Full policy: https://safefamily-safety-app.web.app/privacy.html · Child safety: https://safefamily-safety-app.web.app/child-safety.html · Contact: sadhananabin@gmail.com',
   },
 ];
 

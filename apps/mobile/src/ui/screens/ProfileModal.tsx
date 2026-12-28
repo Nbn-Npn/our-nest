@@ -754,7 +754,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     { text: 'Cancel', style: 'cancel' },
                     {
                       text: 'Email Support',
-                      onPress: () => Linking.openURL('mailto:support@safefamily.io?subject=Safe Family Assistance'),
+                      onPress: () => Linking.openURL('mailto:sadhananabin@gmail.com?subject=OUR%20NEST%20Assistance'),
                     },
                   ],
                 });

@@ -44,3 +44,5 @@
 -keep class expo.modules.interfaces.taskManager.** { *; }
 -keep class org.unimodules.interfaces.taskManager.** { *; }
 -keep class com.guardiannet.app.blocker.** { *; }
+-keep class com.guardiannet.app.sos.** { *; }
+-keep class com.guardiannet.app.widgets.** { *; }
