@@ -88,7 +88,7 @@ export const CircleSelectorModal: React.FC<CircleSelectorModalProps> = ({
             <View style={styles.headerLeft}>
               <Text style={styles.title}>{showShareView ? 'Share Nest' : 'Switch Nest'}</Text>
               <Text style={styles.subtitle}>
-                {showShareView ? `Scan QR or enter code to join ${currentCircle}` : 'Select active family network'}
+                {showShareView ? `Scan QR or enter code — any member accepts` : 'Select active family network'}
               </Text>
             </View>
             <TouchableOpacity

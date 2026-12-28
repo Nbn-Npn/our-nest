@@ -10,6 +10,8 @@ import { ProfileModal } from './src/ui/screens/ProfileModal';
 import { InboxModal } from './src/ui/screens/InboxModal';
 import { MemberDetailModal } from './src/ui/screens/MemberDetailModal';
 import { CrashAlarmModal } from './src/ui/screens/CrashAlarmModal';
+import { IncomingSosAlarmModal } from './src/ui/screens/IncomingSosAlarmModal';
+import { EmergencySOSModal } from './src/ui/screens/EmergencySOSModal';
 import { BottomNavBar, NavTab } from './src/ui/components/BottomNavBar';
 import { TopNavBar } from './src/ui/components/TopNavBar';
 import { CircleSelectorModal } from './src/ui/components/CircleSelectorModal';
@@ -110,9 +112,21 @@ const MainNavigation: React.FC = () => {
   const [splashDone, setSplashDone] = useState(false);
   const [isGlobalWalkHomeOpen, setIsGlobalWalkHomeOpen] = useState(false);
 
+  const [pendingJoinCode, setPendingJoinCode] = useState<{ code: string; name?: string } | null>(null);
+
   const routeDeepLink = useCallback((url: string | null) => {
     if (!url) return;
     const lower = url.toLowerCase();
+    if (lower.includes('://join')) {
+      const codeMatch = url.match(/[?&]code=([^&]+)/i);
+      const nameMatch = url.match(/[?&]name=([^&]+)/i);
+      if (codeMatch?.[1]) {
+        const parsedCode = decodeURIComponent(codeMatch[1]).trim().toUpperCase();
+        const parsedName = nameMatch?.[1] ? decodeURIComponent(nameMatch[1]).trim() : undefined;
+        setPendingJoinCode({ code: parsedCode, name: parsedName });
+      }
+      return;
+    }
     if (lower.includes('://sos')) {
       handleTabChange('map');
       setPendingQuickAction('sos');
@@ -163,13 +177,17 @@ const MainNavigation: React.FC = () => {
     switchCircle,
     createCircle,
     joinCircle,
+    joinRequests,
     isCrashAlarmActive,
     crashFeatures,
     cancelCrashAlarm,
     confirmCrashSOS,
     isSOSActive,
+    incomingEmergency,
     isAmbientAudioStreaming,
     cancelSOS,
+    updateSosMessage,
+    silenceIncomingSOS,
     safetyTimers,
   } = useGuardian();
 
@@ -221,6 +239,43 @@ const MainNavigation: React.FC = () => {
     'Fredoka': require('./assets/fonts/Fredoka-SemiBold.ttf'),
     'Nunito': require('./assets/fonts/Nunito-Bold.ttf'),
   });
+
+  // When a user scans a Nest QR code (`ournest://join?code=...`), ask before sending a join request
+  useEffect(() => {
+    if (!pendingJoinCode || !authUser || !splashDone) return;
+    const { code, name } = pendingJoinCode;
+    setPendingJoinCode(null);
+    showDialog({
+      title: 'Request to Join Nest?',
+      message: `Send a join request to ${name ? `"${name}"` : `Nest (${code})`}? Any existing member must accept before you can enter.`,
+      type: 'info',
+      buttons: [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Send Request',
+          onPress: async () => {
+            try {
+              const res = await joinCircle(code);
+              showDialog({
+                title: res.status === 'ALREADY_MEMBER' ? 'Already a Member' : 'Request Sent!',
+                message:
+                  res.status === 'ALREADY_MEMBER'
+                    ? `Switched to "${res.name}".`
+                    : `Waiting for approval to join "${res.name}". As soon as any member accepts, you will enter automatically.`,
+                type: res.status === 'ALREADY_MEMBER' ? 'success' : 'info',
+              });
+            } catch (err: any) {
+              showDialog({
+                title: 'Could Not Send Request',
+                message: err?.message || 'Invalid invite code.',
+                type: 'danger',
+              });
+            }
+          },
+        },
+      ],
+    });
+  }, [pendingJoinCode, authUser, splashDone, joinCircle, showDialog]);
 
   const handleClearPendingZone = useCallback(() => {
     setPendingZoneEdit(null);
@@ -373,7 +428,11 @@ const MainNavigation: React.FC = () => {
 
       {/* Modern Floating Bottom Navigation Bar (Hidden when member window or modal is open) */}
       {!isMemberDetailOpen && !isInboxOpen && !isProfileOpen && (
-        <BottomNavBar activeTab={activeTab} onTabChange={handleTabChange} />
+        <BottomNavBar
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
+          alertBadgeCount={joinRequests.length}
+        />
       )}
 
       {/* Circle Switcher Modal (Lazy-mounted when open) */}
@@ -438,19 +497,22 @@ const MainNavigation: React.FC = () => {
             buttons: [
               { text: 'Cancel', style: 'cancel' },
               {
-                text: 'Join Nest',
+                text: 'Send Request',
                 onPress: async (code) => {
                   if (!code || !code.trim()) return;
                   try {
                     const res = await joinCircle(code.trim().toUpperCase());
                     showDialog({
-                      title: 'Joined Nest!',
-                      message: `Successfully connected to "${res.name}".`,
-                      type: 'success',
+                      title: res.status === 'ALREADY_MEMBER' ? 'Already a Member' : 'Request Sent!',
+                      message:
+                        res.status === 'ALREADY_MEMBER'
+                          ? `Switched to "${res.name}".`
+                          : `Waiting for approval to join "${res.name}". As soon as any member accepts, you will enter automatically.`,
+                      type: res.status === 'ALREADY_MEMBER' ? 'success' : 'info',
                     });
                   } catch (err: any) {
                     showDialog({
-                      title: 'Join Failed',
+                      title: 'Request Failed',
                       message: err?.message || 'Could not find a nest with that invite code.',
                       type: 'danger',
                     });
@@ -514,6 +576,29 @@ const MainNavigation: React.FC = () => {
           features={crashFeatures}
           onCancel={cancelCrashAlarm}
           onConfirmSOS={confirmCrashSOS}
+        />
+      )}
+
+      {/* Sender's Active Emergency SOS Modal (with quick message sender) */}
+      {isSOSActive && (
+        <EmergencySOSModal
+          visible={isSOSActive}
+          isAmbientStreaming={isAmbientAudioStreaming}
+          onCancel={cancelSOS}
+          onSendMessage={updateSosMessage}
+        />
+      )}
+
+      {/* Full-Screen Incoming SOS Alarm Modal for Other Nest Members */}
+      {!!incomingEmergency && incomingEmergency.userId !== deviceId && (
+        <IncomingSosAlarmModal
+          visible={true}
+          emergency={incomingEmergency}
+          onSilence={silenceIncomingSOS}
+          onOpenMap={() => {
+            silenceIncomingSOS();
+            handleTabChange('map');
+          }}
         />
       )}
 

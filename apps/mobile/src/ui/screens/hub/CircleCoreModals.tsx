@@ -58,10 +58,44 @@ export const CirclePeopleModal: React.FC<{
   onVoiceOverride,
 }) => {
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
+  const { showDialog } = useAppDialog();
+  const { activeInviteCode, joinRequests, respondToJoinRequest } = useGuardian();
+  const [busyReqId, setBusyReqId] = useState<string | null>(null);
   if (!visible) return null;
 
-  const { activeInviteCode } = useGuardian();
   const codeToShare = activeInviteCode || '';
+
+  const handleJoinDecision = async (requesterId: string, name: string, decision: 'APPROVE' | 'DECLINE') => {
+    setBusyReqId(requesterId);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      const res = await respondToJoinRequest(requesterId, decision);
+      if (res.alreadyDecided) {
+        showDialog({
+          title: 'Already Handled',
+          message: `${res.decidedByName || 'Another member'} already ${res.status === 'APPROVED' ? 'accepted' : 'declined'} ${name}.`,
+          type: 'info',
+        });
+      } else {
+        showDialog({
+          title: decision === 'APPROVE' ? 'Member Accepted' : 'Request Declined',
+          message:
+            decision === 'APPROVE'
+              ? `${name} has joined your Nest!`
+              : `Declined ${name}'s request to join.`,
+          type: decision === 'APPROVE' ? 'success' : 'info',
+        });
+      }
+    } catch (err: any) {
+      showDialog({
+        title: 'Could Not Respond',
+        message: err?.message || 'Please check your connection and try again.',
+        type: 'danger',
+      });
+    } finally {
+      setBusyReqId(null);
+    }
+  };
 
   const handleInvite = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -95,6 +129,41 @@ export const CirclePeopleModal: React.FC<{
         </View>
 
         <ModalScrollView refreshTrigger={modalShowTick} style={styles.body}  nestedScrollEnabled={true} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 64, gap: 10 }}>
+          {/* Pending Join Requests */}
+          {joinRequests.length > 0 && (
+            <View style={{ backgroundColor: '#EFF6FF', borderRadius: 18, padding: 14, gap: 10, borderWidth: 1.5, borderColor: '#BFDBFE' }}>
+              <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: '#1E3A8A' }}>
+                Join Requests ({joinRequests.length})
+              </Text>
+              {joinRequests.map((req) => (
+                <View key={req.id} style={{ backgroundColor: '#FFFFFF', borderRadius: 14, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: req.avatarColor || '#2F5FD0', alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ color: '#FFFFFF', fontFamily: 'Fredoka-Bold', fontSize: 15 }}>
+                      {req.avatarInitial || 'M'}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 14.5, color: '#17203A' }}>{req.requesterName}</Text>
+                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11.5, color: '#64748B' }}>{req.requesterRole} wants to join</Text>
+                  </View>
+                  <TouchableOpacity
+                    disabled={busyReqId === req.requesterId}
+                    style={{ backgroundColor: '#FEE2E2', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10 }}
+                    onPress={() => handleJoinDecision(req.requesterId, req.requesterName, 'DECLINE')}
+                  >
+                    <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#DC2626' }}>Decline</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    disabled={busyReqId === req.requesterId}
+                    style={{ backgroundColor: '#059669', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10 }}
+                    onPress={() => handleJoinDecision(req.requesterId, req.requesterName, 'APPROVE')}
+                  >
+                    <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 11.5, color: '#FFFFFF' }}>Accept</Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          )}
           {/* Self Card */}
           <TouchableOpacity
             style={styles.itemCard}

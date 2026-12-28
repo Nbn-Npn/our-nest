@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useRef, useMemo, ReactNode } from 'react';
-import { Linking, AppState } from 'react-native';
+import { Linking, AppState, NativeModules, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as Network from 'expo-network';
@@ -39,6 +39,8 @@ import {
   CloudAlert,
   CloudCallSession,
   CloudChatMessage,
+  CloudJoinRequest,
+  CloudUserJoinRequest,
   UserCircleItem,
   GOOGLE_WEB_CLIENT_ID,
 } from '../core/firebase';
@@ -131,7 +133,26 @@ export interface GuardianContextValue {
   userCircles: UserCircleItem[];
   switchCircle: (newCircleId: string, newCircleName: string, inviteCode?: string) => Promise<void>;
   createCircle: (name: string) => Promise<{ circleId: string; inviteCode: string; name: string }>;
-  joinCircle: (inviteCode: string) => Promise<{ circleId: string; name: string; inviteCode: string }>;
+  joinCircle: (inviteCode: string) => Promise<{
+    status: 'PENDING' | 'ALREADY_MEMBER';
+    circleId: string;
+    name: string;
+    inviteCode: string;
+    alreadyPending?: boolean;
+  }>;
+  joinRequests: CloudJoinRequest[];
+  myJoinRequests: CloudUserJoinRequest[];
+  respondToJoinRequest: (
+    requesterId: string,
+    decision: 'APPROVE' | 'DECLINE'
+  ) => Promise<{
+    ok: boolean;
+    alreadyDecided?: boolean;
+    status: 'APPROVED' | 'DECLINED';
+    requesterName?: string;
+    decidedByName?: string;
+    circleName?: string;
+  }>;
   updateCircleName: (newName: string) => Promise<void>;
   deleteCurrentCircle: () => Promise<void>;
 
@@ -215,8 +236,10 @@ export interface GuardianContextValue {
   activeTamperAlert: TamperAlertPacket | null;
 
   // Actions
-  triggerSOS: () => Promise<void>;
+  triggerSOS: (customMessage?: string) => Promise<void>;
   cancelSOS: () => Promise<void>;
+  updateSosMessage: (message: string) => Promise<void>;
+  silenceIncomingSOS: () => void;
   sendOfflineSmsSOS: () => Promise<boolean>;
   cancelCrashAlarm: () => void;
   confirmCrashSOS: () => void;
@@ -461,6 +484,10 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   const isSOSActiveRef = useRef(false);
   isSOSActiveRef.current = isSOSActive;
   const [incomingEmergency, setIncomingEmergency] = useState<any | null>(null);
+  const activeEmergencyIdRef = useRef<string | null>(null);
+  const silencedEmergencyIdsRef = useRef<Set<string>>(new Set());
+  const [joinRequests, setJoinRequests] = useState<CloudJoinRequest[]>([]);
+  const [myJoinRequests, setMyJoinRequests] = useState<CloudUserJoinRequest[]>([]);
   const [isAmbientAudioStreaming, setIsAmbientAudioStreaming] = useState(false);
   const [activeTamperAlert, setActiveTamperAlert] = useState<TamperAlertPacket | null>(null);
 
@@ -539,11 +566,16 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   // Firebase Auth Session Listener — single source of truth for real user identity & circles
   useEffect(() => {
     let unsubUserCircles: (() => void) | null = null;
+    let unsubMyJoinRequests: (() => void) | null = null;
 
     const unsubAuth = FirebaseService.onAuthStateChanged(async (fbUser) => {
       if (unsubUserCircles) {
         unsubUserCircles();
         unsubUserCircles = null;
+      }
+      if (unsubMyJoinRequests) {
+        unsubMyJoinRequests();
+        unsubMyJoinRequests = null;
       }
 
       if (!fbUser) {
@@ -558,6 +590,8 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         setUserCircles([]);
         setAlerts([]);
         setMessages([]);
+        setJoinRequests([]);
+        setMyJoinRequests([]);
         setActiveCall(null);
         setUserProfile(emptyProfile);
         userProfileRef.current = emptyProfile;
@@ -619,12 +653,17 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         });
       });
 
+      unsubMyJoinRequests = FirebaseService.listenUserJoinRequests(fbUser.uid, (reqs) => {
+        setMyJoinRequests(reqs);
+      });
+
       setAuthLoading(false);
     });
 
     return () => {
       unsubAuth();
       if (unsubUserCircles) unsubUserCircles();
+      if (unsubMyJoinRequests) unsubMyJoinRequests();
     };
   }, []);
 
@@ -1126,6 +1165,8 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     let unsubElderlyCheckIns: (() => void) | null = null;
     let unsubHazards: (() => void) | null = null;
     let unsubGuestPasses: (() => void) | null = null;
+    let unsubJoinRequests: (() => void) | null = null;
+    let unsubEmergencies: (() => void) | null = null;
 
     // Track initial snapshot hydration so app launch doesn't spam old notifications
     let alertsHydrated = false;
@@ -1275,6 +1316,47 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       unsubGuestPasses = FirebaseService.listenGuestPasses(circleId, (cloudPasses) => {
         setGuestPasses(cloudPasses);
         AsyncStorage.setItem('@safefamily_guest_passes', JSON.stringify(cloudPasses)).catch(() => {});
+      });
+
+      unsubJoinRequests = FirebaseService.listenCircleJoinRequests(circleId, (reqs) => {
+        setJoinRequests(reqs);
+      });
+
+      unsubEmergencies = FirebaseService.listenEmergencies(circleId, (emergencies) => {
+        const now = Date.now();
+        // Find newest active SOS triggered by another member within the last 10 minutes
+        const otherActive = emergencies.find(
+          (e) =>
+            e.userId &&
+            e.userId !== deviceId &&
+            now - Number(e.timestamp || 0) < 10 * 60 * 1000
+        );
+        if (otherActive) {
+          setIncomingEmergency(otherActive);
+          if (!silencedEmergencyIdsRef.current.has(otherActive.id)) {
+            if (Platform.OS === 'android') {
+              NativeModules.OurNestSos?.startAlarm?.(
+                String(otherActive.senderName || 'Family Member'),
+                String(otherActive.message || 'Triggered an Emergency SOS! Please respond immediately.'),
+                otherActive.latitude != null ? String(Number(otherActive.latitude).toFixed(5)) : '',
+                otherActive.longitude != null ? String(Number(otherActive.longitude).toFixed(5)) : '',
+                otherActive.phone ? String(otherActive.phone) : '',
+                String(otherActive.id || ''),
+                String(circleId)
+              );
+            }
+          }
+        } else {
+          setIncomingEmergency((prev: any) => {
+            if (prev && prev.userId && prev.userId !== deviceId) {
+              if (Platform.OS === 'android') {
+                NativeModules.OurNestSos?.stopAlarm?.();
+              }
+              return null;
+            }
+            return prev;
+          });
+        }
       });
 
       unsubCalls = FirebaseService.listenCircleCalls(circleId, (cloudCalls) => {
@@ -1713,6 +1795,8 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       if (unsubElderlyCheckIns) unsubElderlyCheckIns();
       if (unsubHazards) unsubHazards();
       if (unsubGuestPasses) unsubGuestPasses();
+      if (unsubJoinRequests) unsubJoinRequests();
+      if (unsubEmergencies) unsubEmergencies();
       telemetry.disconnect();
       rtc.disconnectSignaling();
       locEngine.stopTracking();
@@ -1937,67 +2021,57 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     return { circleId: finalId, inviteCode: finalCode, name: finalName };
   };
 
+  // Approval-based Join Nest: sends a PENDING request; ANY member can accept/decline.
+  // Requester is NOT added until a member approves (at which point listenUserCircles enters live).
   const joinCircle = async (inviteCode: string) => {
     if (!deviceId) throw new Error('Please sign in first.');
     const code = inviteCode.trim().toUpperCase();
     const prof = userProfileRef.current;
-    let result: { circleId: string; name: string; inviteCode: string } | null = null;
-    let lastError: any = null;
-
-    try {
-      const fbRes = await FirebaseService.joinCircleByCode(
-        code,
-        deviceId,
-        prof.role,
-        prof.name,
-        {
-          email: prof.email,
-          phone: prof.phone,
-          avatarColor: prof.avatarColor,
-          avatarUrl: prof.avatar_url,
-          initial: prof.initial,
-        }
-      );
-      if (fbRes?.circleId) result = fbRes;
-    } catch (e) {
-      lastError = e;
-    }
-
-    if (!result) {
-      try {
-        const serverRes = await ApiService.joinCircle(code, deviceId, prof.role, prof.name);
-        if (serverRes?.circle?.id) {
-          result = {
-            circleId: serverRes.circle.id,
-            name: serverRes.circle.name,
-            inviteCode: serverRes.circle.inviteCode || code,
-          };
-        }
-      } catch (e) {
-        if (!lastError) lastError = e;
+    const result = await FirebaseService.joinCircleByCode(
+      code,
+      deviceId,
+      prof.role,
+      prof.name,
+      {
+        email: prof.email,
+        phone: prof.phone,
+        avatarColor: prof.avatarColor,
+        avatarUrl: prof.avatar_url,
+        initial: prof.initial,
       }
+    );
+
+    if (result.status === 'ALREADY_MEMBER') {
+      setCircleId(result.circleId);
+      setCircleName(result.name);
+      setActiveInviteCode(result.inviteCode);
+      setCirclesResolved(true);
+      setUserCircles((prev) => {
+        if (prev.some((c) => c.id === result.circleId)) return prev;
+        return [
+          {
+            id: result.circleId,
+            name: result.name,
+            memberCount: 2,
+            description: `Family Network · ${prof.role}`,
+            inviteCode: result.inviteCode,
+            role: prof.role,
+          },
+          ...prev,
+        ];
+      });
+      await AsyncStorage.setItem(`@safefamily_active_circle_id_${deviceId}`, result.circleId);
+      await AsyncStorage.setItem('@safefamily_active_circle_id', result.circleId);
+      await AsyncStorage.setItem('@safefamily_active_circle_name', result.name);
+      await AsyncStorage.setItem('@safefamily_active_invite_code', result.inviteCode);
     }
 
-    if (!result) {
-      throw lastError || new Error('Invalid family invite code.');
-    }
-
-    setCircleId(result.circleId);
-    setCircleName(result.name);
-    setActiveInviteCode(result.inviteCode);
-    setCirclesResolved(true);
-    setUserCircles((prev) => {
-      if (prev.some((c) => c.id === result!.circleId)) return prev;
-      return [
-        { id: result!.circleId, name: result!.name, memberCount: 2, description: `Family Network · ${prof.role}`, inviteCode: result!.inviteCode, role: prof.role },
-        ...prev,
-      ];
-    });
-    await AsyncStorage.setItem(`@safefamily_active_circle_id_${deviceId}`, result.circleId);
-    await AsyncStorage.setItem('@safefamily_active_circle_id', result.circleId);
-    await AsyncStorage.setItem('@safefamily_active_circle_name', result.name);
-    await AsyncStorage.setItem('@safefamily_active_invite_code', result.inviteCode);
     return result;
+  };
+
+  const respondToJoinRequest = async (requesterId: string, decision: 'APPROVE' | 'DECLINE') => {
+    if (!circleId) throw new Error('No active Nest.');
+    return FirebaseService.respondToJoinRequest(circleId, requesterId, decision);
   };
 
   const updateCircleName = async (newName: string) => {
@@ -2294,10 +2368,14 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     return OfflineSmsFallback.dispatchOfflineSosSms(phones, body);
   };
 
-  const triggerSOS = async () => {
+  const triggerSOS = async (customMessage?: string) => {
     setIsSOSActive(true);
     const lat = currentLocation?.latitude ?? 28.1882;
     const lng = currentLocation?.longitude ?? 84.0621;
+    const senderName = userProfileRef.current.name || 'Family Member';
+    const message = (
+      customMessage || `${senderName} triggered an Emergency SOS! Please respond immediately.`
+    ).trim();
 
     // Automatic offline SMS fallback if device lacks network connectivity
     try {
@@ -2314,22 +2392,30 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       latitude: lat,
       longitude: lng,
     }).catch(() => {});
-    FirebaseService.triggerSOS(circleId, deviceId, lat, lng).catch(() => {});
+    FirebaseService.triggerSOS(circleId, deviceId, lat, lng, {
+      senderName,
+      message,
+      phone: userProfileRef.current.phone,
+    })
+      .then((id) => {
+        activeEmergencyIdRef.current = id;
+      })
+      .catch(() => {});
 
     publishAlert({
       circleId,
       userId: deviceId,
-      userName: userProfileRef.current.name,
+      userName: senderName,
       type: 'sos',
-      title: `🚨 EMERGENCY: ${userProfileRef.current.name} triggered SOS!`,
-      subtitle: 'Live location & emergency audio broadcasting',
+      title: `🚨 EMERGENCY: ${senderName} triggered SOS!`,
+      subtitle: message,
       timestamp: Date.now(),
       iconBg: '#FEE2E2',
       iconStroke: '#EF4444',
       actionLabel: 'Call 911',
     }).catch(() => {});
 
-    logTimelineEvent('sos', 'SOS Emergency Alert', 'Triggered high-priority distress signal').catch(() => {});
+    logTimelineEvent('sos', 'SOS Emergency Alert', message).catch(() => {});
 
     await EmergencyVoiceOverride.getInstance().activateEmergencyOverride({
       enableSpeakerphone: true,
@@ -2339,12 +2425,47 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     await WebRTCManager.getInstance().startAmbientAudioStream('user-parent-1');
   };
 
+  const updateSosMessage = async (message: string) => {
+    const clean = message.trim();
+    if (!clean || !circleId) return;
+    if (activeEmergencyIdRef.current) {
+      await FirebaseService.updateEmergencyMessage(circleId, activeEmergencyIdRef.current, clean);
+    }
+    publishAlert({
+      circleId,
+      userId: deviceId,
+      userName: userProfileRef.current.name || 'Family Member',
+      type: 'sos',
+      title: `SOS Update from ${userProfileRef.current.name || 'Family Member'}`,
+      subtitle: clean,
+      timestamp: Date.now(),
+      iconBg: '#FEE2E2',
+      iconStroke: '#EF4444',
+      actionLabel: 'Call 911',
+    }).catch(() => {});
+  };
+
+  const silenceIncomingSOS = () => {
+    if (incomingEmergency?.id) {
+      silencedEmergencyIdsRef.current.add(String(incomingEmergency.id));
+    }
+    setIncomingEmergency(null);
+    if (Platform.OS === 'android') {
+      NativeModules.OurNestSos?.stopAlarm?.();
+    }
+  };
+
   const cancelSOS = async () => {
+    const emId = activeEmergencyIdRef.current;
+    activeEmergencyIdRef.current = null;
     setIsSOSActive(false);
     setIncomingEmergency(null);
+    if (Platform.OS === 'android') {
+      NativeModules.OurNestSos?.stopAlarm?.();
+    }
     TelemetryClient.getInstance().cancelSOS(circleId, deviceId);
     ApiService.cancelEmergency(circleId, { userId: deviceId }).catch(() => {});
-    FirebaseService.resolveSOS(circleId).catch(() => {});
+    FirebaseService.resolveSOS(circleId, emId || undefined).catch(() => {});
     await EmergencyVoiceOverride.getInstance().deactivateEmergencyOverride();
     WebRTCManager.getInstance().stopAmbientAudioStream();
   };
@@ -2909,6 +3030,9 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       switchCircle,
       createCircle,
       joinCircle,
+      joinRequests,
+      myJoinRequests,
+      respondToJoinRequest,
       updateCircleName,
       deleteCurrentCircle,
       alerts,
@@ -2952,6 +3076,8 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       activeTamperAlert,
       triggerSOS,
       cancelSOS,
+      updateSosMessage,
+      silenceIncomingSOS,
       sendOfflineSmsSOS,
       cancelCrashAlarm,
       confirmCrashSOS,
@@ -3000,6 +3126,8 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       circleName,
       activeInviteCode,
       userCircles,
+      joinRequests,
+      myJoinRequests,
       alerts,
       messages,
       userRole,

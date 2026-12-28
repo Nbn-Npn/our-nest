@@ -94,7 +94,7 @@ export interface CloudAlert {
   circleId?: string;
   userId?: string;
   userName?: string;
-  type: 'airplane' | 'route' | 'arrival' | 'departure' | 'battery' | 'sos' | 'weather' | 'danger' | 'driving';
+  type: 'airplane' | 'route' | 'arrival' | 'departure' | 'battery' | 'sos' | 'weather' | 'danger' | 'driving' | 'join_request';
   title: string;
   subtitle: string;
   time?: string;
@@ -103,6 +103,34 @@ export interface CloudAlert {
   iconStroke?: string;
   actionLabel?: string;
   dismissed?: boolean;
+}
+
+export interface CloudJoinRequest {
+  id: string;
+  circleId: string;
+  circleName: string;
+  inviteCode: string;
+  requesterId: string;
+  requesterName: string;
+  requesterRole: string;
+  email?: string | null;
+  phone?: string | null;
+  avatarUrl?: string | null;
+  avatarColor: string;
+  avatarInitial: string;
+  status: 'PENDING' | 'APPROVED' | 'DECLINED';
+  decidedByName?: string | null;
+  timestamp: number;
+}
+
+export interface CloudUserJoinRequest {
+  id: string;
+  circleId: string;
+  circleName: string;
+  inviteCode: string;
+  status: 'PENDING' | 'APPROVED' | 'DECLINED';
+  decidedByName?: string | null;
+  timestamp: number;
 }
 
 export interface CloudTimelineEvent {
@@ -465,17 +493,21 @@ export const FirebaseService = {
     return { circleId, inviteCode, name };
   },
 
-  // Join Circle by exact Invite Code lookup
+  // Request to Join Circle by Invite Code (server-enforced approval required — no self-join bypass!)
   async joinCircleByCode(
     inviteCode: string,
-    userId: string,
+    _userId: string,
     role: string = 'Son',
     name: string = 'Member',
     profileMeta?: { email?: string; phone?: string; avatarColor?: string; avatarUrl?: string; initial?: string }
-  ) {
+  ): Promise<{
+    status: 'PENDING' | 'ALREADY_MEMBER';
+    circleId: string;
+    name: string;
+    inviteCode: string;
+    alreadyPending?: boolean;
+  }> {
     const formattedCode = inviteCode.trim().toUpperCase();
-
-    // 1. Prefer secure server-side Cloud Function join (validates invite code & enforces non-organizer)
     try {
       const joinFn = httpsCallable(functions, 'joinCircleByInviteCode');
       const res: any = await joinFn({
@@ -486,80 +518,112 @@ export const FirebaseService = {
       });
       if (res?.data?.circleId) {
         return {
+          status: res.data.status === 'ALREADY_MEMBER' ? 'ALREADY_MEMBER' : 'PENDING',
           circleId: String(res.data.circleId),
-          name: String(res.data.name || 'Family Circle'),
+          name: String(res.data.name || 'Family Nest'),
           inviteCode: formattedCode,
+          alreadyPending: Boolean(res.data.alreadyPending),
         };
       }
+      throw new Error('Could not send join request. Please try again.');
     } catch (fnErr: any) {
       const code = String(fnErr?.code || '');
-      // If the function explicitly rejected the invite code, surface that error immediately
-      if (code === 'functions/not-found' && String(fnErr?.message || '').toLowerCase().includes('invite')) {
-        throw new Error('Invalid family invite code. Please verify with your circle organizer.');
+      const msg = String(fnErr?.message || '');
+      if (code === 'functions/not-found' || msg.toLowerCase().includes('invite')) {
+        throw new Error('Invalid family invite code. Please check with a Nest member.');
       }
-      // Otherwise fall back to legacy client join if Cloud Function isn't deployed yet
-    }
-
-    let circleId = '';
-    let circleName = 'Family Circle';
-
-    // 2. Exact lookup on /inviteCodes/{code} (works under strict rules)
-    const codeSnap = await getDoc(doc(db, 'inviteCodes', formattedCode)).catch(() => null);
-    if (codeSnap && codeSnap.exists()) {
-      const codeData = codeSnap.data();
-      circleId = codeData.circleId;
-      circleName = codeData.name || circleName;
-    } else {
-      // 2. Fallback query on /circles if user is already a member or rules permit
-      const circlesQuery = query(collection(db, 'circles'), where('inviteCode', '==', formattedCode));
-      const snap = await getDocs(circlesQuery).catch(() => null);
-      if (!snap || snap.empty) {
-        throw new Error('Invalid family invite code. Please verify with your circle organizer.');
+      if (code === 'functions/unauthenticated') {
+        throw new Error('Please sign in before requesting to join a Nest.');
       }
-      const circleDoc = snap.docs[0];
-      circleId = circleDoc.id;
-      circleName = circleDoc.data().name || circleName;
+      throw new Error(msg || 'Could not send join request. Please check your connection and try again.');
     }
+  },
 
-    // Create member document first so existsAfter(...) passes on circle memberIds update
-    const memberRef = doc(db, 'circles', circleId, 'members', userId);
-    await setDoc(memberRef, stripUndefined({
-      id: userId,
-      circleId,
-      userId,
-      role,
-      name,
-      email: profileMeta?.email || undefined,
-      phone_number: profileMeta?.phone || undefined,
-      color: profileMeta?.avatarColor || '#2F5FD0',
-      avatar_url: profileMeta?.avatarUrl || undefined,
-      avatar_initial: profileMeta?.initial || (name ? name.trim().charAt(0).toUpperCase() : 'M'),
-      isOrganizer: false,
-      statusText: 'Joined circle',
-      batteryPct: 100,
-      joinedAt: serverTimestamp(),
-      lastSeen: serverTimestamp(),
-    }), { merge: true });
+  // Any member of a Nest can accept or decline a pending join request
+  async respondToJoinRequest(
+    circleId: string,
+    requesterId: string,
+    decision: 'APPROVE' | 'DECLINE'
+  ): Promise<{
+    ok: boolean;
+    alreadyDecided?: boolean;
+    status: 'APPROVED' | 'DECLINED';
+    requesterName?: string;
+    decidedByName?: string;
+    circleName?: string;
+  }> {
+    const respondFn = httpsCallable(functions, 'respondToJoinRequest');
+    const res: any = await respondFn({ circleId, requesterId, decision });
+    return res?.data || { ok: true, status: decision === 'APPROVE' ? 'APPROVED' : 'DECLINED' };
+  },
 
-    // Append self to parent circle's memberIds
-    const circleRef = doc(db, 'circles', circleId);
-    await updateDoc(circleRef, {
-      memberIds: arrayUnion(userId),
-      updatedAt: serverTimestamp(),
-    }).catch(() => {});
+  // Live listener for incoming PENDING join requests inside a Nest
+  listenCircleJoinRequests(circleId: string, onUpdate: (requests: CloudJoinRequest[]) => void) {
+    if (!circleId) return () => {};
+    const q = query(
+      collection(db, 'circles', circleId, 'joinRequests'),
+      where('status', '==', 'PENDING')
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const items: CloudJoinRequest[] = [];
+        snap.forEach((d) => {
+          const data = d.data() || {};
+          items.push({
+            id: d.id,
+            circleId: String(data.circleId || circleId),
+            circleName: String(data.circleName || 'Family Nest'),
+            inviteCode: String(data.inviteCode || ''),
+            requesterId: String(data.requesterId || d.id),
+            requesterName: String(data.requesterName || 'Member'),
+            requesterRole: String(data.requesterRole || 'Member'),
+            email: data.email || null,
+            phone: data.phone || null,
+            avatarUrl: data.avatarUrl || null,
+            avatarColor: String(data.avatarColor || '#2F5FD0'),
+            avatarInitial: String(data.avatarInitial || 'M'),
+            status: (data.status || 'PENDING') as CloudJoinRequest['status'],
+            decidedByName: data.decidedByName || null,
+            timestamp: typeof data.timestamp === 'number' ? data.timestamp : Date.now(),
+          });
+        });
+        items.sort((a, b) => b.timestamp - a.timestamp);
+        onUpdate(items);
+      },
+      (err) => {
+        console.log('[FirebaseService] JoinRequests listener error:', err.message);
+      }
+    );
+  },
 
-    // Save in user's circles subcollection
-    const userCircleRef = doc(db, 'users', userId, 'circles', circleId);
-    await setDoc(userCircleRef, {
-      id: circleId,
-      circleId,
-      name: circleName,
-      role,
-      inviteCode: formattedCode,
-      joinedAt: serverTimestamp(),
-    }, { merge: true });
-
-    return { circleId, name: circleName, inviteCode: formattedCode };
+  // Live listener for the signed-in user's own outgoing join requests
+  listenUserJoinRequests(userId: string, onUpdate: (requests: CloudUserJoinRequest[]) => void) {
+    if (!userId) return () => {};
+    const col = collection(db, 'users', userId, 'joinRequests');
+    return onSnapshot(
+      col,
+      (snap) => {
+        const items: CloudUserJoinRequest[] = [];
+        snap.forEach((d) => {
+          const data = d.data() || {};
+          items.push({
+            id: d.id,
+            circleId: String(data.circleId || d.id),
+            circleName: String(data.circleName || 'Family Nest'),
+            inviteCode: String(data.inviteCode || ''),
+            status: (data.status || 'PENDING') as CloudUserJoinRequest['status'],
+            decidedByName: data.decidedByName || null,
+            timestamp: typeof data.timestamp === 'number' ? data.timestamp : Date.now(),
+          });
+        });
+        items.sort((a, b) => b.timestamp - a.timestamp);
+        onUpdate(items);
+      },
+      (err) => {
+        console.log('[FirebaseService] User JoinRequests listener error:', err.message);
+      }
+    );
   },
 
   // Update Circle Name
@@ -1653,20 +1717,61 @@ export const FirebaseService = {
   },
 
   // Emergency SOS
-  async triggerSOS(circleId: string, userId: string, lat: number, lng: number) {
+  async triggerSOS(
+    circleId: string,
+    userId: string,
+    lat: number,
+    lng: number,
+    meta?: { senderName?: string; message?: string; phone?: string }
+  ) {
     const sosRef = doc(collection(db, 'circles', circleId, 'emergencies'));
-    await setDoc(sosRef, {
+    const senderName = (meta?.senderName || 'Family Member').trim().slice(0, 100);
+    const message = (
+      meta?.message || `${senderName} triggered an Emergency SOS. Please respond immediately.`
+    ).trim().slice(0, 500);
+    await setDoc(sosRef, stripUndefined({
       id: sosRef.id,
       userId,
       circleId,
       emergencyType: 'SOS',
+      senderName,
+      message,
+      phone: meta?.phone ? meta.phone.trim().slice(0, 30) : null,
       latitude: lat,
       longitude: lng,
       status: 'TRIGGERED',
       timestamp: Date.now(),
       createdAt: serverTimestamp(),
-    });
+    }));
     return sosRef.id;
+  },
+
+  async updateEmergencyMessage(circleId: string, emergencyId: string, message: string) {
+    if (!circleId || !emergencyId || !message.trim()) return;
+    await updateDoc(doc(db, 'circles', circleId, 'emergencies', emergencyId), {
+      message: message.trim().slice(0, 500),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  },
+
+  listenEmergencies(circleId: string, onUpdate: (emergencies: any[]) => void) {
+    if (!circleId) return () => {};
+    const q = query(
+      collection(db, 'circles', circleId, 'emergencies'),
+      where('status', '==', 'TRIGGERED')
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const items: any[] = [];
+        snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
+        items.sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0));
+        onUpdate(items);
+      },
+      (err) => {
+        console.log('[FirebaseService] Emergencies listener error:', err.message);
+      }
+    );
   },
 
   async resolveSOS(circleId: string, emergencyId?: string) {

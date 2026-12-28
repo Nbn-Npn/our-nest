@@ -8,9 +8,10 @@ export type NavTab = 'alerts' | 'map' | 'circle';
 interface BottomNavBarProps {
   activeTab: NavTab;
   onTabChange: (tab: NavTab) => void;
+  alertBadgeCount?: number;
 }
 
-export const BottomNavBar: React.FC<BottomNavBarProps> = ({ activeTab, onTabChange }) => {
+export const BottomNavBar: React.FC<BottomNavBarProps> = ({ activeTab, onTabChange, alertBadgeCount = 0 }) => {
   const ACTIVE_COLOR = '#2F5FD0';
   const INACTIVE_COLOR = '#4A5372';
   const { isLandscape, isTablet } = useResponsiveLayout();
@@ -28,19 +29,43 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({ activeTab, onTabChan
         onPress={() => onTabChange('alerts')}
         activeOpacity={0.8}
       >
-        <Svg
-          width={24}
-          height={24}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke={activeTab === 'alerts' ? ACTIVE_COLOR : INACTIVE_COLOR}
-          strokeWidth={2.2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <Path d="M6 17v-6a6 6 0 1 1 12 0v6l1.5 2h-15z" />
-          <Path d="M10 21h4" />
-        </Svg>
+        <View style={{ position: 'relative' }}>
+          <Svg
+            width={24}
+            height={24}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={activeTab === 'alerts' ? ACTIVE_COLOR : INACTIVE_COLOR}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Path d="M6 17v-6a6 6 0 1 1 12 0v6l1.5 2h-15z" />
+            <Path d="M10 21h4" />
+          </Svg>
+          {alertBadgeCount > 0 && (
+            <View
+              style={{
+                position: 'absolute',
+                top: -2,
+                right: -5,
+                minWidth: 16,
+                height: 16,
+                borderRadius: 8,
+                backgroundColor: '#DC2626',
+                alignItems: 'center',
+                justifyContent: 'center',
+                paddingHorizontal: 3,
+                borderWidth: 1.5,
+                borderColor: '#FFFFFF',
+              }}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 9.5, fontFamily: 'Nunito-ExtraBold' }}>
+                {alertBadgeCount > 9 ? '9+' : alertBadgeCount}
+              </Text>
+            </View>
+          )}
+        </View>
         <Text style={[styles.tabLabel, activeTab === 'alerts' && styles.tabLabelActive]}>
           Alerts
         </Text>

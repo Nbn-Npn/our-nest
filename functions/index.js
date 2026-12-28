@@ -1,5 +1,5 @@
 const admin = require('firebase-admin');
-const { onDocumentCreated, onDocumentWritten } = require('firebase-functions/v2/firestore');
+const { onDocumentCreated, onDocumentWritten, onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 
@@ -114,25 +114,73 @@ exports.onEmergencyCreated = onDocumentCreated(
     const targets = await getTargetTokens(circleId, data.userId || null);
     if (targets.length === 0) return;
 
+    const senderName = String(data.senderName || 'A Nest member').slice(0, 100);
+    const message = String(
+      data.message || `${senderName} triggered an Emergency SOS. Please respond immediately.`
+    ).slice(0, 450);
+    const latStr = data.latitude != null ? String(Number(data.latitude).toFixed(5)) : '';
+    const lngStr = data.longitude != null ? String(Number(data.longitude).toFixed(5)) : '';
+    const phoneStr = data.phone ? String(data.phone).slice(0, 30) : '';
+
+    // Send data-only high-priority on Android so OurNestSosMessagingService always wakes
+    // the screen, blasts the loud alarm over lock screen, and shows SosAlarmActivity full-screen
+    // even when the app is killed! Keep critical alert notification payload for iOS APNs.
     await sendMulticastAndPrune(targets, {
-      notification: {
-        title: 'SOS Emergency Alert',
-        body: 'A Nest member triggered an emergency SOS. Tap to open OUR NEST now.',
-      },
       data: {
         type: 'SOS',
-        circleId,
-        emergencyId,
+        circleId: String(circleId),
+        emergencyId: String(emergencyId),
+        senderName,
+        message,
+        latitude: latStr,
+        longitude: lngStr,
+        phone: phoneStr,
       },
       android: {
         priority: 'high',
-        notification: {
-          channelId: 'sos-critical',
-          priority: 'max',
-          sound: 'default',
+        ttl: 60000,
+      },
+      apns: {
+        headers: {
+          'apns-priority': '10',
+        },
+        payload: {
+          aps: {
+            alert: {
+              title: `SOS EMERGENCY — ${senderName}`,
+              body: message,
+            },
+            sound: { critical: 1, name: 'default', volume: 1.0 },
+            'interruption-level': 'critical',
+          },
         },
       },
-      apns: buildApnsPayload(true, true),
+    });
+  }
+);
+
+exports.onEmergencyUpdated = onDocumentUpdated(
+  'circles/{circleId}/emergencies/{emergencyId}',
+  async (event) => {
+    const before = event.data?.before?.data();
+    const after = event.data?.after?.data();
+    if (!before || !after) return;
+    if (before.status === 'RESOLVED' || after.status !== 'RESOLVED') return;
+
+    const { circleId, emergencyId } = event.params;
+    const targets = await getTargetTokens(circleId, after.userId || null);
+    if (targets.length === 0) return;
+
+    await sendMulticastAndPrune(targets, {
+      data: {
+        type: 'SOS_CANCELLED',
+        circleId: String(circleId),
+        emergencyId: String(emergencyId),
+      },
+      android: {
+        priority: 'high',
+        ttl: 30000,
+      },
     });
   }
 );
@@ -202,7 +250,7 @@ exports.onAlertCreated = onDocumentCreated(
     const isCritical = ['sos', 'crash', 'emergency'].includes(alertType);
     const isHigh =
       isCritical ||
-      ['geofence', 'arrival', 'departure', 'speed', 'driving', 'danger'].includes(alertType);
+      ['geofence', 'arrival', 'departure', 'speed', 'driving', 'danger', 'join_request'].includes(alertType);
 
     await sendMulticastAndPrune(targets, {
       notification: {
@@ -427,7 +475,9 @@ exports.onLocationUpdated = onDocumentWritten(
   }
 );
 
-// Secure Circle Join via Invite Code (enforces non-organizer privilege)
+// Approval-Based Circle Join via Invite Code
+// Creates a PENDING join request and notifies all existing nest members.
+// Anyone in the nest can accept or decline via `respondToJoinRequest`.
 exports.joinCircleByInviteCode = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Sign in required to join a Nest.');
@@ -459,57 +509,309 @@ exports.joinCircleByInviteCode = onCall(async (request) => {
   const role = String(request.data?.role || 'Member').trim().slice(0, 40);
   const meta = request.data?.profileMeta || {};
 
-  const isCreator = circleData.createdById === uid || circleData.createdBy === uid;
-  const batch = db.batch();
-
-  const memberRef = db.doc(`circles/${circleId}/members/${uid}`);
-  batch.set(
-    memberRef,
-    {
-      id: uid,
+  // Check if already a member
+  const memberIds = Array.isArray(circleData.memberIds) ? circleData.memberIds.map(String) : [];
+  const existingMemberSnap = await db.doc(`circles/${circleId}/members/${uid}`).get();
+  if (memberIds.includes(uid) || existingMemberSnap.exists || circleData.createdById === uid) {
+    // Ensure user's circles link exists
+    await db.doc(`users/${uid}/circles/${circleId}`).set(
+      {
+        id: circleId,
+        circleId,
+        name: circleName,
+        role,
+        inviteCode: rawCode,
+        joinedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return {
+      status: 'ALREADY_MEMBER',
       circleId,
-      userId: uid,
-      role,
-      name: displayName,
-      email: meta.email ? String(meta.email).slice(0, 120) : null,
-      phone_number: meta.phone ? String(meta.phone).slice(0, 40) : null,
-      color: meta.avatarColor ? String(meta.avatarColor).slice(0, 20) : '#2F5FD0',
-      avatar_url: meta.avatarUrl && String(meta.avatarUrl).startsWith('http')
-        ? String(meta.avatarUrl).slice(0, 500)
-        : null,
-      avatar_initial: meta.initial
-        ? String(meta.initial).slice(0, 2)
-        : displayName.charAt(0).toUpperCase() || 'M',
-      isOrganizer: isCreator,
-      statusText: 'Joined nest',
-      batteryPct: 100,
-      joinedAt: admin.firestore.FieldValue.serverTimestamp(),
-      lastSeen: admin.firestore.FieldValue.serverTimestamp(),
-    },
-    { merge: true }
-  );
+      name: circleName,
+      inviteCode: rawCode,
+    };
+  }
 
-  batch.update(circleRef, {
-    memberIds: admin.firestore.FieldValue.arrayUnion(uid),
+  const reqRef = db.doc(`circles/${circleId}/joinRequests/${uid}`);
+  const existingReq = await reqRef.get();
+  const wasAlreadyPending = existingReq.exists && existingReq.data()?.status === 'PENDING';
+
+  const avatarUrl =
+    meta.avatarUrl && String(meta.avatarUrl).startsWith('http')
+      ? String(meta.avatarUrl).slice(0, 500)
+      : null;
+  const avatarColor = meta.avatarColor ? String(meta.avatarColor).slice(0, 20) : '#2F5FD0';
+  const avatarInitial = meta.initial
+    ? String(meta.initial).slice(0, 2)
+    : displayName.charAt(0).toUpperCase() || 'M';
+  const email = meta.email ? String(meta.email).slice(0, 120) : null;
+  const phone = meta.phone ? String(meta.phone).slice(0, 40) : null;
+  const nowMs = Date.now();
+
+  const reqPayload = {
+    id: uid,
+    circleId,
+    circleName,
+    inviteCode: rawCode,
+    requesterId: uid,
+    requesterName: displayName,
+    requesterRole: role,
+    email,
+    phone,
+    avatarUrl,
+    avatarColor,
+    avatarInitial,
+    status: 'PENDING',
+    decidedById: null,
+    decidedByName: null,
+    timestamp: nowMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
+  };
 
-  const userCircleRef = db.doc(`users/${uid}/circles/${circleId}`);
+  const batch = db.batch();
+  batch.set(reqRef, reqPayload, { merge: false });
   batch.set(
-    userCircleRef,
+    db.doc(`users/${uid}/joinRequests/${circleId}`),
     {
       id: circleId,
       circleId,
-      name: circleName,
-      role,
+      circleName,
       inviteCode: rawCode,
-      joinedAt: admin.firestore.FieldValue.serverTimestamp(),
+      requesterId: uid,
+      status: 'PENDING',
+      decidedByName: null,
+      timestamp: nowMs,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     },
-    { merge: true }
+    { merge: false }
   );
 
+  // Only emit a new alert/push if it wasn't already actively pending (prevents spam on double-tap)
+  if (!wasAlreadyPending) {
+    const alertRef = db.collection(`circles/${circleId}/alerts`).doc();
+    batch.set(alertRef, {
+      id: alertRef.id,
+      circleId,
+      userId: uid,
+      userName: displayName,
+      type: 'join_request',
+      title: `${displayName} wants to join ${circleName}`,
+      subtitle: `${role} requested access. Open Alerts or Family Members to accept or decline.`,
+      timestamp: nowMs,
+      iconBg: '#EFF6FF',
+      iconStroke: '#2F5FD0',
+      actionLabel: 'Review',
+      dismissed: false,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
   await batch.commit();
-  return { circleId, name: circleName, inviteCode: rawCode };
+
+  return {
+    status: 'PENDING',
+    circleId,
+    name: circleName,
+    inviteCode: rawCode,
+    requestId: uid,
+    alreadyPending: wasAlreadyPending,
+  };
+});
+
+// Any existing member of the Nest can APPROVE or DECLINE a pending join request.
+// First decision wins via Firestore transaction.
+exports.respondToJoinRequest = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'Sign in required.');
+  }
+  const callerUid = request.auth.uid;
+  const circleId = String(request.data?.circleId || '').trim();
+  const requesterId = String(request.data?.requesterId || '').trim();
+  const decision = String(request.data?.decision || '').trim().toUpperCase();
+
+  if (!circleId || !requesterId || !['APPROVE', 'DECLINE'].includes(decision)) {
+    throw new HttpsError(
+      'invalid-argument',
+      'circleId, requesterId, and decision (APPROVE or DECLINE) are required.'
+    );
+  }
+
+  const circleRef = db.doc(`circles/${circleId}`);
+  const reqRef = db.doc(`circles/${circleId}/joinRequests/${requesterId}`);
+  const userReqRef = db.doc(`users/${requesterId}/joinRequests/${circleId}`);
+  const callerMemberRef = db.doc(`circles/${circleId}/members/${callerUid}`);
+
+  const outcome = await db.runTransaction(async (tx) => {
+    const [circleSnap, reqSnap, callerMemberSnap, callerUserSnap] = await Promise.all([
+      tx.get(circleRef),
+      tx.get(reqRef),
+      tx.get(callerMemberRef),
+      tx.get(db.doc(`users/${callerUid}`)),
+    ]);
+
+    if (!circleSnap.exists) {
+      throw new HttpsError('not-found', 'This Nest no longer exists.');
+    }
+    const circleData = circleSnap.data() || {};
+    const memberIds = Array.isArray(circleData.memberIds) ? circleData.memberIds.map(String) : [];
+    const isCallerMember =
+      memberIds.includes(callerUid) ||
+      callerMemberSnap.exists ||
+      circleData.createdById === callerUid;
+
+    if (!isCallerMember) {
+      throw new HttpsError('permission-denied', 'Only members of this Nest can respond to join requests.');
+    }
+
+    if (!reqSnap.exists) {
+      throw new HttpsError('not-found', 'Join request not found.');
+    }
+
+    const reqData = reqSnap.data() || {};
+    if (reqData.status && reqData.status !== 'PENDING') {
+      return {
+        alreadyDecided: true,
+        status: String(reqData.status),
+        requesterName: String(reqData.requesterName || 'Member'),
+        decidedByName: String(reqData.decidedByName || 'A member'),
+        circleName: String(circleData.name || reqData.circleName || 'Family Nest'),
+      };
+    }
+
+    const callerName = String(
+      callerMemberSnap.data()?.name || callerUserSnap.data()?.name || 'A Nest member'
+    ).trim();
+    const circleName = String(circleData.name || reqData.circleName || 'Family Nest');
+    const requesterName = String(reqData.requesterName || 'Member').trim();
+    const requesterRole = String(reqData.requesterRole || 'Member').trim();
+    const inviteCode = String(reqData.inviteCode || circleData.inviteCode || '').trim().toUpperCase();
+    const nextStatus = decision === 'APPROVE' ? 'APPROVED' : 'DECLINED';
+    const nowMs = Date.now();
+
+    tx.update(reqRef, {
+      status: nextStatus,
+      decidedById: callerUid,
+      decidedByName: callerName,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    tx.set(
+      userReqRef,
+      {
+        id: circleId,
+        circleId,
+        circleName,
+        inviteCode,
+        requesterId,
+        status: nextStatus,
+        decidedByName: callerName,
+        timestamp: nowMs,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    if (decision === 'APPROVE') {
+      const memberRef = db.doc(`circles/${circleId}/members/${requesterId}`);
+      tx.set(
+        memberRef,
+        {
+          id: requesterId,
+          circleId,
+          userId: requesterId,
+          role: requesterRole,
+          name: requesterName,
+          email: reqData.email || null,
+          phone_number: reqData.phone || null,
+          color: reqData.avatarColor || '#2F5FD0',
+          avatar_url: reqData.avatarUrl || null,
+          avatar_initial: reqData.avatarInitial || requesterName.charAt(0).toUpperCase() || 'M',
+          isOrganizer: false,
+          statusText: 'Joined nest',
+          batteryPct: 100,
+          joinedAt: admin.firestore.FieldValue.serverTimestamp(),
+          lastSeen: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      tx.update(circleRef, {
+        memberIds: admin.firestore.FieldValue.arrayUnion(requesterId),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      tx.set(
+        db.doc(`users/${requesterId}/circles/${circleId}`),
+        {
+          id: circleId,
+          circleId,
+          name: circleName,
+          role: requesterRole,
+          inviteCode,
+          joinedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      const alertRef = db.collection(`circles/${circleId}/alerts`).doc();
+      tx.set(alertRef, {
+        id: alertRef.id,
+        circleId,
+        userId: requesterId,
+        userName: requesterName,
+        type: 'arrival',
+        title: `${requesterName} joined ${circleName}`,
+        subtitle: `Accepted by ${callerName}`,
+        timestamp: nowMs,
+        iconBg: '#DCFCE7',
+        iconStroke: '#059669',
+        dismissed: false,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    return {
+      alreadyDecided: false,
+      status: nextStatus,
+      requesterName,
+      decidedByName: callerName,
+      circleName,
+    };
+  });
+
+  // Direct FCM push notification to the requester
+  if (!outcome.alreadyDecided) {
+    try {
+      const targets = await getTargetTokens(circleId, null, requesterId);
+      if (targets.length > 0) {
+        const isApproved = outcome.status === 'APPROVED';
+        await sendMulticastAndPrune(targets, {
+          notification: {
+            title: isApproved ? `Welcome to ${outcome.circleName}!` : 'Join Request Declined',
+            body: isApproved
+              ? `${outcome.decidedByName} accepted your request to join.`
+              : `${outcome.decidedByName} declined your request to join ${outcome.circleName}.`,
+          },
+          data: {
+            type: isApproved ? 'JOIN_APPROVED' : 'JOIN_DECLINED',
+            circleId,
+          },
+          android: {
+            priority: 'high',
+            notification: {
+              channelId: 'safety-alerts',
+              sound: 'default',
+            },
+          },
+          apns: buildApnsPayload(false, true),
+        });
+      }
+    } catch {}
+  }
+
+  return { ok: true, ...outcome };
 });
 
 // Clean Leave Circle (removes UID from memberIds and deletes member + user link)

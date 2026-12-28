@@ -1,19 +1,38 @@
-import React from 'react';
-import { View, Text, StyleSheet, Modal, TouchableOpacity } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, Modal, TouchableOpacity, TextInput } from 'react-native';
 import { Theme } from '../theme';
 
 interface EmergencySOSModalProps {
   visible: boolean;
   isAmbientStreaming: boolean;
   onCancel: () => void;
+  onSendMessage?: (msg: string) => void;
 }
+
+const QUICK_SOS_MESSAGES = [
+  'Need help right now!',
+  'Car accident / breakdown',
+  'Unsafe situation — call me!',
+];
 
 export const EmergencySOSModal: React.FC<EmergencySOSModalProps> = ({
   visible,
   isAmbientStreaming,
   onCancel,
+  onSendMessage,
 }) => {
+  const [sosMsg, setSosMsg] = useState('');
+  const [sentNotice, setSentNotice] = useState<string | null>(null);
+
   if (!visible) return null;
+
+  const dispatchMsg = (text: string) => {
+    const clean = text.trim();
+    if (!clean || !onSendMessage) return;
+    onSendMessage(clean);
+    setSentNotice(`Sent: "${clean}"`);
+    setSosMsg('');
+  };
 
   return (
     <Modal visible={visible} transparent animationType="slide">
@@ -25,8 +44,67 @@ export const EmergencySOSModal: React.FC<EmergencySOSModalProps> = ({
           </View>
 
           <Text style={styles.sosDescription}>
-            Omni-channel emergency dispatches have been broadcast to your family nest via APNs Critical Alerts and SMS fallback.
+            Full-screen loud alarm sent to your Nest members. Add a quick message below so everyone knows what happened.
           </Text>
+
+          {onSendMessage && (
+            <View style={{ width: '100%', gap: 8, marginBottom: 16 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+                {QUICK_SOS_MESSAGES.map((preset) => (
+                  <TouchableOpacity
+                    key={preset}
+                    style={{
+                      backgroundColor: 'rgba(239,68,68,0.22)',
+                      borderWidth: 1,
+                      borderColor: '#EF4444',
+                      borderRadius: 12,
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                    }}
+                    onPress={() => dispatchMsg(preset)}
+                  >
+                    <Text style={{ color: '#FECACA', fontSize: 11.5, fontWeight: '700' }}>{preset}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TextInput
+                  style={{
+                    flex: 1,
+                    backgroundColor: '#2B1519',
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: '#7F1D1D',
+                    color: '#FFFFFF',
+                    paddingHorizontal: 12,
+                    paddingVertical: 9,
+                    fontSize: 13.5,
+                  }}
+                  placeholder="Type SOS message..."
+                  placeholderTextColor="#9CA3AF"
+                  value={sosMsg}
+                  onChangeText={setSosMsg}
+                  onSubmitEditing={() => dispatchMsg(sosMsg)}
+                />
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: '#DC2626',
+                    borderRadius: 12,
+                    paddingHorizontal: 14,
+                    justifyContent: 'center',
+                  }}
+                  onPress={() => dispatchMsg(sosMsg)}
+                >
+                  <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Send</Text>
+                </TouchableOpacity>
+              </View>
+              {sentNotice && (
+                <Text style={{ color: '#86EFAC', fontSize: 12, textAlign: 'center', fontWeight: '700' }}>
+                  {sentNotice}
+                </Text>
+              )}
+            </View>
+          )}
 
           <View style={styles.channelStatusBox}>
             <View style={styles.statusRow}>

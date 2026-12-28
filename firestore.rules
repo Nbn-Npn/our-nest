@@ -59,6 +59,20 @@ rules_version = '2';
 //      - active: bool
 //      - expiresAt: timestamp or null
 //
+// 1e. Subcollection: server-managed outgoing join requests (mirror for requester status tracking)
+//    Path: /users/{userId}/joinRequests/{requestId}
+//    Access: Owner read-only; Admin SDK write-only (client writes denied)
+//    Fields (server-managed):
+//      - id: string (circleId)
+//      - circleId: string
+//      - circleName: string
+//      - inviteCode: string
+//      - requesterId: string
+//      - status: string (PENDING | APPROVED | DECLINED)
+//      - decidedByName: string or null
+//      - timestamp: number
+//      - updatedAt: timestamp
+//
 // 2. Collection: circles
 //    Path: /circles/{circleId}
 //    Fields:
@@ -158,6 +172,9 @@ rules_version = '2';
 //      - id: string (optional, max 128 chars)
 //      - circleId: string (optional, max 128 chars)
 //      - userId: string (optional, max 128 chars)
+//      - senderName: string (optional, max 100 chars)
+//      - phone: string (optional, max 30 chars, null allowed)
+//      - message: string (optional, max 500 chars)
 //      - emergencyType: string (optional, max 50 chars)
 //      - status: string (optional, max 50 chars)
 //      - latitude: number (optional, -90.0 to 90.0)
@@ -429,6 +446,30 @@ rules_version = '2';
 //    Access: Circle members may read; server-managed (Admin SDK write-only, client writes denied)
 //    Purpose: Previous geofence zone states used for background enter/exit evaluation
 //
+// 22. Subcollection: server-managed nest join requests
+//    Path: /circles/{circleId}/joinRequests/{requestId}
+//    Access: Circle members read-only; server-managed (Admin SDK write-only, client writes denied)
+//    Purpose: Approval-based nest joining via joinCircleByInviteCode & respondToJoinRequest Cloud Functions
+//    Fields (server-managed):
+//      - id: string (requesterId)
+//      - circleId: string
+//      - circleName: string
+//      - inviteCode: string
+//      - requesterId: string
+//      - requesterName: string
+//      - requesterRole: string
+//      - email: string or null
+//      - phone: string or null
+//      - avatarUrl: string or null
+//      - avatarColor: string
+//      - avatarInitial: string
+//      - status: string (PENDING | APPROVED | DECLINED)
+//      - decidedById: string or null
+//      - decidedByName: string or null
+//      - timestamp: number
+//      - createdAt: timestamp
+//      - updatedAt: timestamp
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -510,28 +551,6 @@ service cloud.firestore {
     function isCallDataParticipant(callData) {
       return callData != null &&
         (callData.callerId == request.auth.uid || callData.calleeId == request.auth.uid);
-    }
-
-    // Check if an authenticated user is only appending their own UID to circle memberIds
-    function isSelfJoiningMemberIds(circleId) {
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'updatedAt']) &&
-        'memberIds' in request.resource.data &&
-        request.resource.data.memberIds is list &&
-        request.auth.uid in request.resource.data.memberIds &&
-        (
-          (
-            !('memberIds' in resource.data) &&
-            request.resource.data.memberIds.size() == 1
-          ) ||
-          (
-            'memberIds' in resource.data &&
-            resource.data.memberIds is list &&
-            !(request.auth.uid in resource.data.memberIds) &&
-            request.resource.data.memberIds.hasAll(resource.data.memberIds) &&
-            request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
-          )
-        ) &&
-        existsAfter(/databases/$(database)/documents/circles/$(circleId)/members/$(request.auth.uid));
     }
 
     // ===============================================================
@@ -730,15 +749,19 @@ service cloud.firestore {
     // Domain Validator: Emergency Event Document
     function isValidEmergency(data) {
       let allowedKeys = [
-        'id', 'circleId', 'userId', 'emergencyType', 'status',
-        'latitude', 'longitude', 'audioStreamSessionId',
-        'triggeredAt', 'resolvedAt', 'timestamp', 'createdAt', 'updatedAt'
+        'id', 'circleId', 'userId', 'senderName', 'phone', 'message',
+        'emergencyType', 'status', 'latitude', 'longitude',
+        'audioStreamSessionId', 'triggeredAt', 'resolvedAt',
+        'timestamp', 'createdAt', 'updatedAt'
       ];
 
       return data.keys().hasOnly(allowedKeys) &&
         (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
         (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
         (!('userId' in data) || (data.userId is string && data.userId.size() <= 128)) &&
+        (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 100)) &&
+        (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('message' in data) || (data.message is string && data.message.size() <= 500)) &&
         (!('emergencyType' in data) || (data.emergencyType is string && data.emergencyType.size() <= 50)) &&
         (!('status' in data) || (data.status is string && data.status.size() <= 50)) &&
         (!('latitude' in data) || (data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0)) &&
@@ -1258,6 +1281,16 @@ service cloud.firestore {
         allow read: if isOwner(userId);
         allow write: if false;
       }
+
+      // =============================================================
+      // Subcollection 1e: Server-Managed Outgoing Join Requests
+      // Path: /users/{userId}/joinRequests/{requestId}
+      // =============================================================
+      match /joinRequests/{requestId} {
+        // Read: Only the authenticated requester; writes are Admin SDK only (mirror of circle joinRequests)
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
     }
 
     // ===============================================================
@@ -1276,13 +1309,12 @@ service cloud.firestore {
         request.resource.data.createdById == request.auth.uid &&
         isValidCircle(request.resource.data);
 
-      // Update: Circle creator/designated organizers, OR authenticated user only appending their own UID to memberIds
+      // Update: Circle creator or designated organizers only (joins occur server-side via Admin SDK)
       allow update: if isAuthenticated() &&
         isValidCircle(request.resource.data) &&
         areImmutableFieldsUnchanged(['id', 'createdById', 'createdAt']) && (
           request.auth.uid == resource.data.createdById ||
-          ('organizerIds' in resource.data && resource.data.organizerIds is list && request.auth.uid in resource.data.organizerIds) ||
-          isSelfJoiningMemberIds(circleId)
+          ('organizerIds' in resource.data && resource.data.organizerIds is list && request.auth.uid in resource.data.organizerIds)
         );
 
       // Delete: Circle creator or designated organizers
@@ -1299,18 +1331,12 @@ service cloud.firestore {
         // Read: Verified circle members only
         allow read: if isMemberOfCircle(circleId);
 
-        // Create: The member joining or the circle creator
-        // Prevent non-creator/non-organizer self-escalation to isOrganizer on create
-        allow create: if isAuthenticated() && (
-            request.auth.uid == memberId ||
-            isCircleCreator(circleId)
-          ) &&
-          isValidCircleMember(request.resource.data) &&
-          (
-            !('isOrganizer' in request.resource.data) ||
-            request.resource.data.isOrganizer == false ||
-            isCircleOrganizer(circleId)
-          );
+        // Create: Only the circle creator adding their own member doc (brand-new nest setup).
+        // All subsequent member joins happen exclusively via Admin SDK in Cloud Functions (respondToJoinRequest).
+        allow create: if isAuthenticated() &&
+          request.auth.uid == memberId &&
+          isCircleCreator(circleId) &&
+          isValidCircleMember(request.resource.data);
 
         // Update: The member themselves or the circle creator
         // Non-creators cannot elevate themselves to isOrganizer
@@ -1696,6 +1722,16 @@ service cloud.firestore {
       // =============================================================
       // Server-managed previous geofence zone states for background enter/exit evaluation (Admin SDK write-only)
       match /memberStates/{memberId} {
+        allow read: if isMemberOfCircle(circleId);
+        allow write: if false;
+      }
+
+      // =============================================================
+      // Subcollection 22: Server-Managed Nest Join Requests
+      // Path: /circles/{circleId}/joinRequests/{requestId}
+      // =============================================================
+      // Server-managed approval-based join requests (Admin SDK only: joinCircleByInviteCode / respondToJoinRequest)
+      match /joinRequests/{requestId} {
         allow read: if isMemberOfCircle(circleId);
         allow write: if false;
       }

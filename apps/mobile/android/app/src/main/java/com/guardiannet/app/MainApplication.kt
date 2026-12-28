@@ -17,6 +17,7 @@ import expo.modules.ApplicationLifecycleDispatcher
 import expo.modules.ReactNativeHostWrapper
 import com.guardiannet.app.widgets.OurNestWidgetPackage
 import com.guardiannet.app.blocker.OurNestAppBlockerPackage
+import com.guardiannet.app.sos.OurNestSosPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -27,6 +28,7 @@ class MainApplication : Application(), ReactApplication {
             val packages = PackageList(this).packages
             packages.add(OurNestWidgetPackage())
             packages.add(OurNestAppBlockerPackage())
+            packages.add(OurNestSosPackage())
             return packages
           }
 

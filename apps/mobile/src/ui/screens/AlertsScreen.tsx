@@ -15,6 +15,7 @@ import { CloudAlert } from '../../core/firebase';
 import { CircleMember } from '../../types';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
 import { ModalScrollView } from '../components/ModalScrollView';
+import { useAppDialog } from '../components/AppDialog';
 
 type AlertFilter = 'all' | 'emergency' | 'places' | 'driving' | 'battery';
 
@@ -32,10 +33,44 @@ interface AlertsScreenProps {
 }
 
 export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive = true, onOpenMemberChat }) => {
-  const { alerts, members, startMemberCall } = useGuardian();
+  const { alerts, members, startMemberCall, joinRequests, respondToJoinRequest } = useGuardian();
+  const { showDialog } = useAppDialog();
+  const [busyReqId, setBusyReqId] = useState<string | null>(null);
   const { isLandscape, isWide, contentMaxWidth } = useResponsiveLayout();
   const [activeFilter, setActiveFilter] = useState<AlertFilter>('all');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
+
+  const handleJoinDecision = async (requesterId: string, name: string, decision: 'APPROVE' | 'DECLINE') => {
+    setBusyReqId(requesterId);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    try {
+      const res = await respondToJoinRequest(requesterId, decision);
+      if (res.alreadyDecided) {
+        showDialog({
+          title: 'Already Handled',
+          message: `${res.decidedByName || 'Another member'} already ${res.status === 'APPROVED' ? 'accepted' : 'declined'} ${name}.`,
+          type: 'info',
+        });
+      } else {
+        showDialog({
+          title: decision === 'APPROVE' ? 'Member Accepted' : 'Request Declined',
+          message:
+            decision === 'APPROVE'
+              ? `${name} has joined your Nest!`
+              : `Declined ${name}'s request to join.`,
+          type: decision === 'APPROVE' ? 'success' : 'info',
+        });
+      }
+    } catch (err: any) {
+      showDialog({
+        title: 'Could Not Respond',
+        message: err?.message || 'Please check your connection and try again.',
+        type: 'danger',
+      });
+    } finally {
+      setBusyReqId(null);
+    }
+  };
 
   const renderIcon = (type: CloudAlert['type'], strokeColor: string) => {
     switch (type) {
@@ -150,6 +185,23 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive 
           >
             <Path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
             <Path d="M12 9v4M12 17h.01" strokeWidth={2.6} />
+          </Svg>
+        );
+      case 'join_request':
+        return (
+          <Svg
+            width={24}
+            height={24}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <Path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <Circle cx="9" cy="7" r="4" />
+            <Path d="M19 8v6M22 11h-6" />
           </Svg>
         );
       case 'weather':
@@ -353,6 +405,94 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive 
             })}
           </ScrollView>
         </View>
+
+        {/* Pending Join Requests (Accept / Decline by ANY Nest member) */}
+        {joinRequests.length > 0 && (
+          <View
+            style={{
+              backgroundColor: '#EFF6FF',
+              borderRadius: 20,
+              padding: 14,
+              gap: 10,
+              borderWidth: 1.5,
+              borderColor: '#93C5FD',
+              marginBottom: 12,
+            }}
+          >
+            <Text style={{ fontFamily: 'Fredoka-Bold', fontSize: 16, color: '#1E3A8A' }}>
+              Pending Join Requests ({joinRequests.length})
+            </Text>
+            {joinRequests.map((req) => (
+              <View
+                key={req.id}
+                style={{
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 16,
+                  padding: 12,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  shadowColor: '#17203A',
+                  shadowOffset: { width: 0, height: 2 },
+                  shadowOpacity: 0.06,
+                  shadowRadius: 6,
+                  elevation: 2,
+                }}
+              >
+                <View
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 20,
+                    backgroundColor: req.avatarColor || '#2F5FD0',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ color: '#FFFFFF', fontFamily: 'Fredoka-Bold', fontSize: 16 }}>
+                    {req.avatarInitial || 'M'}
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: '#17203A' }}>
+                    {req.requesterName}
+                  </Text>
+                  <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' }}>
+                    {req.requesterRole} wants to join {req.circleName}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  disabled={busyReqId === req.requesterId}
+                  style={{
+                    backgroundColor: '#FEE2E2',
+                    paddingHorizontal: 11,
+                    paddingVertical: 8,
+                    borderRadius: 11,
+                  }}
+                  onPress={() => handleJoinDecision(req.requesterId, req.requesterName, 'DECLINE')}
+                >
+                  <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#DC2626' }}>
+                    Decline
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  disabled={busyReqId === req.requesterId}
+                  style={{
+                    backgroundColor: '#059669',
+                    paddingHorizontal: 13,
+                    paddingVertical: 8,
+                    borderRadius: 11,
+                  }}
+                  onPress={() => handleJoinDecision(req.requesterId, req.requesterName, 'APPROVE')}
+                >
+                  <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#FFFFFF' }}>
+                    Accept
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        )}
 
         {/* Empty State */}
         {filteredAlerts.length === 0 ? (

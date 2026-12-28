@@ -17,7 +17,7 @@ import { useGuardian } from '../../context/GuardianContext';
 import { useAppDialog } from '../components/AppDialog';
 
 export const CircleSetupScreen: React.FC = () => {
-  const { userProfile, createCircle, joinCircle, signOut } = useGuardian();
+  const { userProfile, createCircle, joinCircle, myJoinRequests, signOut } = useGuardian();
   const { showDialog } = useAppDialog();
 
   const [newCircleName, setNewCircleName] = useState('');
@@ -67,8 +67,22 @@ export const CircleSetupScreen: React.FC = () => {
     }
     setJoining(true);
     try {
-      await joinCircle(code);
+      const res = await joinCircle(code);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (res.status === 'ALREADY_MEMBER') {
+        showDialog({
+          title: 'Joined Nest',
+          message: `You are now connected to "${res.name}".`,
+          type: 'success',
+        });
+      } else {
+        setInviteCode('');
+        showDialog({
+          title: 'Request Sent',
+          message: `Waiting for approval to join "${res.name}". As soon as any member accepts, you will enter automatically.`,
+          type: 'info',
+        });
+      }
     } catch (err: any) {
       showDialog({
         title: 'Could Not Join Nest',
@@ -180,10 +194,61 @@ export const CircleSetupScreen: React.FC = () => {
             {joining ? (
               <ActivityIndicator color="#FFFFFF" size="small" />
             ) : (
-              <Text style={styles.primaryBtnText}>Join Nest</Text>
+              <Text style={styles.primaryBtnText}>Request to Join</Text>
             )}
           </TouchableOpacity>
         </View>
+
+        {/* Live Outgoing Join Requests Status */}
+        {myJoinRequests.length > 0 && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Your Join Requests</Text>
+            {myJoinRequests.map((req) => {
+              const isDeclined = req.status === 'DECLINED';
+              const isApproved = req.status === 'APPROVED';
+              return (
+                <View
+                  key={req.id}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    backgroundColor: isDeclined ? '#FEF2F2' : isApproved ? '#ECFDF5' : '#EFF6FF',
+                    borderRadius: 14,
+                    padding: 12,
+                    borderWidth: 1,
+                    borderColor: isDeclined ? '#FECACA' : isApproved ? '#A7F3D0' : '#BFDBFE',
+                  }}
+                >
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: '#17203A' }}>
+                      {req.circleName}
+                    </Text>
+                    <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' }}>
+                      {isDeclined
+                        ? `Declined by ${req.decidedByName || 'a member'}`
+                        : isApproved
+                        ? `Accepted by ${req.decidedByName || 'a member'} — entering...`
+                        : 'Waiting for any Nest member to accept...'}
+                    </Text>
+                  </View>
+                  <View
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: 10,
+                      backgroundColor: isDeclined ? '#DC2626' : isApproved ? '#059669' : '#2F5FD0',
+                    }}
+                  >
+                    <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 10.5, color: '#FFFFFF' }}>
+                      {req.status}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
