@@ -19,6 +19,12 @@
   <uses-permission android:name="android.permission.WAKE_LOCK"/>
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
+  <uses-feature android:name="android.hardware.telephony" android:required="false"/>
+  <uses-feature android:name="android.hardware.camera" android:required="false"/>
+  <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+  <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
+  <uses-feature android:name="android.hardware.location.network" android:required="false"/>
+  <supports-screens android:smallScreens="true" android:normalScreens="true" android:largeScreens="true" android:xlargeScreens="true" android:anyDensity="true"/>
   <queries>
     <intent>
       <action android:name="android.intent.action.VIEW"/>
@@ -63,7 +69,7 @@
       android:launchMode="singleTop"
       android:showWhenLocked="true"
       android:turnScreenOn="true"
-      android:screenOrientation="portrait"
+      android:screenOrientation="unspecified"
       android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
     <service
       android:name=".sos.SosAlarmService"
