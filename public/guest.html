@@ -109,13 +109,16 @@
           const lat = Number(d.latitude);
           const lng = Number(d.longitude);
           if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+            const popupEl = document.createElement("div");
+            popupEl.textContent = d.memberName || "Shared location";
             if (!map) {
               map = L.map("map").setView([lat, lng], 15);
               L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap" }).addTo(map);
-              marker = L.marker([lat, lng]).addTo(map).bindPopup(d.memberName || "Shared location").openPopup();
+              marker = L.marker([lat, lng]).addTo(map).bindPopup(popupEl).openPopup();
             } else {
               map.panTo([lat, lng], { animate: true });
               marker.setLatLng([lat, lng]);
+              marker.setPopupContent(popupEl);
             }
             setTimeout(() => map.invalidateSize(), 100);
           } else {

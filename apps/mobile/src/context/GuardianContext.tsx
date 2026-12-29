@@ -533,14 +533,24 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     });
   };
 
-  // Sync Home geofence center & radius into TravelTrackingService for accurate ETA alerts & indoor filter
+  // Sync all Saved Places / Geofences into TravelTrackingService for accurate place naming, ETA alerts & indoor filter
   useEffect(() => {
-    const home = geofences.find((g) => g.is_active !== false && g.name.toLowerCase().includes('home'));
-    const lat = home?.center?.latitude ?? home?.coordinates?.[0]?.latitude;
-    const lng = home?.center?.longitude ?? home?.coordinates?.[0]?.longitude;
-    const radius = home?.radius_meters ?? 90;
-    if (lat !== undefined && lng !== undefined) {
-      TravelTrackingService.getInstance().setHomeLocation(lat, lng, radius);
+    const places = geofences
+      .filter((g) => g.is_active !== false)
+      .map((g) => ({
+        id: g.geofence_id,
+        name: g.name,
+        lat: g.center?.latitude ?? g.coordinates?.[0]?.latitude ?? 0,
+        lng: g.center?.longitude ?? g.coordinates?.[0]?.longitude ?? 0,
+        radiusMeters: g.radius_meters ?? 120,
+      }))
+      .filter((p) => p.lat !== 0 || p.lng !== 0);
+
+    TravelTrackingService.getInstance().setSavedPlaces(places);
+
+    const home = places.find((p) => p.name.toLowerCase().includes('home'));
+    if (home) {
+      TravelTrackingService.getInstance().setHomeLocation(home.lat, home.lng, home.radiusMeters);
     }
   }, [geofences]);
 
@@ -1659,7 +1669,14 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           }
         }).catch(() => {});
         TravelTrackingService.getInstance()
-          .checkAndFinalizeStaleSessions(deviceId, circleId, userProfileRef.current.name)
+          .reloadFromStorage()
+          .then(() =>
+            TravelTrackingService.getInstance().checkAndFinalizeStaleSessions(
+              deviceId,
+              circleId,
+              userProfileRef.current.name
+            )
+          )
           .catch(() => {});
       }
     });
@@ -1846,6 +1863,22 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     await FirebaseService.signInWithGoogleIdToken(idToken);
   };
 
+  const clearAllLocalUserStorage = async () => {
+    try {
+      await TravelTrackingService.getInstance().clearLocalState();
+    } catch {}
+    try {
+      const allKeys = await AsyncStorage.getAllKeys();
+      const appKeys = allKeys.filter(
+        (k) => k.startsWith('@safefamily_') || k.startsWith('@ournest_')
+      );
+      if (appKeys.length > 0) {
+        await AsyncStorage.multiRemove(appKeys);
+      }
+    } catch {}
+    dismissedAlertIdsRef.current.clear();
+  };
+
   const signOut = async () => {
     await stopBackgroundLocationUpdates().catch(() => {});
     await clearBackgroundTrackingContext().catch(() => {});
@@ -1853,30 +1886,32 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     await FirebaseService.signOutUser();
     setCirclesResolved(false);
     setActiveCall(null);
-    await AsyncStorage.multiRemove([
-      '@safefamily_user_profile',
-      '@safefamily_active_circle_id',
-      '@safefamily_active_circle_name',
-      '@safefamily_active_invite_code',
-      '@safefamily_saved_geofences',
-      '@safefamily_saved_devices',
-    ]).catch(() => {});
+    setMembers([]);
+    setGeofences([]);
+    setAlerts([]);
+    setDevices([]);
+    setSafetyTimers([]);
+    setElderlyCheckIns([]);
+    setHazards([]);
+    await clearAllLocalUserStorage();
   };
 
   const deleteAccount = async () => {
+    await stopBackgroundLocationUpdates().catch(() => {});
+    await clearBackgroundTrackingContext().catch(() => {});
     const cids = userCircles.map((c) => c.id);
     if (circleId && !cids.includes(circleId)) cids.push(circleId);
     await FirebaseService.deleteCurrentAccount(cids);
-    await AsyncStorage.multiRemove([
-      '@safefamily_user_profile',
-      '@safefamily_active_circle_id',
-      '@safefamily_active_circle_name',
-      '@safefamily_active_invite_code',
-      '@safefamily_saved_geofences',
-      '@safefamily_saved_devices',
-      '@safefamily_dismissed_alerts',
-      ...(deviceId ? [`@safefamily_active_circle_id_${deviceId}`] : []),
-    ]).catch(() => {});
+    setCirclesResolved(false);
+    setActiveCall(null);
+    setMembers([]);
+    setGeofences([]);
+    setAlerts([]);
+    setDevices([]);
+    setSafetyTimers([]);
+    setElderlyCheckIns([]);
+    setHazards([]);
+    await clearAllLocalUserStorage();
   };
 
   // Member-to-Member WebRTC VoIP Audio Calling Actions

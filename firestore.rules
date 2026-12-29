@@ -73,6 +73,11 @@ rules_version = '2';
 //      - timestamp: number
 //      - updatedAt: timestamp
 //
+// 1f. Subcollection: server-managed AI rate-limit usage
+//    Path: /users/{userId}/aiUsage/{dayId}
+//    Access: Owner read-only; Admin SDK write-only (client writes denied)
+//    Purpose: Tracks per-user daily AI request counts for server-side quota enforcement
+//
 // 2. Collection: circles
 //    Path: /circles/{circleId}
 //    Fields:
@@ -1291,6 +1296,16 @@ service cloud.firestore {
         allow read: if isOwner(userId);
         allow write: if false;
       }
+
+      // =============================================================
+      // Subcollection 1f: Server-Managed AI Rate-Limit Usage
+      // Path: /users/{userId}/aiUsage/{dayId}
+      // =============================================================
+      match /aiUsage/{dayId} {
+        // Read: Only the authenticated account owner; writes are Admin SDK only
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
     }
 
     // ===============================================================
@@ -1409,6 +1424,7 @@ service cloud.firestore {
 
         // Create: Authenticated circle member triggering an emergency
         allow create: if isMemberOfCircle(circleId) &&
+          (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
           isValidEmergency(request.resource.data);
 
         // Update: Authenticated circle member updating emergency status
@@ -1430,6 +1446,7 @@ service cloud.firestore {
 
         // Create: Authenticated circle member with valid payload
         allow create: if isMemberOfCircle(circleId) &&
+          (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
           isValidAlert(request.resource.data);
 
         // Update: Authenticated circle member with valid payload & immutable fields
@@ -1454,6 +1471,7 @@ service cloud.firestore {
 
         // Create: Authenticated circle member logging timeline event
         allow create: if isMemberOfCircle(circleId) &&
+          (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
           isValidTimelineEvent(request.resource.data);
 
         // Update: Authenticated circle member with valid payload & immutable fields
@@ -1499,6 +1517,7 @@ service cloud.firestore {
 
         // Create: Authenticated circle member with valid payload
         allow create: if isMemberOfCircle(circleId) &&
+          (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
           isValidDrivingTrip(request.resource.data);
 
         // Update: Authenticated circle member with valid payload & immutable fields
@@ -1552,17 +1571,26 @@ service cloud.firestore {
         // Read: Verified circle members only
         allow read: if isMemberOfCircle(circleId);
 
-        // Create: Verified circle member with valid payload
+        // Create: Verified circle member with valid payload and matching owner userId (if supplied)
         allow create: if isMemberOfCircle(circleId) &&
+          (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
           isValidSafetyTimer(request.resource.data);
 
-        // Update: Verified circle member with valid payload & immutable fields
-        allow update: if isMemberOfCircle(circleId) &&
+        // Update: Timer owner or circle organizer with valid payload & immutable fields
+        allow update: if isMemberOfCircle(circleId) && (
+            !('userId' in resource.data) ||
+            resource.data.userId == request.auth.uid ||
+            isCircleOrganizer(circleId)
+          ) &&
           isValidSafetyTimer(request.resource.data) &&
           areImmutableFieldsUnchanged(['id', 'circleId', 'userId']);
 
-        // Delete: Verified circle member
-        allow delete: if isMemberOfCircle(circleId);
+        // Delete: Timer owner or circle organizer
+        allow delete: if isMemberOfCircle(circleId) && (
+          !('userId' in resource.data) ||
+          resource.data.userId == request.auth.uid ||
+          isCircleOrganizer(circleId)
+        );
       }
 
       // =============================================================

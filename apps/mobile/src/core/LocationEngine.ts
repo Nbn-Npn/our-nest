@@ -23,9 +23,10 @@ export function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: 
 }
 
 /**
- * Computes reliable speed in m/s.
+ * Computes reliable speed in m/s with GPS jitter rejection.
  * Android fused location fixes frequently report speed = 0 or -1; derive speed
- * from coordinate displacement whenever raw GPS speed is missing/near-zero.
+ * from coordinate displacement whenever raw GPS speed is missing/near-zero,
+ * while ignoring jumps smaller than the accuracy noise floor.
  */
 export function computeEffectiveSpeedMps(
   rawSpeed: number,
@@ -37,29 +38,87 @@ export function computeEffectiveSpeedMps(
   timeMs: number,
   accuracy: number = 15
 ): number {
-  const sanitizedRaw = Number.isFinite(rawSpeed) && rawSpeed > 0 ? rawSpeed : 0;
-  if (sanitizedRaw > 0.2) {
-    return Math.min(sanitizedRaw, 80);
-  }
-  if (
-    prevTimeMs > 0 &&
-    (prevLat !== 0 || prevLng !== 0) &&
-    Number.isFinite(accuracy) &&
-    accuracy <= 65
-  ) {
+  const safeAcc = Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 20;
+  if (safeAcc > 65) return 0;
+
+  let derived = 0;
+  if (prevTimeMs > 0 && (prevLat !== 0 || prevLng !== 0)) {
     const dtSec = (timeMs - prevTimeMs) / 1000;
-    if (dtSec >= 1 && dtSec <= 120) {
+    if (dtSec >= 1 && dtSec <= 180) {
       const dist = haversineMeters(prevLat, prevLng, lat, lng);
-      // Filter out jitter smaller than half the accuracy floor
-      if (dist >= Math.max(4, Math.min(12, accuracy * 0.35))) {
-        const derived = dist / dtSec;
-        if (derived > 0.2 && derived <= 65) {
-          return derived;
+      // Noise floor: ignore displacement smaller than accuracy jitter
+      const noiseFloor = Math.max(6, Math.min(25, safeAcc * 0.65));
+      if (dist >= noiseFloor) {
+        const d = dist / dtSec;
+        if (d <= 280) {
+          derived = d;
         }
       }
     }
   }
-  return 0;
+
+  const sanitizedRaw = Number.isFinite(rawSpeed) && rawSpeed > 0.25 && rawSpeed <= 280 ? rawSpeed : 0;
+
+  // Prefer hardware Doppler GPS speed when valid and consistent; fall back to derived speed
+  if (sanitizedRaw > 0) {
+    // Reject obvious indoor GPS Doppler spikes when displacement is near zero
+    if (prevTimeMs > 0 && timeMs - prevTimeMs >= 3000 && derived === 0 && sanitizedRaw > 2.5 && safeAcc > 18) {
+      return 0;
+    }
+    return sanitizedRaw;
+  }
+
+  return derived;
+}
+
+/**
+ * Unified, hysteresis-aware motion classifier shared by foreground LocationEngine
+ * and headless BackgroundLocationTask. Transitions cleanly both UP and DOWN.
+ */
+export function classifyMotionState(
+  smoothedSpeedMps: number,
+  previousState: MotionState,
+  lowSpeedDurationSec: number
+): MotionState {
+  if (!Number.isFinite(smoothedSpeedMps) || smoothedSpeedMps < 0) {
+    return MotionState.STATIONARY;
+  }
+
+  // Flying (> 55 m/s ≈ 123 mph)
+  if (smoothedSpeedMps >= 55) {
+    return MotionState.FLYING;
+  }
+
+  // Driving (>= 5.5 m/s ≈ 12.3 mph)
+  if (smoothedSpeedMps >= 5.5) {
+    return MotionState.DRIVING;
+  }
+
+  // Hysteresis: stay in DRIVING during brief traffic stops (< 20s) unless clearly stopped
+  if (previousState === MotionState.DRIVING) {
+    if (smoothedSpeedMps >= 2.2) return MotionState.DRIVING;
+    if (lowSpeedDurationSec < 20) return MotionState.DRIVING;
+  }
+
+  // Running (2.5 – 5.4 m/s ≈ 5.6 – 12.1 mph)
+  if (smoothedSpeedMps >= 2.5) {
+    return MotionState.RUNNING;
+  }
+
+  // Walking (0.75 – 2.49 m/s ≈ 1.7 – 5.5 mph)
+  if (smoothedSpeedMps >= 0.75) {
+    return MotionState.WALKING;
+  }
+
+  // Hysteresis: stay in WALKING briefly (< 10s) for crosswalks/pauses
+  if (
+    (previousState === MotionState.WALKING || previousState === MotionState.RUNNING) &&
+    lowSpeedDurationSec < 10
+  ) {
+    return MotionState.WALKING;
+  }
+
+  return MotionState.STATIONARY;
 }
 
 export class LocationEngine {
@@ -69,8 +128,8 @@ export class LocationEngine {
   private onLocationCallback: ((ping: DeviceLocationPing) => void) | null = null;
   private deviceId: string = 'device-default-uuid';
   private circleId: string = 'circle-default-uuid';
-  private lastLatitude: number = 37.7749;
-  private lastLongitude: number = -122.4194;
+  private lastLatitude: number = 0;
+  private lastLongitude: number = 0;
   private lastBatteryPct: number = 100;
   private prevFixLat: number = 0;
   private prevFixLng: number = 0;
@@ -78,6 +137,9 @@ export class LocationEngine {
   private lastProcessedTimeMs: number = 0;
   private lastProcessedLat: number = 0;
   private lastProcessedLng: number = 0;
+  private recentSpeedsMps: number[] = [];
+  private lowSpeedSinceMs: number | null = null;
+  private lastSamplingRestartMs: number = 0;
 
   private constructor() {}
 
@@ -93,12 +155,13 @@ export class LocationEngine {
     this.circleId = circleId;
     this.onLocationCallback = onLocation;
 
-    // Immediately fetch real device battery on startup
-    Battery.getBatteryLevelAsync().then((b) => {
-      if (b >= 0) {
-        this.lastBatteryPct = Math.max(1, Math.min(100, Math.round(b * 100)));
-      }
-    }).catch(() => {});
+    Battery.getBatteryLevelAsync()
+      .then((b) => {
+        if (b >= 0) {
+          this.lastBatteryPct = Math.max(1, Math.min(100, Math.round(b * 100)));
+        }
+      })
+      .catch(() => {});
 
     try {
       Battery.addBatteryLevelListener(({ batteryLevel }) => {
@@ -113,31 +176,29 @@ export class LocationEngine {
     return this.onLocationCallback !== null;
   }
 
-  /**
-   * 4.1 Adaptive Location Sampling Matrix
-   * Switches sampling protocol based on hardware motion state to achieve <3% battery / 24h
-   */
   public getSamplingConfigForState(state: MotionState): LocationSamplingConfig {
     switch (state) {
       case MotionState.DRIVING:
+      case MotionState.FLYING:
         return {
-          timeIntervalMs: 1500,
-          distanceIntervalMeters: 2,
+          timeIntervalMs: 2000,
+          distanceIntervalMeters: 5,
           accuracy: Location.Accuracy.BestForNavigation,
         };
 
       case MotionState.WALKING:
+      case MotionState.RUNNING:
         return {
-          timeIntervalMs: 5000,
-          distanceIntervalMeters: 8,
+          timeIntervalMs: 4000,
+          distanceIntervalMeters: 6,
           accuracy: Location.Accuracy.High,
         };
 
       case MotionState.STATIONARY:
       default:
         return {
-          timeIntervalMs: 10000,
-          distanceIntervalMeters: 5,
+          timeIntervalMs: 12000,
+          distanceIntervalMeters: 12,
           accuracy: Location.Accuracy.Balanced,
         };
     }
@@ -152,7 +213,11 @@ export class LocationEngine {
       return;
     }
     this.currentMotionState = newState;
-    await this.restartLocationSampling();
+    const now = Date.now();
+    if (now - this.lastSamplingRestartMs > 8000) {
+      this.lastSamplingRestartMs = now;
+      await this.restartLocationSampling();
+    }
   }
 
   public async startTracking() {
@@ -161,18 +226,18 @@ export class LocationEngine {
       throw new Error('Foreground location permission denied');
     }
 
-    // 1. Instant 0ms cached position fix (within 5 min)
+    // 1. Instant cached fix (within 3 min)
     try {
-      const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 300000 });
+      const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 180000 });
       if (lastKnown) {
         await this.handleLocationUpdate(lastKnown);
       }
     } catch {}
 
-    // 2. Start continuous foreground watcher IMMEDIATELY
+    // 2. Start continuous foreground watcher
     await this.restartLocationSampling();
 
-    // 3. Start true Android Foreground Service background location updates (if granted)
+    // 3. Start Android Foreground Service background updates (if granted)
     startBackgroundLocationUpdates().catch(() => {});
 
     // 4. Request background permission non-blockingly and start service once granted
@@ -192,7 +257,7 @@ export class LocationEngine {
       })
       .catch(() => {});
 
-    // 5. Timeout-guarded (6s) balanced live GPS fix in parallel for snappy lock
+    // 5. Timeout-guarded live fix
     this.fetchQuickFix(6000).catch(() => {});
   }
 
@@ -202,7 +267,7 @@ export class LocationEngine {
 
   private async fetchQuickFix(timeoutMs: number): Promise<Location.LocationObject | null> {
     return Promise.race([
-      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).then(async (fix) => {
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).then(async (fix) => {
         if (fix) await this.handleLocationUpdate(fix);
         return fix;
       }),
@@ -260,13 +325,28 @@ export class LocationEngine {
     const lat = loc.coords.latitude;
     const lng = loc.coords.longitude;
     const ts = loc.timestamp || Date.now();
-    const accuracy = loc.coords.accuracy || 10;
+    const accuracy = Number.isFinite(loc.coords.accuracy) && (loc.coords.accuracy || 0) > 0
+      ? Number(loc.coords.accuracy)
+      : 15;
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+      return null;
+    }
+
+    // Reject noisy cell/Wi-Fi fixes that cause indoor teleporting
+    if (accuracy > 65) {
+      return null;
+    }
 
     // Deduplicate identical fixes fired simultaneously by foreground watcher and background service
     if (this.lastProcessedTimeMs > 0) {
       const dtMs = Math.abs(ts - this.lastProcessedTimeMs);
       const distM = haversineMeters(this.lastProcessedLat, this.lastProcessedLng, lat, lng);
-      if (dtMs < 500 && distM < 2) {
+      if (dtMs < 1200 && distM < 2.5) {
+        return null;
+      }
+      // Reject impossible GPS teleport glitches (> 300 m/s)
+      if (dtMs > 0 && distM / (dtMs / 1000) > 300) {
         return null;
       }
     }
@@ -281,15 +361,12 @@ export class LocationEngine {
         batteryLevel = Math.max(1, Math.min(100, Math.round(b * 100)));
         this.lastBatteryPct = batteryLevel;
       }
-    } catch {
-      // Keep cached
-    }
+    } catch {}
 
     this.lastLatitude = lat;
     this.lastLongitude = lng;
 
-    // Derive speed from displacement whenever Android reports 0 / -1
-    const speed = computeEffectiveSpeedMps(
+    const rawSpeed = computeEffectiveSpeedMps(
       Number(loc.coords.speed),
       this.prevFixLat,
       this.prevFixLng,
@@ -305,10 +382,26 @@ export class LocationEngine {
     this.prevFixLng = lng;
     this.prevFixTimeMs = ts;
 
-    if (speed >= 3.3 && this.currentMotionState !== MotionState.DRIVING) {
-      this.currentMotionState = MotionState.DRIVING;
-    } else if (speed > 0.8 && speed < 3.3 && this.currentMotionState === MotionState.STATIONARY) {
-      this.currentMotionState = MotionState.WALKING;
+    // 3-sample median smoothing removes single-fix GPS speed spikes
+    this.recentSpeedsMps.push(rawSpeed);
+    if (this.recentSpeedsMps.length > 3) this.recentSpeedsMps.shift();
+    const sortedSpeeds = [...this.recentSpeedsMps].sort((a, b) => a - b);
+    const smoothedSpeed = sortedSpeeds[Math.floor(sortedSpeeds.length / 2)] ?? rawSpeed;
+
+    if (smoothedSpeed < 0.75) {
+      if (this.lowSpeedSinceMs === null) this.lowSpeedSinceMs = ts;
+    } else {
+      this.lowSpeedSinceMs = null;
+    }
+    const lowSpeedSec = this.lowSpeedSinceMs ? Math.max(0, (ts - this.lowSpeedSinceMs) / 1000) : 0;
+
+    const nextMotion = classifyMotionState(smoothedSpeed, this.currentMotionState, lowSpeedSec);
+    if (nextMotion !== this.currentMotionState) {
+      this.currentMotionState = nextMotion;
+      if (ts - this.lastSamplingRestartMs > 12000) {
+        this.lastSamplingRestartMs = ts;
+        this.restartLocationSampling().catch(() => {});
+      }
     }
 
     const h3Cell = this.computeH3Res10(lat, lng);
@@ -321,7 +414,7 @@ export class LocationEngine {
       longitude: lng,
       altitude_meters: loc.coords.altitude || 0,
       horizontal_accuracy_meters: accuracy,
-      speed_mps: speed,
+      speed_mps: smoothedSpeed,
       heading_degrees: heading,
       battery_percentage: batteryLevel,
       motion_state: this.currentMotionState,
@@ -334,14 +427,14 @@ export class LocationEngine {
     return ping;
   }
 
-  /**
-   * Deterministic H3 Res-10 calculation (~15m edge hex)
-   */
   public computeH3Res10(lat: number, lng: number): string {
     const latNorm = Math.floor((lat + 90.0) * 1e7);
     const lngNorm = Math.floor((lng + 180.0) * 1e7);
     const resBits = BigInt(10);
-    const combined = (resBits << BigInt(60)) | (BigInt(latNorm & 0x1ffffff) << BigInt(31)) | BigInt(lngNorm & 0x7fffffff);
+    const combined =
+      (resBits << BigInt(60)) |
+      (BigInt(latNorm & 0x1ffffff) << BigInt(31)) |
+      BigInt(lngNorm & 0x7fffffff);
     return '8a' + combined.toString(16).padStart(13, '0');
   }
 
@@ -349,8 +442,8 @@ export class LocationEngine {
     return {
       latitude: this.lastLatitude,
       longitude: this.lastLongitude,
-      battery: this.lastBatteryPct,
       motionState: this.currentMotionState,
+      battery: this.lastBatteryPct,
     };
   }
 
@@ -359,5 +452,7 @@ export class LocationEngine {
       this.locationSubscription.remove();
       this.locationSubscription = null;
     }
+    this.recentSpeedsMps = [];
+    this.lowSpeedSinceMs = null;
   }
 }

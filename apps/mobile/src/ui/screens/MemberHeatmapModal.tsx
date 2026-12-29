@@ -48,26 +48,27 @@ const MemberHeatmapModalInner: React.FC<Omit<MemberHeatmapModalProps, 'member'> 
   const { circleId, deviceId } = useGuardian();
   const [period, setPeriod] = useState<(typeof PERIOD_OPTIONS)[number]>('7 Days');
   const [timelineEvents, setTimelineEvents] = useState<CloudTimelineEvent[]>([]);
+  const [dbRouteDays, setDbRouteDays] = useState<Record<string, any[]>>({});
 
   useEffect(() => {
     const targetCid = member.circle_id || circleId;
     if (!targetCid || !member.user_id) return;
-    const unsub = FirebaseService.listenUserTimeline(targetCid, member.user_id, (events) => {
+    const unsubTimeline = FirebaseService.listenUserTimeline(targetCid, member.user_id, (events) => {
       setTimelineEvents(events || []);
     });
-    return () => unsub();
+    const unsubRouteDays = FirebaseService.listenUserRouteDays(targetCid, member.user_id, (daysMap) => {
+      setDbRouteDays(daysMap || {});
+    });
+    return () => {
+      unsubTimeline();
+      unsubRouteDays();
+    };
   }, [member.circle_id, member.user_id, circleId]);
 
   const hotspots: HeatSpot[] = useMemo(() => {
     const now = Date.now();
-    const maxAgeMs =
-      period === '24h'
-        ? 24 * 3600000
-        : period === '7 Days'
-        ? 7 * 24 * 3600000
-        : period === '15 Days'
-        ? 15 * 24 * 3600000
-        : 30 * 24 * 3600000;
+    const maxAgeDays = period === '24h' ? 1 : period === '7 Days' ? 7 : period === '15 Days' ? 15 : 30;
+    const maxAgeMs = maxAgeDays * 24 * 3600000;
 
     // Cluster real GPS points by ~100m grid cells (0.001 deg)
     const buckets = new Map<string, { latSum: number; lngSum: number; count: number; label: string }>();
@@ -87,10 +88,36 @@ const MemberHeatmapModalInner: React.FC<Omit<MemberHeatmapModalProps, 'member'> 
 
     const isSelf = member.user_id === deviceId;
     if (isSelf) {
-      TravelTrackingService.getInstance()
-        .getTodayBreadcrumbs()
+      const svc = TravelTrackingService.getInstance();
+      svc
+        .getAllBreadcrumbs(maxAgeDays)
         .filter((b) => now - b.timestamp <= maxAgeMs)
         .forEach((b) => addPoint(b.lat, b.lng, 'Recorded Spot'));
+      svc
+        .getAllActivityLogs(maxAgeDays)
+        .filter((l) => now - l.startTime <= maxAgeMs)
+        .forEach((l) => {
+          if (Array.isArray(l.points) && l.points.length > 0) {
+            const first = l.points[0];
+            const last = l.points[l.points.length - 1];
+            addPoint(first.lat, first.lng, l.fromLocation || 'Start');
+            addPoint(last.lat, last.lng, l.toLocation || 'Destination');
+          }
+        });
+    } else {
+      Object.values(dbRouteDays).forEach((dayLogs) => {
+        if (!Array.isArray(dayLogs)) return;
+        dayLogs.forEach((l: any) => {
+          const ts = Number(l?.startTime || 0);
+          if (ts > 0 && now - ts > maxAgeMs) return;
+          if (Array.isArray(l?.points)) {
+            l.points.forEach((p: any, idx: number) => {
+              const lbl = idx === 0 ? (l.fromLocation || 'Start') : idx === l.points.length - 1 ? (l.toLocation || 'Destination') : 'Visited Spot';
+              addPoint(Number(p.lat), Number(p.lng), lbl);
+            });
+          }
+        });
+      });
     }
 
     timelineEvents
@@ -115,7 +142,7 @@ const MemberHeatmapModalInner: React.FC<Omit<MemberHeatmapModalProps, 'member'> 
       visits: e.count,
       dwellText: e.count === 1 ? '1 ping recorded' : `${e.count} pings recorded`,
     }));
-  }, [member.user_id, member.last_location, member.location_name, deviceId, timelineEvents, period]);
+  }, [member.user_id, member.last_location, member.location_name, deviceId, timelineEvents, dbRouteDays, period]);
 
   const topHotspots = useMemo(() => {
     return [...hotspots].sort((a, b) => b.visits - a.visits).slice(0, 3);

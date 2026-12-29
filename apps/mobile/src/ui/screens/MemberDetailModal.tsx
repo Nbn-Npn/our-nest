@@ -277,8 +277,46 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   }, [isMe, selectedDayIndex, activityTick]);
 
   const liveTimelineDays = useMemo(() => {
-    return TravelTrackingService.getInstance().get15DaysTimeline(displayName, planDays);
-  }, [displayName, visible, planDays, activityTick]);
+    const baseDays = TravelTrackingService.getInstance().get15DaysTimeline(displayName, planDays);
+    if (isMe) return baseDays;
+    // For other Nest members, compute accurate per-day event counts strictly from their Firestore routeDays & trips
+    return baseDays.map((bundle, idx) => {
+      const cloudLogs = Array.isArray(dbRouteDays[bundle.dateKey]) ? dbRouteDays[bundle.dateKey] : [];
+      const { dayStart, dayEnd } = getLocalDayRange(idx);
+      const dayTrips = dbTrips.filter((t) => {
+        const ts = t.createdAt?.toMillis ? t.createdAt.toMillis() : new Date(t.createdAt || t.startTime || 0).getTime();
+        return ts >= dayStart && ts < dayEnd && !cloudLogs.some((c: any) => c.id === t.id);
+      });
+      const events = [
+        ...cloudLogs.map((l: any) => ({
+          id: l.id || `${bundle.dateKey}-${l.startTime}`,
+          type: (l.mode === 'driving' ? 'drove' : 'walked') as any,
+          title: `${displayName} ${l.mode === 'driving' ? 'drove' : 'walked'} to ${l.toLocation || 'Destination'}`,
+          subtitle: `${l.fromLocation || 'Start'} → ${l.toLocation || 'Destination'}`,
+          time: l.timeStr || '',
+          timestamp: Number(l.startTime || dayStart),
+          dateKey: bundle.dateKey,
+          color: l.mode === 'driving' ? '#2F5FD0' : '#10B981',
+        })),
+        ...dayTrips.map((t: any) => ({
+          id: t.id || `trip-${t.startTime}`,
+          type: 'drove' as any,
+          title: t.title || `${displayName} drove`,
+          subtitle: `${t.durationMin || 0} min`,
+          time: t.startTime || '',
+          timestamp: t.createdAt?.toMillis ? t.createdAt.toMillis() : dayStart,
+          dateKey: bundle.dateKey,
+          color: '#2F5FD0',
+        })),
+      ];
+      return {
+        ...bundle,
+        totalTrips: cloudLogs.filter((l: any) => l.mode === 'driving').length + dayTrips.length,
+        totalWalks: cloudLogs.filter((l: any) => l.mode === 'walking' || l.mode === 'running').length,
+        events,
+      };
+    });
+  }, [displayName, visible, planDays, activityTick, isMe, dbRouteDays, dbTrips]);
   const selectedDayBundle = liveTimelineDays[selectedDayIndex] || liveTimelineDays[0];
 
   const getModeColor = (m: ActivityMode) =>
@@ -293,15 +331,21 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
       : avatarBg;
 
   const dayActivityLogs = useMemo(() => {
-    const localLogs = TravelTrackingService.getInstance().getDayActivityLogs(displayName, selectedDayIndex, member.name);
-    if (localLogs.length > 0) return localLogs;
     const { dateKey } = getLocalDayRange(selectedDayIndex);
-    const cloudLogs = dbRouteDays[dateKey];
-    if (Array.isArray(cloudLogs) && cloudLogs.length > 0) {
-      return cloudLogs as ActivityLogRecord[];
+    const cloudLogs = Array.isArray(dbRouteDays[dateKey]) ? (dbRouteDays[dateKey] as ActivityLogRecord[]) : [];
+    if (!isMe) {
+      return [...cloudLogs].sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
     }
-    return localLogs;
-  }, [displayName, selectedDayIndex, member.name, activityTick, dbRouteDays]);
+    const localLogs = TravelTrackingService.getInstance().getDayActivityLogs(displayName, selectedDayIndex, member.name);
+    const byId = new Map<string, ActivityLogRecord>();
+    cloudLogs.forEach((l) => {
+      if (l?.id) byId.set(l.id, l);
+    });
+    localLogs.forEach((l) => {
+      if (l?.id) byId.set(l.id, l);
+    });
+    return Array.from(byId.values()).sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
+  }, [isMe, displayName, selectedDayIndex, member.name, activityTick, dbRouteDays]);
 
   const eventSegments: MemberEventSegment[] = useMemo(() => {
     const localSegments: MemberEventSegment[] = dayActivityLogs.map((log) => ({

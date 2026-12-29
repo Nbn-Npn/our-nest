@@ -58,11 +58,20 @@ export const MiniRouteMapPreview: React.FC<MiniRouteMapPreviewProps> = React.mem
   const activeCoords = roadPoints && roadPoints.length >= 2 ? roadPoints : points;
 
   const { zoom, centerX, centerY, tileList, svgPath, startPt, endPt } = useMemo(() => {
-    const fallback = [
-      { lat: 28.1882, lng: 84.0621 },
-      { lat: 28.1865, lng: 84.064 },
-    ];
-    const coords = activeCoords && activeCoords.length >= 2 ? activeCoords : fallback;
+    const coords = (activeCoords || []).filter(
+      (c) => c && Number.isFinite(c.lat) && Number.isFinite(c.lng) && (c.lat !== 0 || c.lng !== 0)
+    );
+    if (coords.length < 2) {
+      return {
+        zoom: 15,
+        centerX: 0,
+        centerY: 0,
+        tileList: [] as { key: string; url: string; left: number; top: number }[],
+        svgPath: '',
+        startPt: null as { x: number; y: number } | null,
+        endPt: null as { x: number; y: number } | null,
+      };
+    }
 
     let minLat = coords[0].lat;
     let maxLat = coords[0].lat;
@@ -185,23 +194,27 @@ export const MiniRouteMapPreview: React.FC<MiniRouteMapPreviewProps> = React.mem
 
       {/* Route Polyline + Start / End Dots */}
       <Svg width={width} height={height} style={StyleSheet.absoluteFillObject} pointerEvents="none">
-        <Path
-          d={svgPath}
-          stroke="#FFFFFF"
-          strokeWidth={7}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          fill="none"
-          opacity={0.9}
-        />
-        <Path
-          d={svgPath}
-          stroke={color}
-          strokeWidth={4}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          fill="none"
-        />
+        {svgPath.length > 0 && (
+          <>
+            <Path
+              d={svgPath}
+              stroke="#FFFFFF"
+              strokeWidth={7}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+              opacity={0.9}
+            />
+            <Path
+              d={svgPath}
+              stroke={color}
+              strokeWidth={4}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            />
+          </>
+        )}
         {startPt && (
           <Circle cx={startPt.x} cy={startPt.y} r={5.5} fill="#10B981" stroke="#FFFFFF" strokeWidth={2} />
         )}

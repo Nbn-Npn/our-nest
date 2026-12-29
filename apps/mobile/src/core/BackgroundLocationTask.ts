@@ -4,7 +4,7 @@ import * as Location from 'expo-location';
 import * as Battery from 'expo-battery';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DeviceLocationPing, MotionState } from '../types';
-import { LocationEngine, computeEffectiveSpeedMps } from './LocationEngine';
+import { LocationEngine, computeEffectiveSpeedMps, classifyMotionState } from './LocationEngine';
 import { TravelTrackingService } from './TravelTrackingService';
 import { FirebaseService } from './firebase';
 
@@ -87,12 +87,16 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) =>
   let prevTimeMs = lastCrumb?.timestamp ?? 0;
 
   let newestPing: DeviceLocationPing | null = null;
+  let prevMotion: MotionState = MotionState.STATIONARY;
+  let lowSpeedSinceMs: number | null = null;
   for (const loc of sorted) {
     const lat = loc.coords.latitude;
     const lng = loc.coords.longitude;
     const ts = loc.timestamp || Date.now();
-    const accuracy = loc.coords.accuracy ?? 15;
-    if (!Number.isFinite(accuracy) || accuracy > 65) {
+    const accuracy = Number.isFinite(loc.coords.accuracy) && (loc.coords.accuracy || 0) > 0
+      ? Number(loc.coords.accuracy)
+      : 15;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0) || accuracy > 65) {
       continue;
     }
     const rawSpeed = Number(loc.coords.speed);
@@ -107,14 +111,14 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) =>
       accuracy
     );
     const heading = Math.max(0, Number(loc.coords.heading) || 0);
-    const motionState =
-      speedMps > 65
-        ? MotionState.FLYING
-        : speedMps >= 4.8
-        ? MotionState.DRIVING
-        : speedMps >= 0.6
-        ? MotionState.WALKING
-        : MotionState.STATIONARY;
+    if (speedMps < 0.75) {
+      if (lowSpeedSinceMs === null) lowSpeedSinceMs = ts;
+    } else {
+      lowSpeedSinceMs = null;
+    }
+    const lowSpeedSec = lowSpeedSinceMs ? Math.max(0, (ts - lowSpeedSinceMs) / 1000) : 0;
+    const motionState = classifyMotionState(speedMps, prevMotion, lowSpeedSec);
+    prevMotion = motionState;
 
     const ping: DeviceLocationPing = {
       device_id: ctx.userId,
@@ -204,10 +208,10 @@ export async function startBackgroundLocationUpdates(): Promise<boolean> {
 
     await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
       accuracy: Location.Accuracy.High,
-      timeInterval: 8000,
-      distanceInterval: 10,
-      deferredUpdatesInterval: 10000,
-      deferredUpdatesDistance: 15,
+      timeInterval: 6000,
+      distanceInterval: 8,
+      deferredUpdatesInterval: 8000,
+      deferredUpdatesDistance: 12,
       pausesUpdatesAutomatically: false,
       showsBackgroundLocationIndicator: true,
       foregroundService: {

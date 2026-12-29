@@ -17,7 +17,6 @@ import { LEAFLET_CSS, LEAFLET_JS } from '../components/leafletBundle';
 import { TravelTrackingService } from '../../core/TravelTrackingService';
 import { useGuardian } from '../../context/GuardianContext';
 import { RoadRoutingService, RoadCoord } from '../../core/RoadRoutingService';
-import precomputedRoadsData from '../../data/precomputedRoads.json';
 
 interface DrivingRouteMapModalProps {
   visible: boolean;
@@ -28,24 +27,13 @@ interface DrivingRouteMapModalProps {
 
 interface IncidentPin {
   id: string;
-  type: 'rapid_accel' | 'hard_braking' | 'phone_usage' | 'high_speed';
+  type: 'rapid_accel' | 'hard_braking' | 'phone_usage' | 'high_speed' | 'accident';
   label: string;
   time: string;
   lat: number;
   lng: number;
   color: string;
 }
-
-const FALLBACK_ROUTE_POINTS = [
-  { lat: 28.1852, lng: 84.0315, time: '5:50 PM', speed: '14 mph' },
-  { lat: 28.1820, lng: 84.0360, time: '5:52 PM', speed: '20 mph' },
-  { lat: 28.1785, lng: 84.0415, time: '5:54 PM', speed: '22 mph' },
-  { lat: 28.1740, lng: 84.0495, time: '5:56 PM', speed: '18 mph' },
-  { lat: 28.1712, lng: 84.0545, time: '5:57 PM', speed: '22 mph', incident: 'rapid_accel' },
-  { lat: 28.1670, lng: 84.0620, time: '5:59 PM', speed: '15 mph' },
-  { lat: 28.1630, lng: 84.0690, time: '6:00 PM', speed: '11 mph' },
-  { lat: 28.1605, lng: 84.0745, time: '6:02 PM', speed: '0 mph' },
-];
 
 export const DrivingRouteMapModal: React.FC<DrivingRouteMapModalProps> = (props) => {
   if (!props.visible) return null;
@@ -58,12 +46,17 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
   tripData,
   onClose,
 }) => {
-  const { userProfile } = useGuardian();
-  const isMe = !member || member.user_id === 'user-me' || member.user_id === userProfile.phone || member.name === 'YOU' || member.name === userProfile.name;
+  const { deviceId, userProfile } = useGuardian();
+  const isMe =
+    !member ||
+    member.user_id === deviceId ||
+    member.user_id === 'user-me' ||
+    member.name === 'YOU' ||
+    (Boolean(userProfile.name) && member.name === userProfile.name);
   const effectiveTrip = tripData || (isMe ? TravelTrackingService.getInstance().getLatestTrip() : null);
-  const displayName = isMe ? (userProfile.name || 'Sarah') : member?.name || 'Member';
+  const displayName = isMe ? (userProfile.name || 'YOU') : member?.name || 'Member';
   const avatarUrl = isMe ? (userProfile.avatar_url || member?.avatar_url) : member?.avatar_url;
-  const initial = isMe ? (userProfile.initial || userProfile.name?.charAt(0).toUpperCase() || 'S') : member?.avatar_initial || displayName.charAt(0).toUpperCase();
+  const initial = isMe ? (userProfile.initial || userProfile.name?.charAt(0).toUpperCase() || 'M') : member?.avatar_initial || displayName.charAt(0).toUpperCase();
   const avatarColor = member?.color || (isMe ? userProfile.avatarColor : '#F97316') || '#F97316';
 
   const { width: winW } = useWindowDimensions();
@@ -114,30 +107,25 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
     setPlaybackSpeed((prev) => (prev === 1 ? 2 : prev === 2 ? 4 : 1));
   };
 
-  // Check if real GPS recorded route points are available in effectiveTrip
+  // Strictly real GPS recorded route points (zero fake fallback routes)
   const routePoints = useMemo(() => {
-    if (effectiveTrip?.routePoints && Array.isArray(effectiveTrip.routePoints) && effectiveTrip.routePoints.length >= 2) {
-      return effectiveTrip.routePoints.map((p: any) => ({
-        lat: p.lat,
-        lng: p.lng,
-        time: p.time || 'Drive',
-        speed: `${p.speedMph ?? 15} mph`,
-        incident: p.incident,
-        incidentLabel: p.incidentLabel,
-      }));
+    const rawPts = effectiveTrip?.routePoints || effectiveTrip?.points;
+    if (Array.isArray(rawPts) && rawPts.length >= 2) {
+      return rawPts
+        .filter((p: any) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && (p.lat !== 0 || p.lng !== 0))
+        .map((p: any) => ({
+          lat: p.lat,
+          lng: p.lng,
+          time: p.time || '--',
+          speed: typeof p.speed === 'string' ? p.speed : `${p.speedMph ?? 0} mph`,
+          incident: p.incident,
+          incidentLabel: p.incidentLabel,
+        }));
     }
-    return FALLBACK_ROUTE_POINTS;
-  }, [effectiveTrip?.routePoints]);
+    return [];
+  }, [effectiveTrip?.routePoints, effectiveTrip?.points]);
 
   const initialRoad: RoadCoord[] = useMemo(() => {
-    if (routePoints.length < 2) return routePoints.map((p: any) => ({ lat: p.lat, lng: p.lng }));
-    if (precomputedRoadsData.drivingRoad && precomputedRoadsData.drivingRoad.length > 0) {
-      const first = routePoints[0];
-      const last = routePoints[routePoints.length - 1];
-      if (Math.abs(first.lat - 28.1852) < 0.005 && Math.abs(last.lat - 28.1712) < 0.005) {
-        return (precomputedRoadsData.drivingRoad as [number, number][]).map(([lat, lng]) => ({ lat, lng }));
-      }
-    }
     return routePoints.map((p: any) => ({ lat: p.lat, lng: p.lng }));
   }, [routePoints]);
 
@@ -165,6 +153,27 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
 
   const incidents: IncidentPin[] = useMemo(() => {
     const list: IncidentPin[] = [];
+    if (Array.isArray(effectiveTrip?.incidents)) {
+      effectiveTrip.incidents.forEach((inc: any, idx: number) => {
+        if (!inc || !Number.isFinite(inc.lat) || !Number.isFinite(inc.lng)) return;
+        list.push({
+          id: inc.id || `inc-trip-${idx}`,
+          type: inc.type || 'hard_braking',
+          label: inc.label || 'Driving Event',
+          time: inc.time || '--',
+          lat: inc.lat,
+          lng: inc.lng,
+          color:
+            inc.type === 'rapid_accel'
+              ? '#0D9488'
+              : inc.type === 'hard_braking' || inc.type === 'accident'
+              ? '#EF4444'
+              : inc.type === 'phone_usage'
+              ? '#7C3AED'
+              : '#F59E0B',
+        });
+      });
+    }
     routePoints.forEach((pt: any, idx: number) => {
       if (pt.incident) {
         list.push({
@@ -178,19 +187,8 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
         });
       }
     });
-    if (list.length === 0 && routePoints === FALLBACK_ROUTE_POINTS) {
-      list.push({
-        id: 'inc-default',
-        type: 'rapid_accel',
-        label: 'Rapid Accel',
-        time: '5:57 PM',
-        lat: 28.1712,
-        lng: 84.0545,
-        color: '#0D9488',
-      });
-    }
     return list;
-  }, [routePoints]);
+  }, [routePoints, effectiveTrip?.incidents]);
 
   // Compute interpolated scrubber position along real road path
   const activePath = roadCoords.length > 0 ? roadCoords : routePoints.map((p: any) => ({ lat: p.lat, lng: p.lng }));

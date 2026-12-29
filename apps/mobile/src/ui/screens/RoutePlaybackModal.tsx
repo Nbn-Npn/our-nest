@@ -15,11 +15,10 @@ import { WebView } from 'react-native-webview';
 import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { CircleMember } from '../../types';
-import { getMemberTravelHistory, TravelRoute, TravelPoint } from '../../data/travelHistory';
+import { TravelPoint } from '../../data/travelHistory';
 import { LEAFLET_CSS, LEAFLET_JS } from '../components/leafletBundle';
 import { useGuardian } from '../../context/GuardianContext';
 import { RoadRoutingService, RoadCoord } from '../../core/RoadRoutingService';
-import precomputedRoadsData from '../../data/precomputedRoads.json';
 
 function convertUriToBase64(uri: string): Promise<string> {
   return new Promise((resolve) => {
@@ -69,9 +68,13 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
   routeMode = 'driving',
   onClose,
 }) => {
-  const { userProfile } = useGuardian();
+  const { deviceId, userProfile } = useGuardian();
 
-  const isMe = member.user_id === 'user-me' || member.user_id === userProfile.phone || member.name === 'YOU' || member.name === userProfile.name;
+  const isMe =
+    member.user_id === deviceId ||
+    member.user_id === 'user-me' ||
+    member.name === 'YOU' ||
+    (Boolean(userProfile.name) && member.name === userProfile.name);
   const realName = isMe ? (userProfile.name || 'Member') : member.name;
   const avatarUrl = isMe ? (userProfile.avatar_url || member.avatar_url) : member.avatar_url;
   const avatarColor = isMe ? (userProfile.avatarColor || member.color || '#7A4CC2') : (member.color || '#2F5FD0');
@@ -102,34 +105,15 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
     };
   }, [avatarUrl]);
 
-  const hasCustomPoints = Array.isArray(customPoints);
-  const route: TravelRoute | null = hasCustomPoints
-    ? null
-    : getMemberTravelHistory(member.user_id, realName, avatarColor, timeRange);
-
-  const points = hasCustomPoints
-    ? (customPoints!.length >= 2 ? customPoints! : [])
-    : (route?.points || []);
+  const points: TravelPoint[] = useMemo(() => {
+    if (!Array.isArray(customPoints)) return [];
+    return customPoints.filter(
+      (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && (p.lat !== 0 || p.lng !== 0)
+    );
+  }, [customPoints]);
   const totalPoints = points.length;
 
   const initialRoad: RoadCoord[] = useMemo(() => {
-    if (points.length < 2) return points.map((p) => ({ lat: p.lat, lng: p.lng }));
-    const first = points[0];
-    const last = points[points.length - 1];
-
-    if (
-      Math.abs(first.lat - 28.1882) < 0.005 &&
-      Math.abs(first.lng - 84.0621) < 0.005 &&
-      points.some((p) => Math.abs(p.lat - 28.1865) < 0.003 && Math.abs(p.lng - 84.064) < 0.003)
-    ) {
-      return (precomputedRoadsData.sarahRoad as [number, number][]).map(([lat, lng]) => ({ lat, lng }));
-    }
-    if (Math.abs(first.lat - 28.1882) < 0.005 && Math.abs(last.lat - 28.1924) < 0.005) {
-      return (precomputedRoadsData.mayaRoad as [number, number][]).map(([lat, lng]) => ({ lat, lng }));
-    }
-    if (Math.abs(first.lat - 28.208) < 0.005 && Math.abs(last.lat - 28.1812) < 0.005) {
-      return (precomputedRoadsData.samRoad as [number, number][]).map(([lat, lng]) => ({ lat, lng }));
-    }
     return points.map((p) => ({ lat: p.lat, lng: p.lng }));
   }, [points]);
 
@@ -514,9 +498,9 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
           <View style={styles.headerTitleCol}>
             <Text style={styles.headerTitle}>{realName}'s Route</Text>
             <Text style={styles.headerSubtitle}>
-              {route
-                ? `${timeRange} · ${route.distanceKm} · ${route.duration}`
-                : `${timeRange} · ${points.length} GPS points`}
+              {points.length >= 2
+                ? `${timeRange} · ${points.length} GPS points`
+                : `${timeRange} · No route recorded`}
             </Text>
           </View>
 

@@ -27,6 +27,7 @@ service firebase.storage {
       allow write: if isCircleMember(circleId)
                    && request.resource.size < 10 * 1024 * 1024
                    && request.resource.contentType.matches('image/.*');
+      allow delete: if isCircleMember(circleId);
     }
 
     // Circle chat voice notes
@@ -35,6 +36,7 @@ service firebase.storage {
       allow write: if isCircleMember(circleId)
                    && request.resource.size < 10 * 1024 * 1024
                    && request.resource.contentType.matches('audio/.*');
+      allow delete: if isCircleMember(circleId);
     }
 
     // Circle documents vault (images & PDFs)

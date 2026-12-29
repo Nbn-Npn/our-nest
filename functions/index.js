@@ -345,13 +345,16 @@ exports.onLocationUpdated = onDocumentWritten(
     const memberName = String(after.name || 'A member');
     const nowMs = Date.now();
 
-    // 1. Live Guest Pass Fan-Out
-    const circlePassesSnap = await db
-      .collection(`circles/${circleId}/guestPasses`)
-      .where('createdById', '==', memberId)
-      .where('isRevoked', '==', false)
-      .get()
-      .catch(() => null);
+    // 1. Live Guest Pass Fan-Out (never leak coordinates to public Guest Passes while Ghost Mode is active)
+    const isGhost = after.isGhost === true;
+    const circlePassesSnap = isGhost
+      ? null
+      : await db
+          .collection(`circles/${circleId}/guestPasses`)
+          .where('createdById', '==', memberId)
+          .where('isRevoked', '==', false)
+          .get()
+          .catch(() => null);
 
     if (circlePassesSnap && !circlePassesSnap.empty) {
       const updates = [];
@@ -827,6 +830,8 @@ exports.leaveCircle = onCall(async (request) => {
 
   const batch = db.batch();
   batch.delete(db.doc(`circles/${circleId}/members/${uid}`));
+  batch.delete(db.doc(`circles/${circleId}/locations/${uid}`));
+  batch.delete(db.doc(`circles/${circleId}/memberStates/${uid}`));
   batch.delete(db.doc(`users/${uid}/circles/${circleId}`));
   batch.update(db.doc(`circles/${circleId}`), {
     memberIds: admin.firestore.FieldValue.arrayRemove(uid),
@@ -834,6 +839,29 @@ exports.leaveCircle = onCall(async (request) => {
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
   await batch.commit().catch(() => {});
+
+  // Revoke and remove any active Guest Passes created by the departing member
+  try {
+    const passesSnap = await db
+      .collection(`circles/${circleId}/guestPasses`)
+      .where('createdById', '==', uid)
+      .get();
+    if (!passesSnap.empty) {
+      const passBatch = db.batch();
+      passesSnap.forEach((docSnap) => {
+        const token = String(docSnap.data()?.token || '').trim().toUpperCase();
+        passBatch.update(docSnap.ref, {
+          isRevoked: true,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        if (token) {
+          passBatch.delete(db.doc(`guestPasses/${token}`));
+        }
+      });
+      await passBatch.commit().catch(() => {});
+    }
+  } catch {}
+
   return { ok: true };
 });
 
@@ -865,6 +893,8 @@ exports.deleteCircle = onCall(async (request) => {
     // Non-organizer simply leaves cleanly instead of deleting entire family nest
     const batch = db.batch();
     batch.delete(db.doc(`circles/${circleId}/members/${uid}`));
+    batch.delete(db.doc(`circles/${circleId}/locations/${uid}`));
+    batch.delete(db.doc(`circles/${circleId}/memberStates/${uid}`));
     batch.delete(db.doc(`users/${uid}/circles/${circleId}`));
     batch.update(circleRef, {
       memberIds: admin.firestore.FieldValue.arrayRemove(uid),
@@ -881,7 +911,11 @@ exports.deleteCircle = onCall(async (request) => {
   if (data.inviteCode) {
     await db.doc(`inviteCodes/${String(data.inviteCode).toUpperCase()}`).delete().catch(() => {});
   }
+  await deleteByQuery(db.collection('guestPasses').where('circleId', '==', circleId)).catch(() => {});
   await db.recursiveDelete(circleRef);
+  try {
+    await admin.storage().bucket().deleteFiles({ prefix: `circles/${circleId}/` });
+  } catch {}
   return { ok: true, action: 'deleted' };
 });
 
@@ -1052,12 +1086,57 @@ exports.aiFamilyAssistant = onCall(async (request) => {
 
   const message = String(request.data?.message || '').trim();
   const audioBase64 = request.data?.audioBase64 ? String(request.data.audioBase64) : '';
-  const audioMimeType = String(request.data?.audioMimeType || 'audio/mp4');
+  const rawMime = String(request.data?.audioMimeType || 'audio/mp4').toLowerCase().trim();
+  const ALLOWED_AUDIO_MIMES = new Set([
+    'audio/mp4',
+    'audio/m4a',
+    'audio/mpeg',
+    'audio/wav',
+    'audio/webm',
+    'audio/ogg',
+    'audio/aac',
+  ]);
+  const audioMimeType = ALLOWED_AUDIO_MIMES.has(rawMime) ? rawMime : 'audio/mp4';
   const history = Array.isArray(request.data?.history) ? request.data.history.slice(-10) : [];
   const context = request.data?.context || {};
 
   if (!message && !audioBase64) {
     throw new HttpsError('invalid-argument', 'Provide a text message or voice command audio.');
+  }
+  if (message.length > 2000) {
+    throw new HttpsError('invalid-argument', 'Message exceeds maximum allowed length (2000 characters).');
+  }
+  if (audioBase64.length > 2_500_000) {
+    throw new HttpsError('invalid-argument', 'Voice command audio exceeds maximum allowed size (~1.8 MB).');
+  }
+
+  // Enforce per-user daily AI usage quota (25 free / 500 pro)
+  const uid = request.auth.uid;
+  const dayKey = new Date().toISOString().slice(0, 10);
+  const entSnap = await db.doc(`users/${uid}/entitlements/subscription`).get().catch(() => null);
+  const ent = entSnap?.exists ? entSnap.data() || {} : {};
+  const plan = String(ent.plan || 'free').toLowerCase();
+  const isPro = ent.active !== false && (plan === 'pro' || plan === 'family_plus' || plan === 'premium');
+  const dailyLimit = isPro ? 500 : 25;
+  const usageRef = db.doc(`users/${uid}/aiUsage/${dayKey}`);
+  const allowed = await db.runTransaction(async (tx) => {
+    const usageSnap = await tx.get(usageRef);
+    const count = usageSnap.exists ? Number(usageSnap.data()?.count || 0) : 0;
+    if (count >= dailyLimit) return false;
+    tx.set(
+      usageRef,
+      {
+        count: count + 1,
+        dayKey,
+        limit: dailyLimit,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return true;
+  });
+  if (!allowed) {
+    throw new HttpsError('resource-exhausted', `Daily AI assistant limit (${dailyLimit}) reached. Try again tomorrow.`);
   }
 
   const systemPrompt = [
@@ -1159,6 +1238,28 @@ exports.deleteUserAccountData = onCall(async (request) => {
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
       await batch.commit().catch(() => {});
+
+      // Clean up user-owned routeDays, trips, and guestPasses in this circle
+      await Promise.all([
+        deleteByQuery(db.collection(`circles/${cid}/routeDays`).where('userId', '==', uid)).catch(() => {}),
+        deleteByQuery(db.collection(`circles/${cid}/trips`).where('userId', '==', uid)).catch(() => {}),
+        (async () => {
+          const passesSnap = await db
+            .collection(`circles/${cid}/guestPasses`)
+            .where('createdById', '==', uid)
+            .get()
+            .catch(() => null);
+          if (passesSnap && !passesSnap.empty) {
+            const pBatch = db.batch();
+            passesSnap.forEach((pDoc) => {
+              const token = String(pDoc.data()?.token || '').trim().toUpperCase();
+              pBatch.delete(pDoc.ref);
+              if (token) pBatch.delete(db.doc(`guestPasses/${token}`));
+            });
+            await pBatch.commit().catch(() => {});
+          }
+        })(),
+      ]);
     })
   );
 
@@ -1195,6 +1296,15 @@ exports.getSubscriptionEntitlements = onCall(async (request) => {
 });
 
 // Cached server-side Open-Meteo weather proxy (10-min cache per rounded coordinate cell)
+const MAX_CACHE_ENTRIES = 500;
+function setBoundedCache(map, key, value) {
+  if (map.size >= MAX_CACHE_ENTRIES && !map.has(key)) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) map.delete(oldestKey);
+  }
+  map.set(key, value);
+}
+
 const weatherCache = new Map();
 exports.getWeatherAndAlerts = onCall(async (request) => {
   if (!request.auth) {
@@ -1202,8 +1312,8 @@ exports.getWeatherAndAlerts = onCall(async (request) => {
   }
   const lat = Number(request.data?.latitude);
   const lng = Number(request.data?.longitude);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-    throw new HttpsError('invalid-argument', 'Valid latitude and longitude required.');
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    throw new HttpsError('invalid-argument', 'Valid latitude (-90..90) and longitude (-180..180) required.');
   }
   const key = `${lat.toFixed(2)},${lng.toFixed(2)}`;
   const cached = weatherCache.get(key);
@@ -1229,7 +1339,7 @@ exports.getWeatherAndAlerts = onCall(async (request) => {
     isSevere,
     fetchedAt: Date.now(),
   };
-  weatherCache.set(key, { data: payload, expiresAt: Date.now() + 10 * 60 * 1000 });
+  setBoundedCache(weatherCache, key, { data: payload, expiresAt: Date.now() + 10 * 60 * 1000 });
   return payload;
 });
 
@@ -1245,6 +1355,13 @@ exports.getRoadRoute = onCall(async (request) => {
     throw new HttpsError('invalid-argument', 'At least 2 coordinates are required.');
   }
   const trimmed = coords.slice(0, 25);
+  for (const c of trimmed) {
+    const clat = Number(c?.lat);
+    const clng = Number(c?.lng);
+    if (!Number.isFinite(clat) || !Number.isFinite(clng) || clat < -90 || clat > 90 || clng < -180 || clng > 180) {
+      throw new HttpsError('invalid-argument', 'All coordinates must have valid lat (-90..90) and lng (-180..180).');
+    }
+  }
   const coordStr = trimmed.map((c) => `${Number(c.lng).toFixed(5)},${Number(c.lat).toFixed(5)}`).join(';');
   const cacheKey = `${profile}:${coordStr}`;
   const cached = routeCache.get(cacheKey);
@@ -1260,7 +1377,7 @@ exports.getRoadRoute = onCall(async (request) => {
   const json = await res.json();
   const points = (json?.routes?.[0]?.geometry?.coordinates || []).map(([lng, lat]) => ({ lat, lng }));
   const payload = { points, distanceMeters: json?.routes?.[0]?.distance || 0, durationSec: json?.routes?.[0]?.duration || 0 };
-  routeCache.set(cacheKey, { data: payload, expiresAt: Date.now() + 30 * 60 * 1000 });
+  setBoundedCache(routeCache, cacheKey, { data: payload, expiresAt: Date.now() + 30 * 60 * 1000 });
   return payload;
 });
 

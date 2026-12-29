@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -14,6 +14,7 @@ import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { CircleMember } from '../../types';
 import { TravelTrackingService, DayTimelineBundle, getLocalDayRange } from '../../core/TravelTrackingService';
+import { FirebaseService } from '../../core/firebase';
 import { RoutePlaybackModal } from './RoutePlaybackModal';
 import { MiniRouteMapPreview } from '../components/MiniRouteMapPreview';
 import { TravelPoint } from '../../data/travelHistory';
@@ -37,7 +38,7 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
   onClose,
 }) => {
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
-  const { deviceId, userProfile } = useGuardian();
+  const { deviceId, circleId, userProfile } = useGuardian();
   const isMe =
     !member ||
     member.user_id === deviceId ||
@@ -46,10 +47,55 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
     (Boolean(userProfile.name) && member.name === userProfile.name);
   const displayName = isMe ? (userProfile.name || 'YOU') : member?.name || 'Member';
   const [planDays, setPlanDays] = useState<15 | 30>(15);
+  const [dbRouteDays, setDbRouteDays] = useState<Record<string, any[]>>({});
+
+  useEffect(() => {
+    if (!visible || !member?.user_id) return;
+    const targetCid = member.circle_id || circleId;
+    if (!targetCid) return;
+    const unsub = FirebaseService.listenUserRouteDays(targetCid, member.user_id, (daysMap) => {
+      setDbRouteDays(daysMap || {});
+    });
+    return () => unsub();
+  }, [visible, member?.user_id, member?.circle_id, circleId]);
 
   const timelineDays = useMemo(() => {
-    return TravelTrackingService.getInstance().get15DaysTimeline(displayName, planDays);
-  }, [displayName, visible, planDays]);
+    const base = TravelTrackingService.getInstance().get15DaysTimeline(displayName, planDays);
+    if (isMe) return base;
+    return base.map((bundle) => {
+      const cloudLogs = Array.isArray(dbRouteDays[bundle.dateKey]) ? dbRouteDays[bundle.dateKey] : [];
+      const events = cloudLogs
+        .map((log: any) => ({
+          id: log.id || `${bundle.dateKey}-${log.startTime}`,
+          type: (log.mode === 'driving' ? 'drove' : 'walked') as any,
+          title:
+            log.mode === 'driving'
+              ? `${displayName} drove to ${log.toLocation || 'Destination'}`
+              : `${displayName} walked to ${log.toLocation || 'Destination'}`,
+          subtitle: `${log.fromLocation || 'Start'} → ${log.toLocation || 'Destination'} · ${log.durationMin || 0} min`,
+          time: log.timeStr || '',
+          timestamp: Number(log.startTime || 0),
+          dateKey: bundle.dateKey,
+          distanceMiles: Number(((log.distanceMeters || (log.distanceKm || 0) * 1000) / 1609.34).toFixed(1)),
+          durationMin: Number(log.durationMin || 0),
+          topSpeedMph: Number(log.topSpeedMph || 0),
+          safetyScore: log.safetyScore,
+          color: log.mode === 'driving' ? '#2F5FD0' : '#10B981',
+        }))
+        .sort((a: any, b: any) => b.timestamp - a.timestamp);
+      const totalDist = cloudLogs.reduce(
+        (acc: number, l: any) => acc + Number(l.distanceMeters || (l.distanceKm || 0) * 1000) / 1609.34,
+        0
+      );
+      return {
+        ...bundle,
+        totalDistanceMiles: Number(totalDist.toFixed(1)),
+        totalTrips: cloudLogs.filter((l: any) => l.mode === 'driving').length,
+        totalWalks: cloudLogs.filter((l: any) => l.mode === 'walking' || l.mode === 'running').length,
+        events,
+      };
+    });
+  }, [displayName, visible, planDays, isMe, dbRouteDays]);
 
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
   const [isPlaybackOpen, setIsPlaybackOpen] = useState(false);
@@ -57,13 +103,16 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
 
   const dayPreviewPoints: TravelPoint[] = useMemo(() => {
     const svc = TravelTrackingService.getInstance();
-    const logs = svc.getDayActivityLogs(displayName, selectedDayIndex, member?.name);
+    const { dateKey } = getLocalDayRange(selectedDayIndex);
+    const logs = isMe
+      ? svc.getDayActivityLogs(displayName, selectedDayIndex, member?.name)
+      : (Array.isArray(dbRouteDays[dateKey]) ? dbRouteDays[dateKey] : []);
     const collected: TravelPoint[] = [];
     // Activity logs are newest-first; reverse so route preview plays chronologically
-    [...logs].reverse().forEach((log) => {
+    [...logs].reverse().forEach((log: any) => {
       if (Array.isArray(log.points)) {
-        log.points.forEach((p) => {
-          if (typeof p.lat === 'number' && typeof p.lng === 'number') {
+        log.points.forEach((p: any) => {
+          if (typeof p.lat === 'number' && typeof p.lng === 'number' && (p.lat !== 0 || p.lng !== 0)) {
             collected.push({
               lat: p.lat,
               lng: p.lng,
@@ -75,30 +124,6 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
       }
     });
     if (collected.length >= 2) return collected;
-
-    // Also pull completed driving trips for ANY selected day (0 .. 14/29)
-    if (isMe) {
-      const { dayStart, dayEnd } = getLocalDayRange(selectedDayIndex);
-      const dayTrips = svc
-        .getAllTrips()
-        .filter((t) => {
-          const ts = new Date(t.createdAt || t.startTime || 0).getTime();
-          return ts >= dayStart && ts < dayEnd && Array.isArray(t.routePoints) && t.routePoints.length >= 2;
-        })
-        .reverse();
-      const tripPts: TravelPoint[] = [];
-      dayTrips.forEach((t) => {
-        t.routePoints.forEach((p) => {
-          tripPts.push({
-            lat: p.lat,
-            lng: p.lng,
-            time: p.time || '',
-            speed: `${p.speedMph} mph`,
-          });
-        });
-      });
-      if (tripPts.length >= 2) return tripPts;
-    }
 
     if (isMe && selectedDayIndex === 0) {
       const ongoing = svc.getOngoingActivity();
@@ -121,7 +146,7 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
       }
     }
     return [];
-  }, [displayName, selectedDayIndex, member?.name, isMe, visible]);
+  }, [displayName, selectedDayIndex, member?.name, isMe, visible, dbRouteDays]);
 
   return (
     <Modal visible={visible} animationType="slide" onShow={handleModalShow} onRequestClose={onClose}>
