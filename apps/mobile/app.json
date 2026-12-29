@@ -2,7 +2,7 @@
   "expo": {
     "name": "OUR NEST",
     "slug": "our-nest",
-    "version": "1.2.2",
+    "version": "1.2.3",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -33,7 +33,7 @@
         "backgroundColor": "#FFF9EF"
       },
       "package": "com.guardiannet.app",
-      "versionCode": 4,
+      "versionCode": 5,
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",

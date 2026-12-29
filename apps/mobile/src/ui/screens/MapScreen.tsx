@@ -1,10 +1,11 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, Animated } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, Animated, useWindowDimensions } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useGuardian } from '../../context/GuardianContext';
 import { CircleMember, GeofenceZone } from '../../types';
 import { OpenStreetMapCanvas, OpenStreetMapRef } from '../components/OpenStreetMapCanvas';
+import { MapPeopleSheet, MAP_PEOPLE_PEEK_HEIGHT } from '../components/MapPeopleSheet';
 import { SendHelpModal } from './SendHelpModal';
 import { MemberDetailModal } from './MemberDetailModal';
 import { AddPlaceModal } from './AddPlaceModal';
@@ -91,6 +92,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
   onClearPendingQuickAction,
 }) => {
   const {
+    deviceId,
     circleId,
     currentLocation,
     triggerSOS,
@@ -120,11 +122,39 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
     (t) => t.status === 'ACTIVE' || t.status === 'CHECK_IN_PENDING' || t.status === 'ESCALATED'
   );
   const [selectedMember, setSelectedMember] = useState<CircleMember | null>(null);
+  const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
+  const [isPeopleSheetExpanded, setIsPeopleSheetExpanded] = useState<boolean>(false);
   const [isTravelRouteActive, setIsTravelRouteActive] = useState<boolean>(false);
   const [longPressLocation, setLongPressLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const longPressLocationRef = useRef<{ latitude: number; longitude: number } | null>(null);
   const [editingZone, setEditingZone] = useState<GeofenceZone | null>(null);
   const [isAddPlaceFromCircle, setIsAddPlaceFromCircle] = useState<boolean>(false);
+  const { height: winH } = useWindowDimensions();
+  const peopleSheetHeight = useRef(new Animated.Value(MAP_PEOPLE_PEEK_HEIGHT)).current;
+
+  // Reset people sheet height when hidden (member detail or zone editor open)
+  useEffect(() => {
+    if (selectedMember || longPressLocation || editingZone) {
+      setIsPeopleSheetExpanded(false);
+      peopleSheetHeight.setValue(MAP_PEOPLE_PEEK_HEIGHT);
+    }
+  }, [selectedMember, longPressLocation, editingZone, peopleSheetHeight]);
+
+  // Smoothly move SOS and map controls with the Nest People drawer,
+  // and fade out tall right-side tool stack if dragged high near the top bar.
+  const toolsBottomAnim = useRef(Animated.add(peopleSheetHeight, 12)).current;
+  const maxToolsHeight = Math.max(MAP_PEOPLE_PEEK_HEIGHT + 90, winH - 110 - 256);
+  const rightToolsOpacity = peopleSheetHeight.interpolate({
+    inputRange: [maxToolsHeight - 60, maxToolsHeight],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+  const sosFadeStart = Math.max(MAP_PEOPLE_PEEK_HEIGHT + 160, winH - 220);
+  const sosOpacity = peopleSheetHeight.interpolate({
+    inputRange: [sosFadeStart, sosFadeStart + 60],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
 
   const userLat = currentLocation?.latitude ?? 28.1882;
   const userLng = currentLocation?.longitude ?? 84.0621;
@@ -189,7 +219,20 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
     osmRef.current?.flyTo(userLat, userLng, 16);
   };
 
+  const handleLocateMemberOnMap = (member: CircleMember) => {
+    setFocusedMemberId(member.user_id);
+    const isMe = member.user_id === deviceId || member.user_id === 'user-me';
+    const lat = isMe
+      ? (currentLocation?.latitude ?? member.last_location?.latitude ?? userLat)
+      : (member.last_location?.latitude ?? userLat);
+    const lng = isMe
+      ? (currentLocation?.longitude ?? member.last_location?.longitude ?? userLng)
+      : (member.last_location?.longitude ?? userLng);
+    osmRef.current?.focusMember(lat, lng);
+  };
+
   const handleSelectMember = (member: CircleMember) => {
+    setFocusedMemberId(member.user_id);
     setSelectedMember(member);
     onMemberSelectChange?.(true);
     setIsTravelRouteActive(false);
@@ -376,15 +419,26 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
         </TouchableOpacity>
       )}
 
-      {/* 1. SOS Button on Bottom Left */}
+      {/* 1. SOS Button on Bottom Left — glides cleanly above the Nest People sheet */}
       {!selectedMember && !longPressLocation && !editingZone && (
-        <TouchableOpacity
-          style={[styles.sosButton, isSOSActive && styles.sosButtonActive]}
-          activeOpacity={0.8}
-          onPress={() => setIsSendHelpOpen(true)}
+        <Animated.View
+          style={[
+            styles.sosButtonWrap,
+            {
+              bottom: toolsBottomAnim,
+              opacity: sosOpacity,
+            },
+          ]}
+          pointerEvents="box-none"
         >
-          <Text style={styles.sosText}>{isSOSActive ? '!' : 'SOS'}</Text>
-        </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.sosButton, isSOSActive && styles.sosButtonActive]}
+            activeOpacity={0.8}
+            onPress={() => setIsSendHelpOpen(true)}
+          >
+            <Text style={styles.sosText}>{isSOSActive ? '!' : 'SOS'}</Text>
+          </TouchableOpacity>
+        </Animated.View>
       )}
 
       {/* Send Help / SOS Main Fullscreen Modal */}
@@ -398,14 +452,14 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
       />
       )}
 
-      {/* 2. Floating Controls on Right at previous bottom location (Layer button above Current Location button) */}
+      {/* 2. Floating Controls on Right — move smoothly with Nest People sheet and fade out if dragged near top bar */}
       {!longPressLocation && !editingZone && (
-        <View
+        <Animated.View
           style={[
             styles.floatingControls,
-            selectedMember && { bottom: 245 },
+            selectedMember ? { bottom: 245, opacity: 1 } : { bottom: toolsBottomAnim, opacity: rightToolsOpacity },
           ]}
-          pointerEvents="box-none"
+          pointerEvents={!selectedMember && isPeopleSheetExpanded && members.length > 3 ? 'none' : 'box-none'}
         >
           {/* Walk-Home Safety Guard Button */}
           <TouchableOpacity
@@ -487,7 +541,22 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
               <Path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
             </Svg>
           </TouchableOpacity>
-        </View>
+        </Animated.View>
+      )}
+
+      {/* Pull-Up / Pull-Down Nest People Sheet peeking cleanly from behind floating BottomNavBar */}
+      {!selectedMember && !longPressLocation && !editingZone && (
+        <MapPeopleSheet
+          members={members}
+          currentUserId={deviceId}
+          userProfile={userProfile}
+          currentLocation={currentLocation}
+          focusedMemberId={focusedMemberId}
+          sheetHeightAnim={peopleSheetHeight}
+          onExpandedChange={setIsPeopleSheetExpanded}
+          onLocateMember={handleLocateMemberOnMap}
+          onOpenDetails={handleSelectMember}
+        />
       )}
 
       <WalkHomeTimerModal visible={isWalkHomeOpen} onClose={() => setIsWalkHomeOpen(false)} />
@@ -520,11 +589,14 @@ const styles = StyleSheet.create({
     color: '#92400E',
   },
 
-  /* SOS button on bottom left */
-  sosButton: {
+  /* SOS button wrapper on bottom left (animated bottom tracks Nest People sheet) */
+  sosButtonWrap: {
     position: 'absolute',
     left: 16,
-    bottom: 96,
+    bottom: 196,
+    zIndex: 40,
+  },
+  sosButton: {
     width: 60,
     height: 60,
     borderRadius: 30,
@@ -539,7 +611,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.4,
     shadowRadius: 16,
     elevation: 8,
-    zIndex: 40,
   },
   sosButtonActive: {
     backgroundColor: '#991B1B',
@@ -552,11 +623,11 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
 
-  /* Floating controls on right (Layer button & Current Location) at previous bottom location */
+  /* Floating controls on right (Layer button & Current Location) sitting cleanly above peeking sheet */
   floatingControls: {
     position: 'absolute',
     right: 16,
-    bottom: 96,
+    bottom: 196,
     flexDirection: 'column',
     gap: 12,
     alignItems: 'center',
