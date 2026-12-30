@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, ScrollViewProps, StyleSheet } from 'react-native';
+import { useKeyboardHeight } from './KeyboardSafeView';
 
 /**
  * Triggers scroll-layout refresh ticks whenever a React Native <Modal> opens or finishes its
@@ -49,6 +50,7 @@ export const ModalScrollView = React.forwardRef<ScrollView, ModalScrollViewProps
     const innerRef = useRef<ScrollView | null>(null);
     const hasScrolledRef = useRef(false);
     const [layoutNudge, setLayoutNudge] = useState<0 | 1>(0);
+    const keyboardHeight = useKeyboardHeight(16);
 
     const setMergedRef = useCallback(
       (node: ScrollView | null) => {
@@ -100,7 +102,7 @@ export const ModalScrollView = React.forwardRef<ScrollView, ModalScrollViewProps
         keyboardShouldPersistTaps={keyboardShouldPersistTaps}
         contentContainerStyle={[
           contentContainerStyle,
-          { paddingBottom: basePaddingBottom + layoutNudge },
+          { paddingBottom: basePaddingBottom + layoutNudge + keyboardHeight },
         ]}
         onScrollBeginDrag={(e) => {
           hasScrolledRef.current = true;

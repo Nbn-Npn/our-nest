@@ -25,7 +25,7 @@ import { WalkHomeTimerModal } from './src/ui/screens/hub/StandoutSafetyModals';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CircleMember, GeofenceZone } from './src/types';
 import { getDmThreadId } from './src/core/firebase';
-import { Theme } from './src/ui/theme';
+import { Theme, useAppTheme } from './src/ui/theme';
 
 const formatTimerRemaining = (expiresAt: string | number, nowMs: number) => {
   const exp = new Date(expiresAt).getTime();
@@ -153,6 +153,7 @@ const MainNavigation: React.FC = () => {
   // Per-user onboarding check moved below useGuardian() so authUser is in scope
 
   const { showDialog } = useAppDialog();
+  const { isDark, colors: themeColors } = useAppTheme();
   const {
     authUser,
     authLoading,
@@ -361,8 +362,8 @@ const MainNavigation: React.FC = () => {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar style="dark" />
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: themeColors.background }]}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
 
       {/* Persistent Tab Container: keeps Map WebView warm on tab switches */}
       <View style={styles.content}>

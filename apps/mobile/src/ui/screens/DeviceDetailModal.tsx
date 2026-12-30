@@ -11,6 +11,7 @@ import {
 import Svg, { Path, Circle as SvgCircle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { ConnectedDevice } from './CircleScreen';
+import { useThemedStyles, useAppTheme } from '../theme';
 
 interface DeviceDetailModalProps {
   visible: boolean;
@@ -29,6 +30,8 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
   onUnpairDevice,
   onRunHealthCheck,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   if (!visible || !device) return null;
 
   const getDeviceIcon = () => {
@@ -204,7 +207,7 @@ export const DeviceDetailModal: React.FC<DeviceDetailModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.45)',

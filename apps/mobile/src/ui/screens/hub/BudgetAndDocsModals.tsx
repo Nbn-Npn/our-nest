@@ -25,6 +25,7 @@ import {
 import { FirebaseService } from '../../../core/firebase';
 import { useAppDialog } from '../../components/AppDialog';
 import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../../theme';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -54,6 +55,8 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
   budget,
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const [title, setTitle] = useState('');
@@ -286,12 +289,12 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -300,14 +303,14 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
             <Text style={styles.headerSub}>Charts, categories &amp; allowance</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#EFF6FF' }]} onPress={handleShareSummary}>
+            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#EFF6FF', __isDark, 'input') }]} onPress={handleShareSummary}>
               <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                 <Path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
                 <Path d="M16 6l-4-4-4 4M12 2v13" />
               </Svg>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.iconCircleBtn, { backgroundColor: '#DCFCE7' }]}
+              style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#DCFCE7', __isDark, 'input') }]}
               onPress={() => {
                 if (budgetTab === 'spending') setIsAdding(!isAdding);
                 else setIsAddingSub(!isAddingSub);
@@ -481,16 +484,16 @@ export const BudgetModal: React.FC<HubModalBaseProps & { budget: FamilyBudgetDat
             </View>
 
             <View style={styles.compareRow}>
-              <View style={[styles.compareBox, { backgroundColor: '#FEF2F2' }]}>
+              <View style={[styles.compareBox, { backgroundColor: adaptColorForDark('#FEF2F2', __isDark, 'input') }]}>
                 <Text style={[styles.compareLabel, { color: '#DC2626' }]}>EXPENSES ({pct}%)</Text>
-                <Text style={[styles.compareVal, { color: '#B91C1C' }]}>${totalSpent.toFixed(2)}</Text>
+                <Text style={[styles.compareVal, { color: __isDark ? '#FCA5A5' : '#B91C1C' }]}>${totalSpent.toFixed(2)}</Text>
                 <View style={styles.miniBarTrack}>
                   <View style={[styles.miniBarFill, { width: `${Math.min(100, (totalSpent / totalBudgetPool) * 100)}%`, backgroundColor: '#EF4444' }]} />
                 </View>
               </View>
-              <View style={[styles.compareBox, { backgroundColor: '#ECFDF5' }]}>
+              <View style={[styles.compareBox, { backgroundColor: adaptColorForDark('#ECFDF5', __isDark, 'input') }]}>
                 <Text style={[styles.compareLabel, { color: '#059669' }]}>INCOME + POOL</Text>
-                <Text style={[styles.compareVal, { color: '#047857' }]}>${totalBudgetPool.toFixed(0)}</Text>
+                <Text style={[styles.compareVal, { color: __isDark ? '#6EE7B7' : '#047857' }]}>${totalBudgetPool.toFixed(0)}</Text>
                 <View style={styles.miniBarTrack}>
                   <View style={[styles.miniBarFill, { width: '100%', backgroundColor: '#10B981' }]} />
                 </View>
@@ -682,6 +685,8 @@ const FolderSvg: React.FC<{ color?: string; size?: number }> = ({ color = '#4F46
 export const DocumentsModal: React.FC<
   HubModalBaseProps & { documents: FamilyDocument[]; folders?: string[] }
 > = ({ visible, circleId, userName, documents, folders = DEFAULT_FOLDERS, onClose }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
@@ -827,12 +832,12 @@ export const DocumentsModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -1054,10 +1059,10 @@ export const DocumentsModal: React.FC<
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

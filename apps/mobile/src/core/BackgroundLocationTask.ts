@@ -47,6 +47,9 @@ export async function clearBackgroundTrackingContext(): Promise<void> {
   } catch {}
 }
 
+let headlessPrevMotion: MotionState = MotionState.STATIONARY;
+let headlessLowSpeedSinceMs: number | null = null;
+
 // Register top-level background task immediately so headless Android wakes can invoke it
 TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) => {
   if (error) {
@@ -87,8 +90,8 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) =>
   let prevTimeMs = lastCrumb?.timestamp ?? 0;
 
   let newestPing: DeviceLocationPing | null = null;
-  let prevMotion: MotionState = MotionState.STATIONARY;
-  let lowSpeedSinceMs: number | null = null;
+  let prevMotion: MotionState = headlessPrevMotion;
+  let lowSpeedSinceMs: number | null = headlessLowSpeedSinceMs;
   for (const loc of sorted) {
     const lat = loc.coords.latitude;
     const lng = loc.coords.longitude;
@@ -100,6 +103,7 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) =>
       continue;
     }
     const rawSpeed = Number(loc.coords.speed);
+    const rawDoppler = Number.isFinite(rawSpeed) && rawSpeed > 0.3 && accuracy <= 25 ? rawSpeed : 0;
     const speedMps = computeEffectiveSpeedMps(
       rawSpeed,
       prevLat,
@@ -129,6 +133,7 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) =>
       altitude_meters: loc.coords.altitude || 0,
       horizontal_accuracy_meters: accuracy,
       speed_mps: speedMps,
+      raw_doppler_speed_mps: rawDoppler,
       heading_degrees: heading,
       battery_percentage: batteryPct,
       motion_state: motionState,
@@ -142,31 +147,33 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) =>
 
     await travelService.handleLocationPing(ping, ctx.userId, ctx.circleId, ctx.userName).catch(() => {});
   }
+  headlessPrevMotion = prevMotion;
+  headlessLowSpeedSinceMs = lowSpeedSinceMs;
 
   if (newestPing) {
     // Respect Ghost Mode even during headless background execution
     let shouldPublish = true;
     let publishPing = newestPing;
+    let isGhostActive = false;
+    let ghostRadiusMeters = 1000;
     try {
       const ghostRaw = await AsyncStorage.getItem('@safefamily_ghost_mode');
       if (ghostRaw) {
         const ghost = JSON.parse(ghostRaw);
         const notExpired = !ghost?.expiresAt || ghost.expiresAt > Date.now();
         if (ghost?.enabled && notExpired) {
-          if (ghost.mode === 'paused') {
-            shouldPublish = false;
-          } else {
-            const radiusM = Math.max(200, Number(ghost.diameterMeters || 1000) / 2);
-            const seed = Math.floor(Date.now() / 600000); // stable offset per 10-min window
-            const angle = ((seed * 2654435761) % 360) * (Math.PI / 180);
-            const dLat = (Math.cos(angle) * radiusM * 0.65) / 111320;
-            const dLng = (Math.sin(angle) * radiusM * 0.65) / (111320 * Math.max(0.2, Math.cos((newestPing.latitude * Math.PI) / 180)));
-            publishPing = {
-              ...newestPing,
-              latitude: newestPing.latitude + dLat,
-              longitude: newestPing.longitude + dLng,
-            };
-          }
+          isGhostActive = true;
+          ghostRadiusMeters = Math.max(200, Number(ghost.diameterMeters || 1000));
+          const radiusM = ghostRadiusMeters / 2;
+          const seed = Math.floor(Date.now() / 600000); // stable offset per 10-min window
+          const angle = ((seed * 2654435761) % 360) * (Math.PI / 180);
+          const dLat = (Math.cos(angle) * radiusM * 0.65) / 111320;
+          const dLng = (Math.sin(angle) * radiusM * 0.65) / (111320 * Math.max(0.2, Math.cos((newestPing.latitude * Math.PI) / 180)));
+          publishPing = {
+            ...newestPing,
+            latitude: newestPing.latitude + dLat,
+            longitude: newestPing.longitude + dLng,
+          };
         }
       }
     } catch {}
@@ -180,7 +187,8 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }: any) =>
         ctx.userName,
         ctx.role || 'Member',
         ctx.avatarUrl,
-        ctx.avatarColor
+        ctx.avatarColor,
+        { isGhost: isGhostActive, ghostRadiusMeters }
       ).catch(() => {});
     }
   }
@@ -207,11 +215,11 @@ export async function startBackgroundLocationUpdates(): Promise<boolean> {
     if (alreadyStarted) return true;
 
     await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
-      accuracy: Location.Accuracy.High,
-      timeInterval: 6000,
-      distanceInterval: 8,
-      deferredUpdatesInterval: 8000,
-      deferredUpdatesDistance: 12,
+      accuracy: Location.Accuracy.Balanced,
+      timeInterval: 12000,
+      distanceInterval: 15,
+      deferredUpdatesInterval: 15000,
+      deferredUpdatesDistance: 20,
       pausesUpdatesAutomatically: false,
       showsBackgroundLocationIndicator: true,
       foregroundService: {

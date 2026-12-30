@@ -28,6 +28,7 @@ import {
 } from '../../../core/AppBlockerService';
 import { NotificationService } from '../../../core/NotificationService';
 import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../../theme';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -54,6 +55,8 @@ export const AppControlModal: React.FC<
     memberNames?: string[];
   }
 > = ({ visible, circleId, profiles, initialKidName, memberNames = [], onClose }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [selectedKid, setSelectedKid] = useState<string>(initialKidName || profiles[0]?.kidName || '');
   const [isAddingKid, setIsAddingKid] = useState(false);
@@ -301,12 +304,12 @@ export const AppControlModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -340,7 +343,7 @@ export const AppControlModal: React.FC<
               );
             })}
             <TouchableOpacity
-              style={[styles.chip, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}
+              style={[styles.chip, { backgroundColor: adaptColorForDark('#ECFDF5', __isDark, 'input'), borderColor: '#A7F3D0' }]}
               onPress={() => setIsAddingKid(!isAddingKid)}
             >
               <Text style={[styles.chipText, { color: '#0F7F72' }]}>
@@ -361,7 +364,7 @@ export const AppControlModal: React.FC<
                   {memberNames.map((n) => (
                     <TouchableOpacity
                       key={n}
-                      style={[styles.chip, { backgroundColor: '#F3F7FF' }]}
+                      style={[styles.chip, { backgroundColor: adaptColorForDark('#F3F7FF', __isDark, 'input') }]}
                       onPress={() => handleCreateKidProfile(n)}
                     >
                       <Text style={[styles.chipText, { color: '#2F5FD0' }]}>{n}</Text>
@@ -766,6 +769,8 @@ export const TasksModal: React.FC<
     currentUserName?: string;
   }
 > = ({ visible, circleId, tasks, memberNames, currentUserName = 'YOU', onClose }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [title, setTitle] = useState('');
   const [selectedDate, setSelectedDate] = useState<Date>(() => {
@@ -987,12 +992,12 @@ export const TasksModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -1200,7 +1205,7 @@ export const TasksModal: React.FC<
                   style={styles.calNavBtn}
                   onPress={() => setCalendarMonth(new Date(calYear, calMonthIdx - 1, 1))}
                 >
-                  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.5}>
+                  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.5}>
                     <Path d="M15 18l-6-6 6-6" />
                   </Svg>
                 </TouchableOpacity>
@@ -1209,7 +1214,7 @@ export const TasksModal: React.FC<
                   style={styles.calNavBtn}
                   onPress={() => setCalendarMonth(new Date(calYear, calMonthIdx + 1, 1))}
                 >
-                  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.5}>
+                  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.5}>
                     <Path d="M9 18l6-6-6-6" />
                   </Svg>
                 </TouchableOpacity>
@@ -1394,10 +1399,10 @@ export const TasksModal: React.FC<
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

@@ -25,6 +25,7 @@ import {
 import { FirebaseService } from '../../../core/firebase';
 import { useAppDialog } from '../../components/AppDialog';
 import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../../theme';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -43,6 +44,8 @@ function getTodayShort(): string {
 export const TimetableModal: React.FC<
   HubModalBaseProps & { timetable: FamilyTimetableEntry[]; memberNames: string[] }
 > = ({ visible, circleId, timetable, memberNames, onClose }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [selectedDay, setSelectedDay] = useState(getTodayShort());
   const [viewMode, setViewMode] = useState<'day' | 'week'>('day');
@@ -91,12 +94,12 @@ export const TimetableModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -105,7 +108,7 @@ export const TimetableModal: React.FC<
             <Text style={styles.headerSub}>School, sports &amp; work schedules</Text>
           </View>
           <TouchableOpacity
-            style={[styles.iconCircleBtn, { backgroundColor: '#FCE7F3' }]}
+            style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#FCE7F3', __isDark, 'input') }]}
             onPress={() => setIsAdding(!isAdding)}
           >
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#DB2777" strokeWidth={2.5}>
@@ -400,6 +403,8 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
   recipes,
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const [search, setSearch] = useState('');
@@ -588,12 +593,12 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -602,7 +607,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
             <Text style={styles.headerSub}>{recipes.length} saved dishes</Text>
           </View>
           <TouchableOpacity
-            style={[styles.iconCircleBtn, { backgroundColor: '#FEF3C7' }]}
+            style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#FEF3C7', __isDark, 'input') }]}
             onPress={() => setIsAdding(!isAdding)}
           >
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.5}>
@@ -785,7 +790,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
             <View style={styles.container}>
               <View style={styles.header}>
                 <TouchableOpacity style={styles.iconCircleBtn} onPress={() => setCookRecipe(null)}>
-                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
                     <Path d="M18 6L6 18M6 6l12 12" />
                   </Svg>
                 </TouchableOpacity>
@@ -796,7 +801,7 @@ export const RecipesModal: React.FC<HubModalBaseProps & { recipes: FamilyRecipe[
                   </Text>
                 </View>
                 <TouchableOpacity
-                  style={[styles.iconCircleBtn, { backgroundColor: '#EFF6FF' }]}
+                  style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#EFF6FF', __isDark, 'input') }]}
                   onPress={() => handleShareRecipe(cookRecipe)}
                 >
                   <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.3}>
@@ -881,6 +886,8 @@ const DEFAULT_ALBUMS = ['Family Trips', 'Milestones', 'Everyday'];
 export const GalleryModal: React.FC<
   HubModalBaseProps & { gallery: FamilyGalleryItem[]; albums?: string[] }
 > = ({ visible, circleId, userName, gallery, albums = DEFAULT_ALBUMS, onClose }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const [selectedAlbum, setSelectedAlbum] = useState<string>('All');
@@ -1018,12 +1025,12 @@ export const GalleryModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -1032,7 +1039,7 @@ export const GalleryModal: React.FC<
             <Text style={styles.headerSub}>{gallery.length} memories · {albumList.length} albums</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 6 }}>
-            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#EFF6FF' }]} onPress={() => handleUploadPhotos(true)}>
+            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#EFF6FF', __isDark, 'input') }]} onPress={() => handleUploadPhotos(true)}>
               <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                 <Path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
                 <Path d="M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8z" />
@@ -1178,10 +1185,10 @@ export const GalleryModal: React.FC<
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

@@ -17,6 +17,14 @@ export interface DrivingIncident {
   speedMph: number;
 }
 
+export interface TopSpeedPoint {
+  lat: number;
+  lng: number;
+  timestamp: number;
+  time: string;
+  speedMph: number;
+}
+
 export interface ActivityLogRecord {
   id: string;
   mode: ActivityMode;
@@ -32,6 +40,7 @@ export interface ActivityLogRecord {
   steps?: number;
   topSpeedMph: number;
   avgSpeedMph: number;
+  topSpeedPoint?: TopSpeedPoint;
   safetyScore?: number;
   drivingFlags?: {
     hardBraking: number;
@@ -69,6 +78,7 @@ export interface DrivingTripRecord {
   distanceMiles: number;
   topSpeedMph: number;
   avgSpeedMph: number;
+  topSpeedPoint?: TopSpeedPoint;
   hardBraking: number;
   rapidAccel: number;
   highSpeed: number;
@@ -157,7 +167,9 @@ interface JourneyPoint {
   lng: number;
   timestamp: number;
   speedMps: number;
+  dopplerSpeedMps: number;
   accuracy: number;
+  stepDistM: number;
 }
 
 interface ActiveJourney {
@@ -168,13 +180,15 @@ interface ActiveJourney {
   fromLocation: string;
   points: JourneyPoint[];
   distanceMeters: number;
+  maxDisplacementMeters: number;
+  // Verified speed stats
   topSpeedMps: number;
-  // Distance-weighted mode voting (meters spent in each speed band)
-  distWalkM: number;
-  distRunM: number;
-  distDriveM: number;
-  distFlyM: number;
-  // Pause / stay-end detection
+  topSpeedPoint?: TopSpeedPoint;
+  validSpeedsMps: number[];
+  prevVerifiedSpeedMps: number;
+  prevVerifiedSpeedMs: number;
+  // Exact arrival & pause tracking
+  lastMovingTimeMs: number;
   pauseAnchorLat: number;
   pauseAnchorLng: number;
   pauseSinceMs: number | null;
@@ -191,42 +205,54 @@ interface ActiveJourney {
 }
 
 // ============================================================================
-// Storage Keys & Tuned Life360 / FindMyKids Thresholds
+// Storage Keys & Calibrated Life360 / FindMyKids Geospatial Thresholds
 // ============================================================================
 
 const STORAGE_KEYS = {
-  BREADCRUMBS: '@safefamily_travel_breadcrumbs_v3',
-  ACTIVITY_LOGS: '@safefamily_activity_logs_v3',
-  TRIPS: '@safefamily_user_trips_v3',
-  LATEST_TRIP: '@safefamily_latest_user_trip_v3',
-  OFFLINE_QUEUE: '@safefamily_offline_pings_queue_v3',
-  STAY_ANCHOR: '@safefamily_stay_anchor_v3',
-  ACTIVE_JOURNEY: '@safefamily_active_journey_v3',
-  TIMELINE_EVENTS: '@safefamily_timeline_events_v3',
-  GEOCODE_CACHE: '@safefamily_geocode_cache_v3',
+  BREADCRUMBS: '@safefamily_travel_breadcrumbs_v4',
+  ACTIVITY_LOGS: '@safefamily_activity_logs_v4',
+  TRIPS: '@safefamily_user_trips_v4',
+  LATEST_TRIP: '@safefamily_latest_user_trip_v4',
+  OFFLINE_QUEUE: '@safefamily_offline_pings_queue_v4',
+  STAY_ANCHOR: '@safefamily_stay_anchor_v4',
+  ACTIVE_JOURNEY: '@safefamily_active_journey_v4',
+  TIMELINE_EVENTS: '@safefamily_timeline_events_v4',
+  GEOCODE_CACHE: '@safefamily_geocode_cache_v4',
 };
 
 const RETENTION_DAYS = 30;
 const RETENTION_MS = RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
-// Departure / Arrival / Stop thresholds
-const DEPARTURE_MIN_METERS = 55; // Must move >= 55m from stay anchor (or outside zone + 25m) to start a journey
-const PAUSE_RADIUS_METERS = 45; // Staying within 45m counts as paused
-const FINALIZE_STOP_DRIVE_MS = 3 * 60 * 1000; // 3 min stationary ends a driving trip (survives red lights)
+// Accuracy & Indoor-Drift Immunity Thresholds
+const MAX_ROUTE_ACCURACY_M = 38; // Reject coarse cell/Wi-Fi fixes from routes & departure detection
+const MAX_SPEED_ACCURACY_M = 22; // Only trust GPS <= 22m for speed & top-speed stats
+const MAX_TELEMATICS_ACCURACY_M = 20; // Strict GPS accuracy for braking/accel flags
+const STAY_BASE_RADIUS_M = 75; // Minimum radius around indoor stay anchor
+const DEPARTURE_NET_MIN_M = 85; // Must move at least 85m away from stay anchor to confirm trip
+const DEPARTURE_MIN_FIXES = 3; // At least 3 consecutive outward fixes
+const DEPARTURE_MIN_SPAN_MS = 12_000; // Over at least 12 seconds (unless high-confidence Doppler driving)
+
+// Pause / Arrival / Minimum Valid Journey Thresholds
+const PAUSE_RADIUS_M = 40; // Staying within 40m counts as stationary
+const FINALIZE_STOP_DRIVE_MS = 3 * 60 * 1000; // 3 min stationary ends a drive (survives red lights)
 const FINALIZE_STOP_WALK_MS = 2.5 * 60 * 1000; // 2.5 min stationary ends a walk/run
 const STALE_GAP_FINALIZE_MS = 5 * 60 * 1000; // 5 min without any GPS fix finalizes the journey
-const MIN_WALK_DISTANCE_M = 80; // Discard phantom < 80m indoor walks
-const MIN_DRIVE_DISTANCE_M = 220; // Discard phantom < 220m drives
-const MAX_POINTS_PER_JOURNEY = 120; // RDP-simplified max points saved per route
+const MIN_JOURNEY_DURATION_MS = 45_000; // Discard < 45s glitches
+const MIN_WALK_DISTANCE_M = 140; // Real walk path >= 140m
+const MIN_WALK_DISPLACEMENT_M = 85; // Must move >= 85m from origin (blocks indoor ping-pong!)
+const MIN_DRIVE_DISTANCE_M = 300; // Real drive path >= 300m
+const MIN_DRIVE_DISPLACEMENT_M = 160; // Must move >= 160m from origin
+const MAX_POINTS_PER_JOURNEY = 120;
 
-// Driving telematics thresholds
-const HARD_BRAKE_MPS2 = -3.8; // ~ -8.5 mph/s
-const RAPID_ACCEL_MPS2 = 3.5; // ~ +7.8 mph/s
-const HIGH_SPEED_MPS = 32.18; // 72 mph
-const HIGH_SPEED_SUSTAIN_MS = 10_000;
-const PHONE_USE_MIN_SPEED_MPS = 5.4; // 12 mph
+// Calibrated Driving Telematics Thresholds
+const HARD_BRAKE_MPS2 = -3.5; // -7.8 mph/s
+const RAPID_ACCEL_MPS2 = 3.2; // +7.2 mph/s
+const MIN_EVENT_DELTA_MPS = 3.58; // At least 8 mph change over event window
+const HIGH_SPEED_MPS = 31.29; // 70 mph
+const HIGH_SPEED_SUSTAIN_MS = 8_000;
+const PHONE_USE_MIN_SPEED_MPS = 5.36; // 12 mph
 const PHONE_USE_SUSTAIN_MS = 45_000;
-const CRASH_FROM_SPEED_MPS = 8.94; // 20 mph
+const CRASH_FROM_SPEED_MPS = 9.83; // 22 mph
 const CRASH_TO_SPEED_MPS = 1.35; // 3 mph
 const FLAG_COOLDOWN_MS = 30_000;
 const HIGH_SPEED_COOLDOWN_MS = 60_000;
@@ -267,6 +293,13 @@ function formatTime(epochMs: number): string {
   return `${hours}:${pad2(minutes)} ${ampm}`;
 }
 
+function percentile(values: number[], p: number): number {
+  if (!values || values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1))));
+  return sorted[idx];
+}
+
 function computeSafetyScore(flags: {
   hardBraking: number;
   rapidAccel: number;
@@ -284,8 +317,7 @@ function computeSafetyScore(flags: {
 }
 
 /**
- * Ramer-Douglas-Peucker simplification to keep route geometry crisp while capping
- * stored points so Firestore docs and map previews stay lightweight and fast.
+ * Ramer-Douglas-Peucker simplification keeping start, end, and sharpest route turns intact.
  */
 function simplifyRoutePoints(points: JourneyPoint[], maxPoints: number = MAX_POINTS_PER_JOURNEY): JourneyPoint[] {
   if (points.length <= maxPoints) return points;
@@ -295,9 +327,7 @@ function simplifyRoutePoints(points: JourneyPoint[], maxPoints: number = MAX_POI
     const dy = b.lat - a.lat;
     if (dx === 0 && dy === 0) return haversineMeters(p.lat, p.lng, a.lat, a.lng);
     const t = Math.max(0, Math.min(1, ((p.lng - a.lng) * dx + (p.lat - a.lat) * dy) / (dx * dx + dy * dy)));
-    const projLat = a.lat + t * dy;
-    const projLng = a.lng + t * dx;
-    return haversineMeters(p.lat, p.lng, projLat, projLng);
+    return haversineMeters(p.lat, p.lng, a.lat + t * dy, a.lng + t * dx);
   };
 
   const rdp = (pts: JourneyPoint[], epsilonM: number): JourneyPoint[] => {
@@ -329,7 +359,6 @@ function simplifyRoutePoints(points: JourneyPoint[], maxPoints: number = MAX_POI
   }
   if (simplified.length <= maxPoints) return simplified;
 
-  // Final uniform downsample preserving exact start and end
   const out: JourneyPoint[] = [simplified[0]];
   const step = (simplified.length - 1) / (maxPoints - 1);
   for (let i = 1; i < maxPoints - 1; i++) {
@@ -339,20 +368,36 @@ function simplifyRoutePoints(points: JourneyPoint[], maxPoints: number = MAX_POI
   return out;
 }
 
+/**
+ * Percentile-based mode classification immune to single-point GPS spikes.
+ */
 function resolveJourneyMode(j: ActiveJourney): ActivityMode {
-  const totalDist = Math.max(1, j.distanceMeters);
-  const topMph = j.topSpeedMps * 2.23694;
-  const durationHours = Math.max((j.lastPingMs - j.startTime) / 3600000, 1 / 3600);
-  const avgMph = (j.distanceMeters / 1609.34) / durationHours;
+  const movingSpeeds = (j.validSpeedsMps || []).filter((s) => s >= 0.5);
+  const p90 = percentile(movingSpeeds, 0.9);
+  const avgMoving =
+    movingSpeeds.length > 0 ? movingSpeeds.reduce((a, b) => a + b, 0) / movingSpeeds.length : 0;
+  const top = j.topSpeedMps;
+  const elapsedSec = Math.max(1, (j.lastMovingTimeMs - j.startTime) / 1000);
+  const overallAvg = j.distanceMeters / elapsedSec;
 
-  if (topMph >= 125 || j.distFlyM / totalDist >= 0.3) return 'flying';
-  if (j.distDriveM / totalDist >= 0.25 || topMph >= 20 || avgMph >= 13) return 'driving';
-  if (j.distRunM / totalDist >= 0.35 && topMph >= 5.5 && topMph < 18) return 'running';
+  // Flying (> 100 mph sustained or > 135 mph confirmed peak)
+  if (p90 >= 45 || top >= 60) return 'flying';
+
+  // Driving (sustained p90 >= 13 mph, or confirmed peak >= 19 mph over >= 300m, or overall avg >= 12 mph)
+  if (p90 >= 5.8 || (top >= 8.5 && j.distanceMeters >= 300) || (overallAvg >= 5.4 && j.distanceMeters >= 300)) {
+    return 'driving';
+  }
+
+  // Running (sustained p90 5.8–13 mph and moving avg >= 4.9 mph)
+  if (p90 >= 2.6 && avgMoving >= 2.2 && top < 7.8) {
+    return 'running';
+  }
+
   return 'walking';
 }
 
 // ============================================================================
-// TravelTrackingService (Single-Source-of-Truth Engine)
+// TravelTrackingService (Precision Life360 / FindMyKids Engine)
 // ============================================================================
 
 export class TravelTrackingService {
@@ -366,7 +411,7 @@ export class TravelTrackingService {
 
   private stayAnchor: StayAnchor | null = null;
   private activeJourney: ActiveJourney | null = null;
-  private departureCandidateCount = 0;
+  private pendingDepartureBuffer: JourneyPoint[] = [];
 
   private savedPlaces: SavedPlaceZone[] = [];
   private homeLocation: { lat: number; lng: number; radiusMeters: number } | null = null;
@@ -406,10 +451,6 @@ export class TravelTrackingService {
     await this.loadPromise;
   }
 
-  /**
-   * Re-hydrates state from AsyncStorage when returning from background to foreground,
-   * ensuring any journeys/points recorded by the headless BackgroundLocationTask are never lost.
-   */
   public async reloadFromStorage(): Promise<void> {
     this.loadPromise = this.loadPersistedData();
     await this.loadPromise;
@@ -442,7 +483,7 @@ export class TravelTrackingService {
     const j = this.activeJourney;
     if (!j) return this.createEmptyActiveTrip();
     const mode = resolveJourneyMode(j);
-    const isDriving = mode === 'driving' || j.topSpeedMps >= 5.5;
+    const isDriving = mode === 'driving' || j.topSpeedMps >= 6.5;
     if (!isDriving) return this.createEmptyActiveTrip();
 
     const last = j.points[j.points.length - 1];
@@ -458,7 +499,7 @@ export class TravelTrackingService {
       lastTimestamp: j.lastPingMs,
       distanceMeters: j.distanceMeters,
       topSpeedMps: j.topSpeedMps,
-      speedReadings: j.points.slice(-30).map((p) => p.speedMps),
+      speedReadings: (j.validSpeedsMps || []).slice(-30),
       rapidAccelEvents: j.rapidAccel,
       hardBrakingEvents: j.hardBraking,
       highSpeedEvents: j.highSpeed,
@@ -626,7 +667,7 @@ export class TravelTrackingService {
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null;
       this.persistNow().catch(() => {});
-    }, 2000);
+    }, 12000);
   }
 
   private async persistNow() {
@@ -678,7 +719,6 @@ export class TravelTrackingService {
     const matched = this.matchSavedPlace(lat, lng);
     if (matched) return matched.name;
 
-    // ~200m grid cache key
     const cacheKey = `${lat.toFixed(3)},${lng.toFixed(3)}`;
     if (this.geocodeCache[cacheKey]) {
       return this.geocodeCache[cacheKey];
@@ -712,7 +752,7 @@ export class TravelTrackingService {
   }
 
   // ============================================================================
-  // Core GPS Ingestion & State Machine (STAY <-> MOVING)
+  // Core GPS Ingestion & Precision State Machine (STAY <-> MOVING)
   // ============================================================================
 
   public async handleLocationPing(
@@ -726,29 +766,37 @@ export class TravelTrackingService {
     const lat = ping.latitude;
     const lng = ping.longitude;
     const ts = ping.timestamp_epoch_ms || Date.now();
-    const acc = Number.isFinite(ping.horizontal_accuracy_meters) ? ping.horizontal_accuracy_meters : 15;
-    const speedMps = Number.isFinite(ping.speed_mps) && ping.speed_mps >= 0 ? ping.speed_mps : 0;
+    const acc = Number.isFinite(ping.horizontal_accuracy_meters) ? ping.horizontal_accuracy_meters : 25;
+    const dopplerSpeed =
+      Number.isFinite(ping.raw_doppler_speed_mps) && (ping.raw_doppler_speed_mps || 0) > 0.3
+        ? Number(ping.raw_doppler_speed_mps)
+        : 0;
+    const smoothedSpeed = Number.isFinite(ping.speed_mps) && ping.speed_mps >= 0 ? ping.speed_mps : 0;
 
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return;
-    if (acc > 60) return;
-
     this.lastKnownUserContext = { circleId, userId, userName };
+
+    // Always queue offline if disconnected (even coarser fixes for presence)
+    this.queueIfOffline(ping).catch(() => {});
+
+    // STRICT ACCURACY GATE: never feed coarse cell/Wi-Fi fixes (> 38m) into route geometry or departure detection!
+    if (acc > MAX_ROUTE_ACCURACY_M) return;
 
     // 1. Check if an active journey went stale across a long GPS gap (>= 5 min)
     if (this.activeJourney && ts - this.activeJourney.lastPingMs >= STALE_GAP_FINALIZE_MS) {
       await this.finalizeActiveJourney(userId, circleId, userName);
     }
 
-    // 2. Append clean breadcrumb (deduped by >= 12m or >= 45s)
+    // 2. Append clean breadcrumb (deduped by >= 18m or >= 60s)
     const lastCrumb = this.breadcrumbs[this.breadcrumbs.length - 1];
     const distFromLastCrumb = lastCrumb ? haversineMeters(lastCrumb.lat, lastCrumb.lng, lat, lng) : 9999;
-    if (!lastCrumb || distFromLastCrumb >= 12 || ts - lastCrumb.timestamp >= 45_000) {
+    if (!lastCrumb || distFromLastCrumb >= 18 || ts - lastCrumb.timestamp >= 60_000) {
       this.breadcrumbs.push({
         lat,
         lng,
         timestamp: ts,
         time: formatTime(ts),
-        speedMph: Math.round(speedMps * 2.23694),
+        speedMph: Math.round(smoothedSpeed * 2.23694),
         accuracy: Math.round(acc),
         motionState: String(ping.motion_state || 'STATIONARY'),
       });
@@ -757,12 +805,8 @@ export class TravelTrackingService {
       }
     }
 
-    // 3. Offline queue if disconnected
-    this.queueIfOffline(ping).catch(() => {});
-
-    // 4. State machine: STAY vs MOVING
+    // 3. STATE: STAY (At a Place — strictly immune to indoor Wi-Fi/cell ping-pong)
     if (!this.activeJourney) {
-      // --- STATE: STAY ---
       if (!this.stayAnchor) {
         const matchedZone = this.matchSavedPlace(lat, lng);
         this.stayAnchor = {
@@ -773,54 +817,129 @@ export class TravelTrackingService {
           placeName: matchedZone?.name || (await this.resolvePlaceName(lat, lng)),
           zoneRadiusMeters: matchedZone ? matchedZone.radiusMeters : 0,
         };
+        this.pendingDepartureBuffer = [];
         this.schedulePersist(false);
         return;
       }
 
       const distFromStay = haversineMeters(this.stayAnchor.lat, this.stayAnchor.lng, lat, lng);
-      const departureThreshold = Math.max(
-        DEPARTURE_MIN_METERS,
-        this.stayAnchor.zoneRadiusMeters > 0 ? this.stayAnchor.zoneRadiusMeters + 25 : 0,
-        acc * 1.4
+      const stayRadius = Math.max(
+        STAY_BASE_RADIUS_M,
+        this.stayAnchor.zoneRadiusMeters > 0 ? this.stayAnchor.zoneRadiusMeters + 30 : 0,
+        acc * 2.2
       );
 
-      if (distFromStay < departureThreshold) {
-        // Still at the same place — gently refine centroid if accurate and stationary
+      if (distFromStay < stayRadius) {
+        // Still inside stay radius -> reset any pending departure noise completely!
         this.stayAnchor.lastSeenAt = ts;
-        this.departureCandidateCount = 0;
+        this.pendingDepartureBuffer = [];
         this.hasSentHomeEtaAlert = false;
         this.schedulePersist(false);
         return;
       }
 
-      // Require 2 consecutive outward fixes (or high-confidence speed >= 3.5 m/s) to ignore single GPS jump
-      this.departureCandidateCount += 1;
-      if (this.departureCandidateCount < 2 && speedMps < 3.5) {
+      // Candidate point outside stay radius -> add to ring buffer (preserving exact departure timestamp!)
+      const prevCand = this.pendingDepartureBuffer[this.pendingDepartureBuffer.length - 1];
+      if (prevCand && ts - prevCand.timestamp > 90_000) {
+        // Stale candidate buffer -> restart cleanly
+        this.pendingDepartureBuffer = [];
+      }
+      const stepFromPrev = prevCand ? haversineMeters(prevCand.lat, prevCand.lng, lat, lng) : distFromStay;
+      this.pendingDepartureBuffer.push({
+        lat,
+        lng,
+        timestamp: ts,
+        speedMps: smoothedSpeed,
+        dopplerSpeedMps: dopplerSpeed,
+        accuracy: acc,
+        stepDistM: stepFromPrev,
+      });
+      if (this.pendingDepartureBuffer.length > 8) {
+        this.pendingDepartureBuffer.shift();
+      }
+
+      const firstCand = this.pendingDepartureBuffer[0];
+      const bufferSpanMs = ts - firstCand.timestamp;
+      const requiredNetDist = Math.max(
+        DEPARTURE_NET_MIN_M,
+        this.stayAnchor.zoneRadiusMeters > 0 ? this.stayAnchor.zoneRadiusMeters + 35 : 0
+      );
+
+      // Check progression: latest point must not be bouncing back significantly toward stayAnchor
+      const prevDistFromStay = prevCand
+        ? haversineMeters(this.stayAnchor.lat, this.stayAnchor.lng, prevCand.lat, prevCand.lng)
+        : 0;
+      const isProgressingOutward = distFromStay >= prevDistFromStay - 15;
+
+      // Fast-confirm path: 2 consecutive high-confidence GPS Doppler driving fixes (>= 10 mph, acc <= 18m)
+      const isFastDrivingConfirm =
+        this.pendingDepartureBuffer.length >= 2 &&
+        distFromStay >= 65 &&
+        acc <= 18 &&
+        dopplerSpeed >= 4.5 &&
+        (prevCand?.dopplerSpeedMps ?? 0) >= 4.0 &&
+        (prevCand?.accuracy ?? 99) <= 18;
+
+      // Standard-confirm path: >= 3 outward fixes over >= 12s, net displacement >= 85m, progressing outward
+      const isStandardConfirm =
+        this.pendingDepartureBuffer.length >= DEPARTURE_MIN_FIXES &&
+        bufferSpanMs >= DEPARTURE_MIN_SPAN_MS &&
+        distFromStay >= requiredNetDist &&
+        isProgressingOutward;
+
+      if (!isFastDrivingConfirm && !isStandardConfirm) {
         return;
       }
 
-      // Transition STAY -> MOVING!
+      // TRANSITION: STAY -> MOVING!
+      // Preserve EXACT start time from the first buffered departure fix!
       const startLat = this.stayAnchor.lat;
       const startLng = this.stayAnchor.lng;
       const fromLocation = this.stayAnchor.placeName || (await this.resolvePlaceName(startLat, startLng));
-      const initialDist = haversineMeters(startLat, startLng, lat, lng);
+      const exactStartTime = firstCand.timestamp;
+
+      const anchorPt: JourneyPoint = {
+        lat: startLat,
+        lng: startLng,
+        timestamp: Math.max(this.stayAnchor.arrivedAt, exactStartTime - 5000),
+        speedMps: 0,
+        dopplerSpeedMps: 0,
+        accuracy: 15,
+        stepDistM: 0,
+      };
+
+      const initialPoints: JourneyPoint[] = [anchorPt];
+      let totalInitDist = 0;
+      let maxDisp = 0;
+      const initSpeeds: number[] = [];
+
+      for (const cand of this.pendingDepartureBuffer) {
+        const lastP = initialPoints[initialPoints.length - 1];
+        const d = haversineMeters(lastP.lat, lastP.lng, cand.lat, cand.lng);
+        totalInitDist += d;
+        const disp = haversineMeters(startLat, startLng, cand.lat, cand.lng);
+        if (disp > maxDisp) maxDisp = disp;
+        initialPoints.push({ ...cand, stepDistM: d });
+        if (cand.accuracy <= MAX_SPEED_ACCURACY_M && cand.speedMps > 0.3) {
+          initSpeeds.push(cand.speedMps);
+        }
+      }
 
       this.activeJourney = {
-        id: `route_${ts}_${Math.random().toString(36).slice(2, 7)}`,
-        startTime: Math.max(ts - 15_000, this.stayAnchor.lastSeenAt),
+        id: `route_${exactStartTime}_${Math.random().toString(36).slice(2, 7)}`,
+        startTime: exactStartTime,
         startLat,
         startLng,
         fromLocation,
-        points: [
-          { lat: startLat, lng: startLng, timestamp: Math.max(ts - 15_000, this.stayAnchor.lastSeenAt), speedMps: 0, accuracy: 15 },
-          { lat, lng, timestamp: ts, speedMps, accuracy: acc },
-        ],
-        distanceMeters: initialDist,
-        topSpeedMps: speedMps,
-        distWalkM: speedMps < 2.5 ? initialDist : 0,
-        distRunM: speedMps >= 2.5 && speedMps < 5.5 ? initialDist : 0,
-        distDriveM: speedMps >= 5.5 && speedMps < 55 ? initialDist : 0,
-        distFlyM: speedMps >= 55 ? initialDist : 0,
+        points: initialPoints,
+        distanceMeters: totalInitDist,
+        maxDisplacementMeters: maxDisp,
+        topSpeedMps: 0,
+        topSpeedPoint: undefined,
+        validSpeedsMps: initSpeeds,
+        prevVerifiedSpeedMps: initSpeeds[initSpeeds.length - 1] || 0,
+        prevVerifiedSpeedMs: ts,
+        lastMovingTimeMs: ts,
         pauseAnchorLat: lat,
         pauseAnchorLng: lng,
         pauseSinceMs: null,
@@ -834,53 +953,147 @@ export class TravelTrackingService {
         highSpeedSinceMs: null,
         phoneUseSinceMs: null,
       };
-      this.departureCandidateCount = 0;
+      this.pendingDepartureBuffer = [];
       this.emitActivityChange();
       this.emitTripChange();
       this.schedulePersist(true);
       return;
     }
 
-    // --- STATE: MOVING ---
+    // 4. STATE: MOVING
     const j = this.activeJourney;
     const prevPt = j.points[j.points.length - 1];
     const dtSec = Math.max(0.5, (ts - prevPt.timestamp) / 1000);
     const stepDist = haversineMeters(prevPt.lat, prevPt.lng, lat, lng);
 
-    // Reject impossible teleport jump (> 280 m/s)
-    if (stepDist / dtSec > 280) return;
+    // Reject impossible teleport jump (> 250 m/s)
+    if (stepDist / dtSec > 250) return;
 
-    // Accumulate real movement distance (ignore sub-accuracy stationary wobble)
-    const moveNoise = Math.max(5, Math.min(18, acc * 0.55));
-    const effectiveSpeed = speedMps > 0.25 ? speedMps : stepDist >= moveNoise ? stepDist / dtSec : 0;
+    // 3-POINT TRIANGLE MULTIPATH SPIKE FILTER:
+    // If previous point B jumped > 45m from A and current C snaps right back near A within 25s,
+    // B was a GPS multipath bounce -> pop B and undo its spurious distance!
+    if (j.points.length >= 2) {
+      const ptA = j.points[j.points.length - 2];
+      const ptB = prevPt;
+      const distAB = haversineMeters(ptA.lat, ptA.lng, ptB.lat, ptB.lng);
+      const distAC = haversineMeters(ptA.lat, ptA.lng, lat, lng);
+      const dtAC = (ts - ptA.timestamp) / 1000;
+      if (distAB > 45 && dtAC > 0 && dtAC <= 25 && distAC < 0.35 * (distAB + stepDist)) {
+        j.points.pop();
+        j.distanceMeters = Math.max(0, j.distanceMeters - ptB.stepDistM);
+      }
+    }
 
-    if (stepDist >= moveNoise) {
-      j.distanceMeters += stepDist;
-      if (effectiveSpeed >= 55) j.distFlyM += stepDist;
-      else if (effectiveSpeed >= 5.5) j.distDriveM += stepDist;
-      else if (effectiveSpeed >= 2.5) j.distRunM += stepDist;
-      else j.distWalkM += stepDist;
+    const latestPrev = j.points[j.points.length - 1];
+    const cleanStepDist = haversineMeters(latestPrev.lat, latestPrev.lng, lat, lng);
+    const cleanDtSec = Math.max(0.5, (ts - latestPrev.timestamp) / 1000);
+    const moveNoise = Math.max(8, Math.min(22, acc * 0.65));
 
-      j.points.push({ lat, lng, timestamp: ts, speedMps: effectiveSpeed, accuracy: acc });
+    // Compute verified speed (cross-checking Doppler with 3-point rolling ground displacement!)
+    let rollingSpeedMps = 0;
+    if (j.points.length >= 2) {
+      const refIdx = Math.max(0, j.points.length - 2);
+      const refPt = j.points[refIdx];
+      const rollDt = (ts - refPt.timestamp) / 1000;
+      const rollDist = haversineMeters(refPt.lat, refPt.lng, lat, lng);
+      if (rollDt >= 4 && rollDt <= 120 && rollDist >= Math.max(18, acc * 1.2)) {
+        const rs = rollDist / rollDt;
+        if (rs <= 250) rollingSpeedMps = rs;
+      }
+    }
+
+    let verifiedSpeedMps = 0;
+    if (acc <= MAX_SPEED_ACCURACY_M) {
+      if (dopplerSpeed > 0.35) {
+        // Cross-check Doppler against rolling ground speed so Doppler can't spike while stationary
+        verifiedSpeedMps =
+          rollingSpeedMps > 0
+            ? Math.min(dopplerSpeed, Math.max(rollingSpeedMps * 1.6, rollingSpeedMps + 4.0))
+            : cleanStepDist >= moveNoise
+            ? Math.min(dopplerSpeed, (cleanStepDist / cleanDtSec) * 1.5 + 3.0)
+            : 0;
+      } else {
+        verifiedSpeedMps = rollingSpeedMps;
+      }
+    }
+
+    // Record point & distance when genuine movement occurred
+    if (cleanStepDist >= moveNoise) {
+      j.distanceMeters += cleanStepDist;
+      const dispFromStart = haversineMeters(j.startLat, j.startLng, lat, lng);
+      if (dispFromStart > j.maxDisplacementMeters) {
+        j.maxDisplacementMeters = dispFromStart;
+      }
+
+      j.points.push({
+        lat,
+        lng,
+        timestamp: ts,
+        speedMps: verifiedSpeedMps,
+        dopplerSpeedMps: dopplerSpeed,
+        accuracy: acc,
+        stepDistM: cleanStepDist,
+      });
+
       if (j.points.length > 600) {
         j.points = simplifyRoutePoints(j.points, 250);
       }
     }
 
-    if (effectiveSpeed > j.topSpeedMps && acc <= 35) {
-      j.topSpeedMps = effectiveSpeed;
+    // Track verified speed samples & CONFIRMED Top Speed + Exact Top Speed Location
+    if (acc <= MAX_SPEED_ACCURACY_M && verifiedSpeedMps >= 0.4) {
+      j.validSpeedsMps.push(verifiedSpeedMps);
+      if (j.validSpeedsMps.length > 400) j.validSpeedsMps.shift();
+
+      const dtPrevSpeed = (ts - j.prevVerifiedSpeedMs) / 1000;
+      const isTwoSampleConfirmed =
+        dtPrevSpeed > 0 &&
+        dtPrevSpeed <= 12 &&
+        j.prevVerifiedSpeedMps >= verifiedSpeedMps * 0.7;
+      const isHighAccDopplerConfirmed =
+        acc <= 15 &&
+        dopplerSpeed > 0.5 &&
+        rollingSpeedMps > 0.5 &&
+        dopplerSpeed <= rollingSpeedMps * 1.5 + 2.0;
+
+      if ((isTwoSampleConfirmed || isHighAccDopplerConfirmed) && verifiedSpeedMps > j.topSpeedMps) {
+        j.topSpeedMps = verifiedSpeedMps;
+        j.topSpeedPoint = {
+          lat,
+          lng,
+          timestamp: ts,
+          time: formatTime(ts),
+          speedMph: Math.round(verifiedSpeedMps * 2.23694),
+        };
+      }
+
+      j.prevVerifiedSpeedMps = verifiedSpeedMps;
+      j.prevVerifiedSpeedMs = ts;
     }
+
     j.lastPingMs = ts;
 
-    // Real Driving Telematics (only when moving at vehicle speeds with solid GPS accuracy)
-    this.evaluateDrivingTelematics(j, prevPt, lat, lng, ts, effectiveSpeed, acc, dtSec, userId, circleId, userName);
+    // Driving Telematics (strict accuracy <= 20m & confirmed vehicle motion)
+    this.evaluateDrivingTelematics(
+      j,
+      latestPrev,
+      lat,
+      lng,
+      ts,
+      verifiedSpeedMps,
+      acc,
+      cleanDtSec,
+      userId,
+      circleId,
+      userName
+    );
 
-    // Home ETA alert (when driving towards Home, 250m–3500m away)
-    this.evaluateHomeEta(j, lat, lng, effectiveSpeed, userId, circleId, userName);
+    // Home ETA alert
+    this.evaluateHomeEta(j, lat, lng, verifiedSpeedMps, userId, circleId, userName);
 
-    // Pause / Arrival detection
+    // Pause / Arrival detection (track exact lastMovingTimeMs!)
     const distFromPauseAnchor = haversineMeters(j.pauseAnchorLat, j.pauseAnchorLng, lat, lng);
-    if (distFromPauseAnchor <= PAUSE_RADIUS_METERS && effectiveSpeed < 1.2) {
+    if (distFromPauseAnchor <= PAUSE_RADIUS_M && verifiedSpeedMps < 1.1) {
       if (j.pauseSinceMs === null) {
         j.pauseSinceMs = ts;
       } else {
@@ -896,9 +1109,11 @@ export class TravelTrackingService {
         }
       }
     } else {
+      // Genuine forward advancement outside the pause circle -> update exact arrival time marker!
       j.pauseAnchorLat = lat;
       j.pauseAnchorLng = lng;
       j.pauseSinceMs = null;
+      j.lastMovingTimeMs = ts;
     }
 
     this.emitActivityChange();
@@ -919,17 +1134,18 @@ export class TravelTrackingService {
     circleId: string,
     userName: string
   ) {
-    if (acc > 30) return;
-    const isVehicle = j.topSpeedMps >= 5.5 || speedMps >= 5.5;
+    if (acc > MAX_TELEMATICS_ACCURACY_M) return;
+    const isVehicle = j.topSpeedMps >= 6.0 || speedMps >= 6.0;
     if (!isVehicle) return;
 
     const speedMph = Math.round(speedMps * 2.23694);
 
-    // Acceleration / Braking over 1.2s..5s window
-    if (dtSec >= 1.2 && dtSec <= 5.0 && (prevPt.speedMps >= 4.0 || speedMps >= 4.0)) {
-      const accelMps2 = (speedMps - prevPt.speedMps) / dtSec;
+    // Braking / Acceleration / Crash detection over 1.5s..4.5s window
+    if (dtSec >= 1.5 && dtSec <= 4.5 && prevPt.accuracy <= MAX_TELEMATICS_ACCURACY_M) {
+      const deltaV = speedMps - prevPt.speedMps;
+      const accelMps2 = deltaV / dtSec;
 
-      // 1. Possible Crash / Sudden Impact Stop
+      // 1. Sudden Impact / Possible Crash
       if (
         prevPt.speedMps >= CRASH_FROM_SPEED_MPS &&
         speedMps <= CRASH_TO_SPEED_MPS &&
@@ -961,14 +1177,19 @@ export class TravelTrackingService {
           }).catch(() => {});
         }
       }
-      // 2. Hard Braking
-      else if (accelMps2 <= HARD_BRAKE_MPS2 && prevPt.speedMps >= 6.0 && ts - (this.lastFlagTime.brake || 0) > FLAG_COOLDOWN_MS) {
+      // 2. Hard Braking (decel <= -3.5 m/s², drop >= 8 mph, from >= 15 mph)
+      else if (
+        accelMps2 <= HARD_BRAKE_MPS2 &&
+        deltaV <= -MIN_EVENT_DELTA_MPS &&
+        prevPt.speedMps >= 6.7 &&
+        ts - (this.lastFlagTime.brake || 0) > FLAG_COOLDOWN_MS
+      ) {
         this.lastFlagTime.brake = ts;
         j.hardBraking += 1;
         j.incidents.push({
           id: `inc_brk_${ts}`,
           type: 'hard_braking',
-          label: 'Hard Braking',
+          label: `Hard Braking (-${Math.round(Math.abs(deltaV) * 2.23694)} mph)`,
           time: formatTime(ts),
           timestamp: ts,
           lat,
@@ -976,14 +1197,19 @@ export class TravelTrackingService {
           speedMph,
         });
       }
-      // 3. Rapid Acceleration
-      else if (accelMps2 >= RAPID_ACCEL_MPS2 && speedMps >= 6.5 && ts - (this.lastFlagTime.accel || 0) > FLAG_COOLDOWN_MS) {
+      // 3. Rapid Acceleration (accel >= +3.2 m/s², gain >= 8 mph)
+      else if (
+        accelMps2 >= RAPID_ACCEL_MPS2 &&
+        deltaV >= MIN_EVENT_DELTA_MPS &&
+        speedMps >= 6.7 &&
+        ts - (this.lastFlagTime.accel || 0) > FLAG_COOLDOWN_MS
+      ) {
         this.lastFlagTime.accel = ts;
         j.rapidAccel += 1;
         j.incidents.push({
           id: `inc_acc_${ts}`,
           type: 'rapid_accel',
-          label: 'Rapid Acceleration',
+          label: `Rapid Accel (+${Math.round(deltaV * 2.23694)} mph)`,
           time: formatTime(ts),
           timestamp: ts,
           lat,
@@ -993,7 +1219,7 @@ export class TravelTrackingService {
       }
     }
 
-    // 4. Sustained High Speed (>= 72 mph for >= 10s)
+    // 4. Sustained High Speed (>= 70 mph for >= 8s)
     if (speedMps >= HIGH_SPEED_MPS) {
       if (j.highSpeedSinceMs === null) {
         j.highSpeedSinceMs = ts;
@@ -1071,10 +1297,6 @@ export class TravelTrackingService {
     }
   }
 
-  /**
-   * Called periodically by watchdog and when opening MemberDetailModal to close
-   * journeys that ended when the user parked/stopped and no new pings arrived.
-   */
   public async checkAndFinalizeStaleSessions(
     userId?: string,
     circleId?: string,
@@ -1111,12 +1333,17 @@ export class TravelTrackingService {
     const endPt = j.points[j.points.length - 1] || {
       lat: j.startLat,
       lng: j.startLng,
-      timestamp: j.lastPingMs,
+      timestamp: j.lastMovingTimeMs,
       speedMps: 0,
+      dopplerSpeedMps: 0,
       accuracy: 15,
+      stepDistM: 0,
     };
-    const endTime = j.pauseSinceMs && j.pauseSinceMs > j.startTime ? j.pauseSinceMs : endPt.timestamp;
-    const durationMin = Math.max(1, Math.round((endTime - j.startTime) / 60_000));
+
+    // Exact arrival timestamp = last time user actually moved (NOT +3 min after stopping!)
+    const endTime = Math.max(j.startTime, j.lastMovingTimeMs || endPt.timestamp);
+    const elapsedMs = endTime - j.startTime;
+    const durationMin = Math.max(1, Math.round(elapsedMs / 60_000));
     const mode = resolveJourneyMode(j);
 
     // Update stay anchor to destination
@@ -1131,9 +1358,15 @@ export class TravelTrackingService {
       zoneRadiusMeters: matchedDest ? matchedDest.radiusMeters : 0,
     };
 
-    // Discard phantom indoor drift that never met minimum real travel distance
+    // STRICT FINALIZE VALIDATION: discard indoor ping-pong and tiny phantom glitches!
     const minDistance = mode === 'driving' ? MIN_DRIVE_DISTANCE_M : MIN_WALK_DISTANCE_M;
-    if (j.distanceMeters < minDistance || j.points.length < 2) {
+    const minDisplacement = mode === 'driving' ? MIN_DRIVE_DISPLACEMENT_M : MIN_WALK_DISPLACEMENT_M;
+    if (
+      j.distanceMeters < minDistance ||
+      j.maxDisplacementMeters < minDisplacement ||
+      elapsedMs < MIN_JOURNEY_DURATION_MS ||
+      j.points.length < 3
+    ) {
       this.emitActivityChange();
       this.emitTripChange();
       this.schedulePersist(true);
@@ -1143,9 +1376,9 @@ export class TravelTrackingService {
     const simplified = simplifyRoutePoints(j.points, MAX_POINTS_PER_JOURNEY);
     const distanceKm = Number((j.distanceMeters / 1000).toFixed(2));
     const distanceMiles = Number((j.distanceMeters / 1609.34).toFixed(2));
-    const topSpeedMph = Math.round(j.topSpeedMps * 2.23694);
-    const durationHours = Math.max((endTime - j.startTime) / 3600000, 1 / 60);
-    const avgSpeedMph = Math.min(topSpeedMph || 999, Math.round(distanceMiles / durationHours));
+    const durationHours = Math.max(elapsedMs / 3600000, 1 / 60);
+    const avgSpeedMph = Math.round(distanceMiles / durationHours);
+    const topSpeedMph = Math.max(avgSpeedMph, Math.round(j.topSpeedMps * 2.23694));
     const dateKey = toLocalDateKey(j.startTime);
 
     const drivingFlags =
@@ -1179,6 +1412,24 @@ export class TravelTrackingService {
       };
     });
 
+    const topSpeedPoint: TopSpeedPoint | undefined =
+      j.topSpeedPoint ||
+      (() => {
+        const best = formattedPoints.reduce(
+          (acc, pt) => ((pt.speedMph || 0) > (acc?.speedMph || 0) ? pt : acc),
+          formattedPoints[0]
+        );
+        return best && (best.speedMph || 0) > 0
+          ? {
+              lat: best.lat,
+              lng: best.lng,
+              timestamp: best.timestamp || j.startTime,
+              time: best.time,
+              speedMph: Math.max(topSpeedMph, best.speedMph || 0),
+            }
+          : undefined;
+      })();
+
     // 1. Canonical ActivityLogRecord
     const activityRecord: ActivityLogRecord = {
       id: j.id,
@@ -1195,6 +1446,7 @@ export class TravelTrackingService {
       steps,
       topSpeedMph,
       avgSpeedMph,
+      topSpeedPoint,
       safetyScore,
       drivingFlags,
       incidents: j.incidents.length > 0 ? j.incidents : undefined,
@@ -1204,7 +1456,7 @@ export class TravelTrackingService {
 
     this.activityLogs = [activityRecord, ...this.activityLogs.filter((l) => l.id !== activityRecord.id)].slice(0, 300);
 
-    // 2. If driving, create canonical DrivingTripRecord with the EXACT same ID (zero duplicates!)
+    // 2. If driving, create canonical DrivingTripRecord with the EXACT same ID
     let finalizedTrip: DrivingTripRecord | null = null;
     if (mode === 'driving') {
       finalizedTrip = {
@@ -1221,6 +1473,7 @@ export class TravelTrackingService {
         distanceMiles,
         topSpeedMph,
         avgSpeedMph,
+        topSpeedPoint,
         hardBraking: j.hardBraking,
         rapidAccel: j.rapidAccel,
         highSpeed: j.highSpeed,
@@ -1250,7 +1503,7 @@ export class TravelTrackingService {
     this.emitTripChange();
     await this.persistNow();
 
-    // 3. Sync to Firestore so other family members see the exact route & driving report
+    // 3. Sync to Firestore so other family members see exact route, top speed location & flags
     if (circleId && userId) {
       const dayLogs = this.activityLogs.filter((l) => l.dateKey === dateKey).slice(0, 40);
       FirebaseService.saveRouteDay(circleId, userId, dateKey, dayLogs).catch(() => {});
@@ -1315,7 +1568,6 @@ export class TravelTrackingService {
         if (latest) {
           await FirebaseService.publishLocation(ctx.circleId, ctx.userId, latest, ctx.userName).catch(() => {});
         }
-        // Re-sync today's and yesterday's routeDays after regaining connectivity
         for (const dayIdx of [0, 1]) {
           const { dateKey } = getLocalDayRange(dayIdx);
           const dayLogs = this.activityLogs.filter((l) => l.dateKey === dateKey).slice(0, 40);
@@ -1332,7 +1584,7 @@ export class TravelTrackingService {
   }
 
   // ============================================================================
-  // Public Read API (Strictly Real Data — Zero Hardcoded/Fake Records)
+  // Public Read API
   // ============================================================================
 
   public getOngoingActivity(): ActivityLogRecord | null {
@@ -1344,11 +1596,8 @@ export class TravelTrackingService {
     const durationMin = Math.max(1, Math.round((now - j.startTime) / 60_000));
     const distanceKm = Number((j.distanceMeters / 1000).toFixed(2));
     const distanceMiles = j.distanceMeters / 1609.34;
-    const topSpeedMph = Math.round(j.topSpeedMps * 2.23694);
-    const avgSpeedMph = Math.min(
-      topSpeedMph || 999,
-      Math.round(distanceMiles / Math.max((now - j.startTime) / 3600000, 1 / 60))
-    );
+    const avgSpeedMph = Math.round(distanceMiles / Math.max((now - j.startTime) / 3600000, 1 / 60));
+    const topSpeedMph = Math.max(avgSpeedMph, Math.round(j.topSpeedMps * 2.23694));
     const drivingFlags =
       mode === 'driving'
         ? {
@@ -1380,6 +1629,7 @@ export class TravelTrackingService {
           : undefined,
       topSpeedMph,
       avgSpeedMph,
+      topSpeedPoint: j.topSpeedPoint,
       safetyScore: drivingFlags ? computeSafetyScore(drivingFlags) : undefined,
       drivingFlags,
       incidents: j.incidents.length > 0 ? j.incidents : undefined,
@@ -1440,6 +1690,8 @@ export class TravelTrackingService {
       timestamp: ts,
       dateKey: toLocalDateKey(ts),
       time: formatTime(ts),
+      timeStr: formatTime(ts),
+      description: event.description || event.subtitle,
     };
     this.customTimelineEvents = [record, ...this.customTimelineEvents].slice(0, 400);
     AsyncStorage.setItem(STORAGE_KEYS.TIMELINE_EVENTS, JSON.stringify(this.customTimelineEvents)).catch(() => {});
@@ -1517,7 +1769,7 @@ export class TravelTrackingService {
     this.offlinePingQueue = [];
     this.stayAnchor = null;
     this.activeJourney = null;
-    this.departureCandidateCount = 0;
+    this.pendingDepartureBuffer = [];
     this.geocodeCache = {};
     this.lastFlagTime = {};
     this.hasSentHomeEtaAlert = false;

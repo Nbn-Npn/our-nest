@@ -14,9 +14,11 @@ import {
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useGuardian } from '../../context/GuardianContext';
+import { KeyboardSafeView } from '../components/KeyboardSafeView';
 import { useAppDialog } from '../components/AppDialog';
 import { GOOGLE_WEB_CLIENT_ID } from '../../core/firebase';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
+import { useThemedStyles, useAppTheme } from '../theme';
 
 const ROLE_OPTIONS = ['Mom', 'Dad', 'Son', 'Daughter', 'Grandparent', 'Guardian'];
 
@@ -42,6 +44,8 @@ function friendlyAuthError(err: any): string {
 }
 
 export const AuthScreen: React.FC = () => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { signInWithEmail, signUpWithEmail, sendPasswordReset, signInWithGoogle } = useGuardian();
   const { showDialog } = useAppDialog();
 
@@ -155,11 +159,8 @@ export const AuthScreen: React.FC = () => {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.root}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <StatusBar barStyle="dark-content" backgroundColor="#FFF9EF" />
+    <KeyboardSafeView style={styles.root}>
+      <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
@@ -394,13 +395,13 @@ export const AuthScreen: React.FC = () => {
       </ScrollView>
 
       <PrivacyPolicyModal visible={showPrivacy} onClose={() => setShowPrivacy(false)} />
-    </KeyboardAvoidingView>
+    </KeyboardSafeView>
   );
 };
 
 const TOP_PAD = Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 22 : 64;
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#FFF9EF',

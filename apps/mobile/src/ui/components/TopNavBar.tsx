@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import { useAppTheme } from '../theme';
 
 interface TopNavBarProps {
   circleName?: string;
@@ -33,6 +34,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   onProfilePress,
 }) => {
   const { isLandscape, isTablet } = useResponsiveLayout();
+  const { isDark, colors } = useAppTheme();
   return (
     <View
       style={[
@@ -49,7 +51,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
       >
         {/* 1. Left: Inbox Button */}
         <TouchableOpacity
-          style={styles.inboxButton}
+          style={[styles.inboxButton, isDark && { backgroundColor: colors.navBg, borderWidth: 1, borderColor: colors.border }]}
           onPress={onInboxPress}
           activeOpacity={0.8}
         >
@@ -58,7 +60,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             height={24}
             viewBox="0 0 24 24"
             fill="none"
-            stroke="#17203A"
+            stroke={colors.textPrimary}
             strokeWidth={2.2}
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -73,11 +75,11 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
         {/* 2. Middle: Circle Name Selection Menu */}
         <TouchableOpacity
-          style={styles.circleSelectorPill}
+          style={[styles.circleSelectorPill, isDark && { backgroundColor: colors.navBg, borderWidth: 1, borderColor: colors.border }]}
           onPress={onCirclePress}
           activeOpacity={0.85}
         >
-          <Text style={styles.circleSelectorText} numberOfLines={1}>
+          <Text style={[styles.circleSelectorText, isDark && { color: colors.textPrimary }]} numberOfLines={1}>
             {circleName}
           </Text>
           <Svg
@@ -85,7 +87,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             height={18}
             viewBox="0 0 24 24"
             fill="none"
-            stroke="#4A5372"
+            stroke={colors.textSecondary}
             strokeWidth={2.6}
             strokeLinecap="round"
             strokeLinejoin="round"

@@ -14,6 +14,7 @@ import {
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { CircleMember, MotionState } from '../../types';
+import { useAppTheme } from '../theme';
 
 interface MapPeopleSheetProps {
   members: CircleMember[];
@@ -82,6 +83,7 @@ export const MapPeopleSheet: React.FC<MapPeopleSheetProps> = React.memo(({
   onOpenDetails,
 }) => {
   const { height: winH } = useWindowDimensions();
+  const { isDark, colors } = useAppTheme();
   const [isExpanded, setIsExpanded] = useState(false);
 
   // Build deduplicated Nest people list (other members first, then yourself; focused member surfaced to top when peeking)
@@ -249,7 +251,8 @@ export const MapPeopleSheet: React.FC<MapPeopleSheetProps> = React.memo(({
         key={m.user_id}
         style={[
           styles.memberRow,
-          isFocused && styles.memberRowFocused,
+          isDark && { backgroundColor: colors.card, borderColor: colors.border },
+          isFocused && (isDark ? { backgroundColor: colors.primarySoft, borderColor: colors.primary } : styles.memberRowFocused),
           !isPeekTop && idx > 0 && styles.memberRowBorder,
         ]}
         activeOpacity={0.82}
@@ -270,20 +273,20 @@ export const MapPeopleSheet: React.FC<MapPeopleSheetProps> = React.memo(({
 
         <View style={styles.infoCol}>
           <View style={styles.nameLine}>
-            <Text style={styles.memberName} numberOfLines={1}>
+            <Text style={[styles.memberName, isDark && { color: colors.textPrimary }]} numberOfLines={1}>
               {displayName}
             </Text>
-            <View style={styles.batteryChip}>
+            <View style={[styles.batteryChip, isDark && { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
               <Text style={[styles.batteryText, { color: getBatteryColor(battery) }]}>{battery}%</Text>
             </View>
           </View>
-          <Text style={styles.memberSub} numberOfLines={1}>
+          <Text style={[styles.memberSub, isDark && { color: colors.textMuted }]} numberOfLines={1}>
             {subtitle}
           </Text>
         </View>
 
         <TouchableOpacity
-          style={styles.detailsBtn}
+          style={[styles.detailsBtn, isDark && { backgroundColor: colors.primarySoft }]}
           activeOpacity={0.75}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           onPress={(e) => {
@@ -292,8 +295,8 @@ export const MapPeopleSheet: React.FC<MapPeopleSheetProps> = React.memo(({
             onOpenDetails(m);
           }}
         >
-          <Text style={styles.detailsText}>Details</Text>
-          <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
+          <Text style={[styles.detailsText, isDark && { color: colors.primary }]}>Details</Text>
+          <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke={isDark ? colors.primary : '#2F5FD0'} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
             <Path d="M9 18l6-6-6-6" />
           </Svg>
         </TouchableOpacity>
@@ -302,7 +305,7 @@ export const MapPeopleSheet: React.FC<MapPeopleSheetProps> = React.memo(({
   };
 
   return (
-    <Animated.View style={[styles.sheet, { height: sheetHeight }]}>
+    <Animated.View style={[styles.sheet, { height: sheetHeight }, isDark && { backgroundColor: colors.sheetBg, borderColor: colors.border }]}>
       <View {...panResponder.panHandlers} style={styles.handleArea}>
         <TouchableOpacity
           style={styles.handleTouch}
@@ -312,14 +315,14 @@ export const MapPeopleSheet: React.FC<MapPeopleSheetProps> = React.memo(({
             animateTo(!isExpanded);
           }}
         >
-          <View style={styles.handlePill} />
+          <View style={[styles.handlePill, isDark && { backgroundColor: '#475569' }]} />
           <View style={styles.headerMetaRow}>
-            <Text style={styles.headerLabel}>
+            <Text style={[styles.headerLabel, isDark && { color: colors.textMuted }]}>
               {isExpanded ? `Nest People (${orderedMembers.length})` : 'Nest People'}
             </Text>
             {orderedMembers.length > 1 && (
-              <View style={styles.countBadge}>
-                <Text style={styles.countBadgeText}>
+              <View style={[styles.countBadge, isDark && { backgroundColor: colors.surfaceAlt }]}>
+                <Text style={[styles.countBadgeText, isDark && { color: colors.textSecondary }]}>
                   {isExpanded ? 'Hide' : `+${orderedMembers.length - 1} more`}
                 </Text>
                 <Svg
@@ -327,7 +330,7 @@ export const MapPeopleSheet: React.FC<MapPeopleSheetProps> = React.memo(({
                   height={12}
                   viewBox="0 0 24 24"
                   fill="none"
-                  stroke="#4A5372"
+                  stroke={isDark ? colors.textSecondary : '#4A5372'}
                   strokeWidth={2.5}
                   strokeLinecap="round"
                   strokeLinejoin="round"

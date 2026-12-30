@@ -114,6 +114,7 @@ class VoipCallEngineImpl {
   private activeCallId: string | null = null;
   private onState: ((s: VoipConnectionState) => void) | null = null;
   private isMuted = false;
+  private isSpeaker = false;
   private iceRestartAttempted = false;
   private lastOfferSdp = '';
   private connectTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -198,6 +199,9 @@ class VoipCallEngineImpl {
       if (event?.streams && event.streams[0]) {
         this.remoteStream = event.streams[0] as MediaStream;
       }
+      if (Platform.OS === 'android') {
+        NativeModules.OurNestSos?.setCallAudioMode?.(true, this.isSpeaker);
+      }
     });
 
     (pc as any).addEventListener('icecandidate', (event: any) => {
@@ -223,6 +227,9 @@ class VoipCallEngineImpl {
           this.connectTimeout = null;
         }
         this.iceRestartAttempted = false;
+        if (Platform.OS === 'android') {
+          NativeModules.OurNestSos?.setCallAudioMode?.(true, this.isSpeaker);
+        }
         this.emit('connected');
       } else if (state === 'connecting') {
         this.emit('connecting');
@@ -247,6 +254,9 @@ class VoipCallEngineImpl {
           this.connectTimeout = null;
         }
         this.iceRestartAttempted = false;
+        if (Platform.OS === 'android') {
+          NativeModules.OurNestSos?.setCallAudioMode?.(true, this.isSpeaker);
+        }
         this.emit('connected');
       } else if (ice === 'disconnected') {
         this.emit('reconnecting');
@@ -284,8 +294,8 @@ class VoipCallEngineImpl {
       iceCandidatePoolSize: 4,
     } as any);
     this.pc = pc;
-    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
     this.bindPeerConnectionEvents(pc, circleId, callId, 'caller');
+    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
     const offer = await pc.createOffer({
       offerToReceiveAudio: true,
@@ -335,7 +345,9 @@ class VoipCallEngineImpl {
             const c = queuedCandidates.shift();
             await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
           }
-        } catch {}
+        } catch {
+          this.emit('failed');
+        }
       }
     });
     this.unsubs.push(unsubCall);
@@ -387,8 +399,18 @@ class VoipCallEngineImpl {
       iceCandidatePoolSize: 4,
     } as any);
     this.pc = pc;
-    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
     this.bindPeerConnectionEvents(pc, circleId, callId, 'callee');
+    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+    if (this.connectTimeout) clearTimeout(this.connectTimeout);
+    this.connectTimeout = setTimeout(() => {
+      if (this.activeCallId === callId && this.pc === pc) {
+        const st = String((pc as any).iceConnectionState || '');
+        if (st !== 'connected' && st !== 'completed') {
+          this.emit('failed');
+        }
+      }
+    }, 15000);
 
     const callRef = doc(db, 'circles', circleId, 'calls', callId);
     // Mark ACCEPTED immediately so fast taps never snap back to RINGING before caller's offer arrives
@@ -432,7 +454,9 @@ class VoipCallEngineImpl {
     const unsubOffer = onSnapshot(callRef, async (snap) => {
       const offerSdp = snap.data()?.offer?.sdp;
       if (offerSdp && offerSdp !== this.lastOfferSdp) {
-        await processOffer(offerSdp).catch(() => {});
+        await processOffer(offerSdp).catch(() => {
+          this.emit('failed');
+        });
       }
     });
     this.unsubs.push(unsubOffer);
@@ -470,6 +494,7 @@ class VoipCallEngineImpl {
   }
 
   async setSpeaker(enabled: boolean) {
+    this.isSpeaker = enabled;
     if (Platform.OS === 'android') {
       NativeModules.OurNestSos?.setCallAudioMode?.(true, enabled);
       return;
@@ -510,6 +535,7 @@ class VoipCallEngineImpl {
 
     this.activeCallId = null;
     this.isMuted = false;
+    this.isSpeaker = false;
     this.iceRestartAttempted = false;
     this.lastOfferSdp = '';
     this.emit('idle');

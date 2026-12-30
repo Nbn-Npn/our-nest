@@ -2,10 +2,12 @@ import React from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { useGuardian } from '../../context/GuardianContext';
 import { MotionState } from '../../types';
-import { Theme } from '../theme';
+import { Theme , useThemedStyles, useAppTheme } from '../theme';
 import { useAppDialog } from '../components/AppDialog';
 
 export const SettingsScreen: React.FC = () => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { currentMotionState, simulateMotionChange, simulateTamperEvent } = useGuardian();
   const { showDialog } = useAppDialog();
 
@@ -124,7 +126,7 @@ export const SettingsScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Theme.colors.background,

@@ -3,6 +3,7 @@ import * as Location from 'expo-location';
 import * as Battery from 'expo-battery';
 import { EvasionEventType, TamperAlertPacket } from '../types';
 import { LocationEngine } from './LocationEngine';
+import { LEGACY_LAN_API_ENABLED } from './api';
 
 export class AntiTamperManager {
   private static instance: AntiTamperManager;
@@ -11,6 +12,7 @@ export class AntiTamperManager {
   private gatewayUrl: string = 'http://localhost:8080';
   private isMonitoring: boolean = false;
   private networkPollInterval: any = null;
+  private batterySub: { remove(): void } | null = null;
   private lastNetworkState: boolean = true;
   private onTamperDetectedCallback: ((packet: TamperAlertPacket) => void) | null = null;
 
@@ -62,7 +64,8 @@ export class AntiTamperManager {
 
     // 2. Battery level listener for BATTERY_DEPLETED / shutdown warnings
     try {
-      Battery.addBatteryLevelListener(async ({ batteryLevel }) => {
+      this.batterySub?.remove();
+      this.batterySub = Battery.addBatteryLevelListener(async ({ batteryLevel }) => {
         if (batteryLevel <= 0.02) {
           // <= 2% battery - impending power-off
           await this.triggerLastGaspDispatch(EvasionEventType.BATTERY_DEPLETED);
@@ -95,6 +98,8 @@ export class AntiTamperManager {
 
     // Build the 32-byte dense binary packet
     const binary32 = this.build32ByteLastGasp(alertPacket);
+
+    if (!LEGACY_LAN_API_ENABLED) return;
 
     // Dispatch immediately over HTTP POST or WebSocket
     try {
@@ -191,6 +196,10 @@ export class AntiTamperManager {
     if (this.networkPollInterval) {
       clearInterval(this.networkPollInterval);
       this.networkPollInterval = null;
+    }
+    if (this.batterySub) {
+      try { this.batterySub.remove(); } catch {}
+      this.batterySub = null;
     }
   }
 }

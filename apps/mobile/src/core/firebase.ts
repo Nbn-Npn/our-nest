@@ -94,14 +94,29 @@ async function uploadFileToFirebaseStorage(
     storagePath
   )}`;
 
-  const res = await FileSystem.uploadAsync(uploadUrl, localUri, {
-    httpMethod: 'POST',
-    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-    headers: {
-      Authorization: `Firebase ${idToken}`,
-      'Content-Type': contentType,
-    },
-  });
+  let uploadSourceUri = localUri;
+  let tempFileUri: string | null = null;
+  if (localUri.startsWith('content://') && FileSystem.cacheDirectory) {
+    tempFileUri = `${FileSystem.cacheDirectory}upload_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.tmp`;
+    await FileSystem.copyAsync({ from: localUri, to: tempFileUri });
+    uploadSourceUri = tempFileUri;
+  }
+
+  let res: FileSystem.FileSystemUploadResult;
+  try {
+    res = await FileSystem.uploadAsync(uploadUrl, uploadSourceUri, {
+      httpMethod: 'POST',
+      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+      headers: {
+        Authorization: `Firebase ${idToken}`,
+        'Content-Type': contentType,
+      },
+    });
+  } finally {
+    if (tempFileUri) {
+      FileSystem.deleteAsync(tempFileUri, { idempotent: true }).catch(() => {});
+    }
+  }
 
   if (res.status < 200 || res.status >= 300) {
     let errMsg = `Storage upload failed (HTTP ${res.status}).`;
@@ -110,7 +125,7 @@ async function uploadFileToFirebaseStorage(
       if (parsed?.error?.message) errMsg = String(parsed.error.message);
     } catch {}
     if (res.status === 401 || res.status === 403) {
-      throw new Error('Photo upload blocked by permissions. Please make sure you are a member of this Nest.');
+      throw new Error(`Photo upload blocked (HTTP ${res.status}): ${errMsg}`);
     }
     throw new Error(errMsg);
   }
@@ -139,6 +154,24 @@ function guessImageContentType(uri: string): string {
   if (lower.endsWith('.gif')) return 'image/gif';
   if (lower.endsWith('.pdf')) return 'application/pdf';
   return 'image/jpeg';
+}
+
+// Recursively remove undefined keys so Firestore SDK v13 never crashes on nested arrays/objects
+function deepStripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => deepStripUndefined(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const out: Record<string, any> = {};
+    for (const k of Object.keys(value as Record<string, any>)) {
+      const v = (value as Record<string, any>)[k];
+      if (v !== undefined) {
+        out[k] = deepStripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
 }
 
 // Remove undefined keys so Firestore SDK never crashes on setDoc/updateDoc
@@ -472,21 +505,72 @@ export const FirebaseService = {
     avatarUrl?: string;
     initial?: string;
   }) {
-    if (!userId) return;
-    const userRef = doc(db, 'users', userId);
+    const targetUid = auth.currentUser?.uid || userId;
+    if (!targetUid) return;
+    const userRef = doc(db, 'users', targetUid);
+    const trimmedEmail = (data.email || '').trim();
+    const validEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmedEmail) ? trimmedEmail.slice(0, 150) : undefined;
     const payload = stripUndefined({
-      id: userId,
-      name: data.name || 'Member',
-      phone: data.phone || undefined,
-      email: data.email && data.email.includes('@') ? data.email : undefined,
-      role: data.role,
-      birthday: data.birthday,
-      avatarColor: data.avatarColor,
-      avatarUrl: data.avatarUrl,
-      initial: data.initial || (data.name ? data.name.trim().charAt(0).toUpperCase() : undefined),
+      id: targetUid,
+      name: (data.name || 'Member').trim().slice(0, 100) || 'Member',
+      phone: data.phone ? data.phone.trim().slice(0, 30) : undefined,
+      email: validEmail,
+      role: data.role ? data.role.trim().slice(0, 50) : undefined,
+      birthday: data.birthday ? data.birthday.trim().slice(0, 30) : undefined,
+      avatarColor: data.avatarColor ? data.avatarColor.trim().slice(0, 30) : undefined,
+      avatarUrl: data.avatarUrl !== undefined ? data.avatarUrl.slice(0, 500) : undefined,
+      initial: (data.initial || (data.name ? data.name.trim().charAt(0).toUpperCase() : '')).slice(0, 10) || undefined,
       updatedAt: serverTimestamp(),
     });
     await setDoc(userRef, payload, { merge: true });
+  },
+
+  // Update member profile fields inside an active circle
+  async updateMemberProfile(
+    circleId: string,
+    userId: string,
+    updates: {
+      name?: string;
+      role?: string;
+      phoneNumber?: string;
+      email?: string;
+      color?: string;
+      avatarUrl?: string;
+      avatar_url?: string;
+      avatarInitial?: string;
+      avatar_initial?: string;
+    }
+  ) {
+    const targetUid = auth.currentUser?.uid || userId;
+    if (!circleId || !targetUid) return;
+    const memberRef = doc(db, 'circles', circleId, 'members', targetUid);
+    const payload = stripUndefined({
+      name: updates.name ? updates.name.trim().slice(0, 100) : undefined,
+      role: updates.role ? updates.role.trim().slice(0, 50) : undefined,
+      phoneNumber: updates.phoneNumber !== undefined ? updates.phoneNumber.trim().slice(0, 30) : undefined,
+      phone_number: updates.phoneNumber !== undefined ? updates.phoneNumber.trim().slice(0, 30) : undefined,
+      email: updates.email !== undefined ? updates.email.trim().slice(0, 150) : undefined,
+      color: updates.color ? updates.color.trim().slice(0, 30) : undefined,
+      avatarUrl: updates.avatarUrl !== undefined ? updates.avatarUrl.slice(0, 500) : undefined,
+      avatar_url: updates.avatar_url !== undefined ? updates.avatar_url.slice(0, 500) : undefined,
+      avatarInitial: updates.avatarInitial ? updates.avatarInitial.slice(0, 10) : undefined,
+      avatar_initial: updates.avatar_initial ? updates.avatar_initial.slice(0, 10) : undefined,
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(memberRef, payload, { merge: true });
+
+    // Keep live location doc avatar in sync so Map, People sheet, and Chat share one canonical photo
+    if (updates.avatarUrl !== undefined || updates.name || updates.color || updates.role) {
+      const locRef = doc(db, 'circles', circleId, 'locations', targetUid);
+      const locPatch = stripUndefined({
+        userName: updates.name ? updates.name.trim().slice(0, 100) : undefined,
+        role: updates.role ? updates.role.trim().slice(0, 50) : undefined,
+        avatarColor: updates.color ? updates.color.trim().slice(0, 30) : undefined,
+        avatarUrl: updates.avatarUrl !== undefined ? (updates.avatarUrl ? updates.avatarUrl.slice(0, 500) : null) : undefined,
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(locRef, locPatch).catch(() => {});
+    }
   },
 
   // Create Circle + exact-lookup invite code doc
@@ -789,6 +873,9 @@ export const FirebaseService = {
       ...alert,
       id: alertRef.id,
       circleId,
+      title: String(alert.title || 'OUR NEST Alert').trim().slice(0, 150) || 'OUR NEST Alert',
+      subtitle: alert.subtitle ? String(alert.subtitle).trim().slice(0, 250) : undefined,
+      userName: alert.userName ? String(alert.userName).trim().slice(0, 100) : undefined,
       timestamp: alert.timestamp || Date.now(),
       dismissed: false,
       createdAt: serverTimestamp(),
@@ -927,11 +1014,16 @@ export const FirebaseService = {
     await setDoc(locRef, payload, { merge: true });
 
     const memberRef = doc(db, 'circles', circleId, 'members', userId);
-    await updateDoc(memberRef, {
+    const memberPatch: Record<string, any> = {
       statusText,
       batteryPct,
       lastSeen: serverTimestamp(),
-    }).catch(() => {});
+    };
+    if (avatarUrl && avatarUrl.startsWith('http')) {
+      memberPatch.avatarUrl = avatarUrl.slice(0, 500);
+      memberPatch.avatar_url = avatarUrl.slice(0, 500);
+    }
+    await updateDoc(memberRef, memberPatch).catch(() => {});
   },
 
     // Real-time listener for circle members metadata (so newly joined members appear immediately)
@@ -1090,10 +1182,11 @@ export const FirebaseService = {
     if (uri.startsWith('data:')) {
       throw new Error('Base64 avatars are not supported in Firestore. Please choose a photo file.');
     }
+    const targetUid = auth.currentUser?.uid || userId;
     const contentType = guessImageContentType(uri);
     const ext = contentType === 'image/png' ? 'png' : contentType === 'image/webp' ? 'webp' : 'jpg';
     const filename = `avatar_${Date.now()}.${ext}`;
-    return await uploadFileToFirebaseStorage(`users/${userId}/avatar/${filename}`, uri, contentType);
+    return await uploadFileToFirebaseStorage(`users/${targetUid}/avatar/${filename}`, uri, contentType);
   },
 
   // Upload Circle Media (Documents, Gallery, Recipes, Prescriptions, Notes) to Firebase Storage
@@ -1176,15 +1269,15 @@ export const FirebaseService = {
       id: msgRef.id,
       circleId,
       senderId: msg.senderId,
-      senderName: msg.senderName,
-      senderRole: msg.senderRole || 'Member',
+      senderName: String(msg.senderName || 'Member').trim().slice(0, 100),
+      senderRole: String(msg.senderRole || 'Member').trim().slice(0, 50),
       threadId: msg.threadId || 'group',
       recipientId: msg.recipientId || null,
-      avatarColor: msg.avatarColor,
-      avatarInitial: msg.avatarInitial,
+      avatarColor: msg.avatarColor ? String(msg.avatarColor).slice(0, 30) : undefined,
+      avatarInitial: msg.avatarInitial ? String(msg.avatarInitial).slice(0, 10) : undefined,
       messageType: inferredType,
-      text: (msg.text || '').trim(),
-      imageUrl: msg.imageUrl || null,
+      text: (msg.text || '').trim().slice(0, 2000),
+      imageUrl: msg.imageUrl ? String(msg.imageUrl).slice(0, 1000) : null,
       audioUrl: msg.audioUrl || null,
       audioDurationSec: msg.audioDurationSec !== undefined ? Math.max(0, Math.min(600, Math.round(msg.audioDurationSec))) : undefined,
       timestamp: Date.now(),
@@ -1311,7 +1404,10 @@ export const FirebaseService = {
   // Driving Trips Cloud Sync
   async recordCloudTrip(circleId: string, trip: any) {
     if (!circleId) return;
-    const tripRef = doc(collection(db, 'circles', circleId, 'trips'));
+    const rawId = typeof trip.id === 'string' && trip.id.trim().length > 0 && !trip.id.includes('/') ? trip.id.trim() : '';
+    const tripRef = rawId
+      ? doc(db, 'circles', circleId, 'trips', rawId)
+      : doc(collection(db, 'circles', circleId, 'trips'));
     const rawPoints: any[] = Array.isArray(trip.routePoints) ? trip.routePoints : [];
     const maxPts = 120;
     const step = rawPoints.length > maxPts ? Math.ceil(rawPoints.length / maxPts) : 1;
@@ -1373,29 +1469,38 @@ export const FirebaseService = {
   async saveHubData(circleId: string, hub: any, updatedBy?: string) {
     if (!circleId || !hub) return;
     const hubRef = doc(db, 'circles', circleId, 'hub', 'state');
-    const payload = stripUndefined({
-      lists: hub.lists || [],
-      calendar: hub.calendar || [],
-      budget: hub.budget || { monthlyLimit: 2500, transactions: [] },
-      documents: hub.documents || [],
-      documentFolders: hub.documentFolders || [],
-      specialDays: hub.specialDays || [],
-      meals: hub.meals || {},
-      pantry: hub.pantry || [],
-      timetable: hub.timetable || [],
-      recipes: hub.recipes || [],
-      gallery: hub.gallery || [],
-      galleryAlbums: hub.galleryAlbums || [],
-      notes: hub.notes || [],
-      tasks: hub.tasks || [],
-      kidAppControls: hub.kidAppControls || [],
-      iceCards: hub.iceCards || [],
-      prescriptions: hub.prescriptions || [],
-      seniorSuggestions: hub.seniorSuggestions || [],
-      seniorHistory: hub.seniorHistory || [],
-      updatedBy: updatedBy || auth.currentUser?.uid,
+    const rawBudget = hub.budget && typeof hub.budget === 'object' ? hub.budget : { monthlyLimit: 2500, transactions: [] };
+    const safeBudget = {
+      ...rawBudget,
+      monthlyLimit: Math.max(0, Number.isFinite(Number(rawBudget.monthlyLimit)) ? Number(rawBudget.monthlyLimit) : 2500),
+      transactions: Array.isArray(rawBudget.transactions) ? rawBudget.transactions.slice(0, 500) : [],
+      subscriptions: Array.isArray(rawBudget.subscriptions) ? rawBudget.subscriptions.slice(0, 100) : [],
+    };
+    const payload = {
+      ...deepStripUndefined({
+        lists: (hub.lists || []).slice(0, 50),
+        calendar: (hub.calendar || []).slice(0, 300),
+        budget: safeBudget,
+        documents: (hub.documents || []).slice(0, 200),
+        documentFolders: (hub.documentFolders || []).slice(0, 50),
+        specialDays: (hub.specialDays || []).slice(0, 100),
+        meals: hub.meals || {},
+        pantry: (hub.pantry || []).slice(0, 300),
+        timetable: (hub.timetable || []).slice(0, 100),
+        recipes: (hub.recipes || []).slice(0, 150),
+        gallery: (hub.gallery || []).slice(0, 200),
+        galleryAlbums: (hub.galleryAlbums || []).slice(0, 50),
+        notes: (hub.notes || []).slice(0, 200),
+        tasks: (hub.tasks || []).slice(0, 200),
+        kidAppControls: (hub.kidAppControls || []).slice(0, 20),
+        iceCards: (hub.iceCards || []).slice(0, 50),
+        prescriptions: (hub.prescriptions || []).slice(0, 100),
+        seniorSuggestions: (hub.seniorSuggestions || []).slice(0, 100),
+        seniorHistory: (hub.seniorHistory || []).slice(0, 100),
+        updatedBy: updatedBy || auth.currentUser?.uid,
+      }),
       updatedAt: serverTimestamp(),
-    });
+    };
     await setDoc(hubRef, payload, { merge: true }).catch(() => {});
   },
 
@@ -1535,11 +1640,10 @@ export const FirebaseService = {
     // Safe Firestore doc ID derived from token
     const tokenId = cleanToken.replace(/[^a-zA-Z0-9_-]/g, '').slice(-120) || 'default';
     await Promise.all([
-      setDoc(
-        doc(db, 'users', userId),
-        { fcmToken: cleanToken, updatedAt: serverTimestamp() },
-        { merge: true }
-      ).catch(() => {}),
+      updateDoc(doc(db, 'users', userId), {
+        fcmToken: cleanToken,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {}),
       setDoc(
         doc(db, 'users', userId, 'fcmTokens', tokenId),
         { token: cleanToken, updatedAt: serverTimestamp() },
@@ -1588,7 +1692,30 @@ export const FirebaseService = {
         steps: typeof a.steps === 'number' ? a.steps : undefined,
         topSpeedMph: typeof a.topSpeedMph === 'number' ? a.topSpeedMph : undefined,
         avgSpeedMph: typeof a.avgSpeedMph === 'number' ? a.avgSpeedMph : undefined,
+        topSpeedPoint: a.topSpeedPoint
+          ? stripUndefined({
+              lat: Number(a.topSpeedPoint.lat),
+              lng: Number(a.topSpeedPoint.lng),
+              time: String(a.topSpeedPoint.time || ''),
+              timestamp: Number(a.topSpeedPoint.timestamp || 0),
+              speedMph: Number(a.topSpeedPoint.speedMph || 0),
+            })
+          : undefined,
         drivingFlags: a.drivingFlags || undefined,
+        incidents: Array.isArray(a.incidents)
+          ? a.incidents.slice(0, 20).map((inc: any) =>
+              stripUndefined({
+                id: String(inc.id || ''),
+                type: String(inc.type || 'hard_braking'),
+                label: String(inc.label || 'Event'),
+                time: String(inc.time || ''),
+                timestamp: Number(inc.timestamp || 0),
+                lat: Number(inc.lat),
+                lng: Number(inc.lng),
+                speedMph: Number(inc.speedMph || 0),
+              })
+            )
+          : undefined,
         safetyScore: typeof a.safetyScore === 'number' ? a.safetyScore : undefined,
         points: sampled,
       });
@@ -1778,6 +1905,7 @@ export const FirebaseService = {
     lng: number,
     meta?: { senderName?: string; message?: string; phone?: string }
   ) {
+    if (!circleId || !userId) return '';
     const sosRef = doc(collection(db, 'circles', circleId, 'emergencies'));
     const senderName = (meta?.senderName || 'Family Member').trim().slice(0, 100);
     const message = (

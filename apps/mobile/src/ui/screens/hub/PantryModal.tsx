@@ -21,6 +21,7 @@ import {
 import { useAppDialog } from '../../components/AppDialog';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../../theme';
 
 interface PantryModalProps {
   visible: boolean;
@@ -78,6 +79,8 @@ export const PantryModal: React.FC<PantryModalProps> = ({
   onClose,
   onOpenMealSuggestions,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const { isTablet, isLandscape, modalMaxWidth } = useResponsiveLayout();
@@ -276,12 +279,12 @@ export const PantryModal: React.FC<PantryModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -290,7 +293,7 @@ export const PantryModal: React.FC<PantryModalProps> = ({
             <Text style={styles.headerSub}>Track stock & auto-fill groceries</Text>
           </View>
           <TouchableOpacity
-            style={[styles.iconCircleBtn, { backgroundColor: '#ECFDF5' }]}
+            style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#ECFDF5', __isDark, 'input') }]}
             onPress={() => setIsAdding((prev) => !prev)}
           >
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.5}>
@@ -616,10 +619,10 @@ export const PantryModal: React.FC<PantryModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FBF6EE' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

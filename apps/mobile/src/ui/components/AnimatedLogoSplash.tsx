@@ -112,13 +112,13 @@ export const AnimatedLogoSplash: React.FC<AnimatedLogoSplashProps> = ({
       Animated.parallel([
         Animated.timing(dashOffset, {
           toValue: 0,
-          duration: 1350,
+          duration: 720,
           easing: Easing.inOut(Easing.cubic),
           useNativeDriver: false,
         }),
         Animated.timing(logoScale, {
           toValue: 1.03,
-          duration: 1350,
+          duration: 720,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
@@ -132,18 +132,18 @@ export const AnimatedLogoSplash: React.FC<AnimatedLogoSplashProps> = ({
         }),
         Animated.timing(textOpacity, {
           toValue: 1,
-          duration: 400,
+          duration: 240,
           easing: Easing.out(Easing.ease),
           useNativeDriver: true,
         }),
         Animated.timing(textTranslateY, {
           toValue: 0,
-          duration: 400,
+          duration: 240,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
       ]),
-      Animated.delay(220),
+      Animated.delay(120),
     ]).start(({ finished }) => {
       if (!finished || !mountedRef.current) return;
       if (readyRef.current) {

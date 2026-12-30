@@ -51,12 +51,13 @@ export const IncomingSosAlarmModal: React.FC<IncomingSosAlarmModalProps> = ({
   const message = String(
     emergency.message || `${senderName} triggered an Emergency SOS. Please respond immediately.`
   );
-  const lat = emergency.latitude != null ? Number(emergency.latitude) : null;
-  const lng = emergency.longitude != null ? Number(emergency.longitude) : null;
+  const rawLat = emergency.latitude !== undefined && emergency.latitude !== null && String(emergency.latitude).trim() !== '' ? Number(emergency.latitude) : NaN;
+  const rawLng = emergency.longitude !== undefined && emergency.longitude !== null && String(emergency.longitude).trim() !== '' ? Number(emergency.longitude) : NaN;
+  const hasValidCoords = Number.isFinite(rawLat) && Number.isFinite(rawLng) && !(rawLat === 0 && rawLng === 0);
   const phone = emergency.phone ? String(emergency.phone).trim() : '';
 
   return (
-    <Modal visible={visible} animationType="fade" onRequestClose={onSilence}>
+    <Modal visible={visible} statusBarTranslucent animationType="fade" onRequestClose={() => {}}>
       <StatusBar barStyle="light-content" backgroundColor="#7F1D1D" />
       <View style={styles.root}>
         <View style={styles.badge}>
@@ -75,9 +76,9 @@ export const IncomingSosAlarmModal: React.FC<IncomingSosAlarmModalProps> = ({
         <View style={styles.msgCard}>
           <Text style={styles.msgLabel}>SOS MESSAGE</Text>
           <Text style={styles.msgText}>{message}</Text>
-          {lat != null && lng != null && (
+          {hasValidCoords && (
             <Text style={styles.coordsText}>
-              GPS: {lat.toFixed(5)}, {lng.toFixed(5)}
+              GPS: {rawLat.toFixed(5)}, {rawLng.toFixed(5)}
             </Text>
           )}
         </View>

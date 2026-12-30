@@ -14,6 +14,8 @@ import { Audio } from 'expo-av';
 import { CircleMember } from '../../types';
 import { useAppDialog } from '../components/AppDialog';
 import { useGuardian } from '../../context/GuardianContext';
+import { LockLineIcon } from '../components/LineArtIcons';
+import { useThemedStyles, useAppTheme } from '../theme';
 
 interface EmergencyAudioModalProps {
   visible: boolean;
@@ -28,6 +30,8 @@ export const EmergencyAudioModal: React.FC<EmergencyAudioModalProps> = ({
   member,
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { showDialog } = useAppDialog();
   const {
     startAmbientAudio,
@@ -306,7 +310,10 @@ export const EmergencyAudioModal: React.FC<EmergencyAudioModalProps> = ({
                 </Text>
               </View>
               <View style={styles.streamInfoItem}>
-                <Text style={styles.streamCodecText}>🔒 E2E Encrypted Opus</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <LockLineIcon size={13} color="#10B981" />
+                  <Text style={styles.streamCodecText}>E2E Encrypted Opus</Text>
+                </View>
               </View>
             </View>
           </View>
@@ -446,7 +453,7 @@ export const EmergencyAudioModal: React.FC<EmergencyAudioModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.75)',

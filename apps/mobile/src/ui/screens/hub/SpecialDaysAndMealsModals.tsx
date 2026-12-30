@@ -31,6 +31,7 @@ import { useAppDialog } from '../../components/AppDialog';
 import { FamilyCalendarGrid } from '../../components/FamilyCalendarGrid';
 import { useResponsiveLayout } from '../../hooks/useResponsiveLayout';
 import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../../theme';
 
 interface HubModalBaseProps {
   visible: boolean;
@@ -55,6 +56,8 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
   specialDays,
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
@@ -107,12 +110,12 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -121,7 +124,7 @@ export const SpecialDaysModal: React.FC<HubModalBaseProps & { specialDays: Famil
             <Text style={styles.headerSub}>Countdown to milestones</Text>
           </View>
           <TouchableOpacity
-            style={[styles.iconCircleBtn, { backgroundColor: '#FEF3C7' }]}
+            style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#FEF3C7', __isDark, 'input') }]}
             onPress={() => setIsAdding(!isAdding)}
           >
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.5}>
@@ -278,6 +281,8 @@ export const MealsModal: React.FC<
   onOpenPantry,
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const { isTablet, isLandscape, modalMaxWidth } = useResponsiveLayout();
@@ -442,12 +447,12 @@ export const MealsModal: React.FC<
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -512,7 +517,7 @@ export const MealsModal: React.FC<
                   </View>
                   {onOpenPantry && (
                     <TouchableOpacity
-                      style={[styles.yearlyPill, { backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0' }]}
+                      style={[styles.yearlyPill, { backgroundColor: adaptColorForDark('#ECFDF5', __isDark, 'input'), borderWidth: 1, borderColor: '#A7F3D0' }]}
                       onPress={() => {
                         onClose();
                         onOpenPantry();
@@ -697,7 +702,7 @@ export const MealsModal: React.FC<
                   {recipes.map((r) => (
                     <TouchableOpacity
                       key={r.id}
-                      style={[styles.yearlyPill, { backgroundColor: '#FFF7ED', borderColor: '#FDBA74' }]}
+                      style={[styles.yearlyPill, { backgroundColor: adaptColorForDark('#FFF7ED', __isDark, 'input'), borderColor: '#FDBA74' }]}
                       onPress={() => handleUpdateMeal('dinner', r.title)}
                     >
                       <Text style={[styles.yearlyPillText, { color: '#C2410C' }]}>+ {r.title}</Text>
@@ -725,10 +730,10 @@ export const MealsModal: React.FC<
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

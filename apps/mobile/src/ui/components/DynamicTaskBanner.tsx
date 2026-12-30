@@ -10,6 +10,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import { CircleHubData } from '../../core/FamilyHubService';
 import { LiveWeatherData } from '../../core/WeatherService';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../theme';
 
 export type BannerTargetTool = 'tasks' | 'calendar' | 'elderlyCare';
 
@@ -29,6 +30,8 @@ function samePerson(a?: string, b?: string): boolean {
 
 export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
   ({ hubData, currentUserName, safetyTimers = [], elderlyCheckIns = [], liveWeather = null, onOpenTool }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
     const bannerScrollRef = useRef<ScrollView | null>(null);
     const [bannerIndex, setBannerIndex] = useState(0);
     const { width: winW } = useWindowDimensions();
@@ -151,8 +154,8 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
                 styles.bannerSlide,
                 {
                   width: bannerWidth,
-                  backgroundColor: slide.bg,
-                  borderColor: `${slide.accent}40`,
+                  backgroundColor: adaptColorForDark(slide.bg, __isDark, 'bg'),
+                  borderColor: __isDark ? `${slide.accent}55` : `${slide.accent}40`,
                 },
               ]}
               onPress={() => {
@@ -199,7 +202,7 @@ export const DynamicTaskBanner: React.FC<DynamicTaskBannerProps> = React.memo(
   }
 );
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   bannerWrap: {
     gap: 8,
     marginBottom: 4,

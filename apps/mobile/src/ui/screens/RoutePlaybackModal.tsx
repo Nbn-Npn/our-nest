@@ -19,6 +19,9 @@ import { TravelPoint } from '../../data/travelHistory';
 import { LEAFLET_CSS, LEAFLET_JS } from '../components/leafletBundle';
 import { useGuardian } from '../../context/GuardianContext';
 import { RoadRoutingService, RoadCoord } from '../../core/RoadRoutingService';
+import { DrivingIncident, TopSpeedPoint } from '../../core/TravelTrackingService';
+import { SpeedLineIcon } from '../components/LineArtIcons';
+import { useAppTheme, useThemedStyles } from '../theme';
 
 function convertUriToBase64(uri: string): Promise<string> {
   return new Promise((resolve) => {
@@ -52,6 +55,8 @@ interface RoutePlaybackModalProps {
   timeRange?: string;
   customPoints?: TravelPoint[];
   routeMode?: 'driving' | 'walking';
+  topSpeedPoint?: TopSpeedPoint;
+  incidents?: DrivingIncident[];
   onClose: () => void;
 }
 
@@ -66,9 +71,13 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
   timeRange = 'Today',
   customPoints,
   routeMode = 'driving',
+  topSpeedPoint,
+  incidents = [],
   onClose,
 }) => {
   const { deviceId, userProfile } = useGuardian();
+  const { isDark } = useAppTheme();
+  const styles = useThemedStyles(baseStyles);
 
   const isMe =
     member.user_id === deviceId ||
@@ -112,6 +121,31 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
     );
   }, [customPoints]);
   const totalPoints = points.length;
+
+  const effectiveTopSpeed = useMemo<TopSpeedPoint | null>(() => {
+    if (topSpeedPoint && Number.isFinite(topSpeedPoint.lat) && Number.isFinite(topSpeedPoint.lng) && topSpeedPoint.speedMph > 0) {
+      return topSpeedPoint;
+    }
+    let best: TopSpeedPoint | null = null;
+    for (const pt of points as any[]) {
+      const mph =
+        typeof pt.speedMph === 'number'
+          ? pt.speedMph
+          : typeof pt.speed === 'string'
+          ? parseInt(pt.speed, 10) || 0
+          : 0;
+      if (mph >= 2 && (!best || mph > best.speedMph)) {
+        best = {
+          lat: pt.lat,
+          lng: pt.lng,
+          timestamp: pt.timestamp || 0,
+          time: pt.time || '--',
+          speedMph: mph,
+        };
+      }
+    }
+    return best;
+  }, [topSpeedPoint, points]);
 
   const initialRoad: RoadCoord[] = useMemo(() => {
     return points.map((p) => ({ lat: p.lat, lng: p.lng }));
@@ -275,7 +309,8 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
   </script>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; }
-    html, body, #map { width:100%; height:100%; background:#e2e8f0; }
+    html, body, #map { width:100%; height:100%; background:${isDark ? '#0B1120' : '#e2e8f0'}; }
+    ${isDark ? '.leaflet-tile-pane { filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(94%) saturate(80%); }' : ''}
     .playback-avatar-marker {
       display: flex;
       flex-direction: column;
@@ -384,14 +419,40 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
       } catch(e) {}
     };
 
-    // Waypoint dots
+    // Waypoint dots (start & end pins + sparse dots)
     points.forEach(function(pt, idx) {
       var isStart = idx === 0;
       var isEnd = idx === points.length - 1;
+      if (!isStart && !isEnd && points.length > 20 && idx % Math.ceil(points.length / 16) !== 0) return;
       var bg = isStart ? '#10B981' : isEnd ? '${avatarColor}' : '#64748B';
-      var dotHtml = '<div style="width:14px; height:14px; border-radius:50%; background:' + bg + '; border:2.5px solid #FFFFFF; box-shadow:0 2px 6px rgba(0,0,0,0.3);"></div>';
-      var dotIcon = L.divIcon({ className: '', html: dotHtml, iconSize: [14, 14], iconAnchor: [7, 7] });
+      var sz = (isStart || isEnd) ? 14 : 8;
+      var dotHtml = '<div style="width:' + sz + 'px; height:' + sz + 'px; border-radius:50%; background:' + bg + '; border:2px solid #FFFFFF; box-shadow:0 2px 6px rgba(0,0,0,0.3);"></div>';
+      var dotIcon = L.divIcon({ className: '', html: dotHtml, iconSize: [sz, sz], iconAnchor: [sz/2, sz/2] });
       L.marker([pt.lat, pt.lng], { icon: dotIcon }).addTo(map);
+    });
+
+    // Top Speed Location Pin (exact GPS coordinate where peak speed occurred)
+    var topSpeedPt = ${JSON.stringify(effectiveTopSpeed)};
+    if (topSpeedPt && typeof topSpeedPt.lat === 'number' && typeof topSpeedPt.lng === 'number' && topSpeedPt.speedMph > 0) {
+      var tsHtml = '<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">' +
+        '<div style="background:#0F172A;color:#F8FAFC;font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:10px;white-space:nowrap;border:1.5px solid #F59E0B;box-shadow:0 3px 10px rgba(0,0,0,0.32);">Top ' + topSpeedPt.speedMph + ' mph' + (topSpeedPt.time ? ' · ' + topSpeedPt.time : '') + '</div>' +
+        '<div style="width:12px;height:12px;border-radius:50%;background:#F59E0B;border:2.5px solid #FFFFFF;margin-top:3px;box-shadow:0 2px 6px rgba(0,0,0,0.35);"></div>' +
+      '</div>';
+      var tsIcon = L.divIcon({ className: '', html: tsHtml, iconSize: [0, 0], iconAnchor: [0, 0] });
+      L.marker([topSpeedPt.lat, topSpeedPt.lng], { icon: tsIcon, zIndexOffset: 900 }).addTo(map);
+    }
+
+    // Driving Incident / Flag Pins at exact GPS locations
+    var flagPins = ${JSON.stringify(incidents || [])};
+    flagPins.forEach(function(inc) {
+      if (!inc || typeof inc.lat !== 'number' || typeof inc.lng !== 'number') return;
+      var col = inc.type === 'rapid_accel' ? '#0D9488' : (inc.type === 'high_speed' ? '#F59E0B' : (inc.type === 'phone_usage' ? '#7C3AED' : '#EF4444'));
+      var fHtml = '<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">' +
+        '<div style="background:#FFFFFF;color:#0F172A;font-size:10px;font-weight:800;padding:2px 7px;border-radius:10px;white-space:nowrap;border:1.5px solid ' + col + ';box-shadow:0 2px 8px rgba(0,0,0,0.22);">' + String(inc.label || 'Flag').replace(/</g, '') + '</div>' +
+        '<div style="width:11px;height:11px;border-radius:50%;background:' + col + ';border:2px solid #FFFFFF;margin-top:2px;"></div>' +
+      '</div>';
+      var fIcon = L.divIcon({ className: '', html: fHtml, iconSize: [0, 0], iconAnchor: [0, 0] });
+      L.marker([inc.lat, inc.lng], { icon: fIcon, zIndexOffset: 850 }).addTo(map);
     });
 
     try {
@@ -490,7 +551,7 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
             activeOpacity={0.75}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
-            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
               <Path d="m15 18-6-6 6-6" />
             </Svg>
           </TouchableOpacity>
@@ -499,7 +560,7 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
             <Text style={styles.headerTitle}>{realName}'s Route</Text>
             <Text style={styles.headerSubtitle}>
               {points.length >= 2
-                ? `${timeRange} · ${points.length} GPS points`
+                ? `${timeRange} · ${points[0]?.time || '--'} – ${points[points.length - 1]?.time || '--'}${effectiveTopSpeed ? ` · Top ${effectiveTopSpeed.speedMph} mph` : ''}`
                 : `${timeRange} · No route recorded`}
             </Text>
           </View>
@@ -609,7 +670,7 @@ const RoutePlaybackModalInner: React.FC<Omit<RoutePlaybackModalProps, 'member'> 
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#FFFFFF',

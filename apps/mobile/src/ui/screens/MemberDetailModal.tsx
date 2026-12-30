@@ -12,12 +12,13 @@ import {
   useWindowDimensions,
   Share,
   Image,
+  BackHandler,
 } from 'react-native';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import * as Battery from 'expo-battery';
 import { CircleMember, UserRole, MotionState, ActivityMode } from '../../types';
-import { Theme } from '../theme';
+import { Theme, useAppTheme, useThemedStyles, adaptColorForDark } from '../theme';
 import { TravelPoint } from '../../data/travelHistory';
 import { useGuardian } from '../../context/GuardianContext';
 import { GhostModeModal } from './GhostModeModal';
@@ -32,7 +33,18 @@ import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollVie
 import { DrivingRouteMapModal } from './DrivingRouteMapModal';
 import { DrivingReportModal } from './DrivingReportModal';
 import { TimelineHistoryModal } from './TimelineHistoryModal';
-import { TravelTrackingService, ActivityLogRecord, getLocalDayRange } from '../../core/TravelTrackingService';
+import { TravelTrackingService, ActivityLogRecord, TopSpeedPoint, DrivingIncident, getLocalDayRange } from '../../core/TravelTrackingService';
+import {
+  ModeLineIcon,
+  motionStateToMode,
+  ClockLineIcon,
+  DistanceLineIcon,
+  StepsLineIcon,
+  FlagLineIcon,
+  SpeedLineIcon,
+  ZapLineIcon,
+  CheckLineIcon,
+} from '../components/LineArtIcons';
 import { FamilyHubService, KidAppControlProfile } from '../../core/FamilyHubService';
 import { AppControlModal } from './hub/AppControlAndTasksModals';
 
@@ -49,6 +61,8 @@ interface MemberEventSegment {
   steps?: number;
   topSpeedMph?: number;
   avgSpeedMph?: number;
+  topSpeedPoint?: TopSpeedPoint;
+  incidents?: DrivingIncident[];
   drivingFlags?: {
     hardBraking: number;
     rapidAccel: number;
@@ -112,6 +126,8 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
     userProfile,
   } = useGuardian();
   const { showDialog } = useAppDialog();
+  const { isDark, colors: themeColors } = useAppTheme();
+  const styles = useThemedStyles(baseStyles);
 
   const isMe =
     member.user_id === deviceId ||
@@ -167,25 +183,19 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   const isDriving = effectiveMotion === MotionState.DRIVING || speed > 8.5;
 
   let motionLabel = 'Stationary';
-  let motionIcon = '⏸️';
-  if (effectiveMotion === MotionState.FLYING || speed > 85 || effectiveSpeedMps > 38) {
+  const motionMode = motionStateToMode(effectiveMotion, effectiveSpeedMps);
+  if (motionMode === 'flying') {
     motionLabel = `Flying · ${speed} mph`;
-    motionIcon = '✈️';
-  } else if (effectiveMotion === MotionState.METRO) {
+  } else if (motionMode === 'metro') {
     motionLabel = `Metro · ${speed} mph`;
-    motionIcon = '🚇';
-  } else if (isDriving) {
+  } else if (motionMode === 'driving') {
     motionLabel = `Driving · ${speed} mph`;
-    motionIcon = '🚗';
-  } else if (effectiveMotion === MotionState.RUNNING || (effectiveSpeedMps >= 2.2 && effectiveSpeedMps <= 5.5)) {
+  } else if (motionMode === 'running') {
     motionLabel = speed > 0 ? `Running · ${speed} mph` : 'Running';
-    motionIcon = '🏃';
-  } else if (effectiveMotion === MotionState.WALKING || (effectiveSpeedMps >= 0.4 && speed <= 8.5)) {
+  } else if (motionMode === 'walking') {
     motionLabel = speed > 0 ? `Walking · ${speed} mph` : 'Walking';
-    motionIcon = '🚶';
   } else {
     motionLabel = 'Stationary';
-    motionIcon = '⏸️';
   }
 
   // Kid detection
@@ -224,6 +234,8 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   const [isRoutePlaybackOpen, setIsRoutePlaybackOpen] = useState<boolean>(false);
   const [playbackEventPoints, setPlaybackEventPoints] = useState<TravelPoint[] | undefined>(undefined);
   const [playbackEventMode, setPlaybackEventMode] = useState<'driving' | 'walking'>('driving');
+  const [playbackTopSpeedPoint, setPlaybackTopSpeedPoint] = useState<TopSpeedPoint | undefined>(undefined);
+  const [playbackIncidents, setPlaybackIncidents] = useState<DrivingIncident[] | undefined>(undefined);
   const [isTimelineHistoryModalOpen, setIsTimelineHistoryModalOpen] = useState<boolean>(false);
   const [planDays, setPlanDays] = useState<15 | 30>(15);
   const [selectedDayIndex, setSelectedDayIndex] = useState<number>(0);
@@ -333,16 +345,18 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   const dayActivityLogs = useMemo(() => {
     const { dateKey } = getLocalDayRange(selectedDayIndex);
     const cloudLogs = Array.isArray(dbRouteDays[dateKey]) ? (dbRouteDays[dateKey] as ActivityLogRecord[]) : [];
+    const safeKey = (l: ActivityLogRecord, idx: number, prefix: string) =>
+      l?.id || `${prefix}_${dateKey}_${l?.startTime || 0}_${l?.mode || 'walk'}_${idx}`;
     if (!isMe) {
       return [...cloudLogs].sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
     }
     const localLogs = TravelTrackingService.getInstance().getDayActivityLogs(displayName, selectedDayIndex, member.name);
     const byId = new Map<string, ActivityLogRecord>();
-    cloudLogs.forEach((l) => {
-      if (l?.id) byId.set(l.id, l);
+    cloudLogs.forEach((l, idx) => {
+      if (l) byId.set(safeKey(l, idx, 'c'), l);
     });
-    localLogs.forEach((l) => {
-      if (l?.id) byId.set(l.id, l);
+    localLogs.forEach((l, idx) => {
+      if (l) byId.set(safeKey(l, idx, 'l'), l);
     });
     return Array.from(byId.values()).sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
   }, [isMe, displayName, selectedDayIndex, member.name, activityTick, dbRouteDays]);
@@ -361,40 +375,138 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
       steps: log.steps,
       topSpeedMph: log.topSpeedMph,
       avgSpeedMph: log.avgSpeedMph,
+      topSpeedPoint: log.topSpeedPoint,
+      incidents: log.incidents,
       drivingFlags: log.drivingFlags,
       points: log.points,
     }));
 
     // Merge real Firestore driving trips for the selected day (works for other Nest members too!)
     const { dayStart, dayEnd } = getLocalDayRange(selectedDayIndex);
+    const fmtClock = (ms: number) =>
+      new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const fmtClockPart = (raw?: string) => {
+      if (!raw) return '';
+      const s = String(raw).trim();
+      if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+        const ms = new Date(s).getTime();
+        if (Number.isFinite(ms)) return fmtClock(ms);
+      }
+      return s;
+    };
+    const fmtRange = (rawRange: string) => {
+      const parts = String(rawRange || '')
+        .split(/\s*[–—-]\s*(?=\d)/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parts.length === 2 && (parts[0].includes('T') || parts[1].includes('T'))) {
+        const a = fmtClockPart(parts[0]);
+        const b = fmtClockPart(parts[1]);
+        return a === b ? a : `${a} – ${b}`;
+      }
+      return fmtClockPart(rawRange);
+    };
+
+    const normalizeSegment = (seg: MemberEventSegment): MemberEventSegment => {
+      let fromLoc = (seg.fromLocation || '').trim();
+      let toLoc = (seg.toLocation || '').trim();
+      if ((!fromLoc || fromLoc === 'Origin') && toLoc.includes('→')) {
+        const parts = toLoc.split('→').map((s) => s.trim()).filter(Boolean);
+        if (parts.length >= 2) {
+          fromLoc = parts[0];
+          toLoc = parts[parts.length - 1];
+        }
+      }
+      if (toLoc.includes('→')) {
+        const parts = toLoc.split('→').map((s) => s.trim()).filter(Boolean);
+        if (parts.length >= 2) toLoc = parts[parts.length - 1];
+      }
+
+      let durationMin = seg.durationMin;
+      let timeLabel = fmtRange(seg.time);
+      let topSpeedMph = seg.topSpeedMph || 0;
+      const pts = Array.isArray(seg.points) ? seg.points : [];
+
+      if (pts.length >= 2) {
+        const firstTs = Number((pts[0] as any)?.timestamp || 0);
+        const lastTs = Number((pts[pts.length - 1] as any)?.timestamp || 0);
+        if (firstTs > 0 && lastTs > firstTs) {
+          const spanMin = Math.max(1, Math.round((lastTs - firstTs) / 60000));
+          if (durationMin <= 1 && spanMin > 1) {
+            durationMin = spanMin;
+          }
+          const parts = String(timeLabel || '').split('–').map((s) => s.trim());
+          if (parts.length === 2 && parts[0] === parts[1] && spanMin > 1) {
+            timeLabel = `${fmtClock(firstTs)} – ${fmtClock(lastTs)}`;
+          }
+        }
+        // Recompute realistic top speed from routePoints if recorded topSpeed is bogus (< 2 mph on a > 0.3km drive)
+        if (seg.mode === 'driving' && seg.distanceKm >= 0.3 && topSpeedMph < 2) {
+          let maxMps = 0;
+          for (const p of pts) {
+            const sp = Number((p as any)?.speedMps || 0);
+            if (sp > maxMps && sp < 65) maxMps = sp;
+          }
+          if (maxMps > 1) {
+            topSpeedMph = Math.round(maxMps * 2.23694);
+          } else if (durationMin > 0) {
+            const estMph = Math.round(((seg.distanceKm * 0.621371) / (durationMin / 60)) * 1.25);
+            if (estMph >= 2 && estMph <= 95) topSpeedMph = estMph;
+          }
+        }
+      }
+
+      return {
+        ...seg,
+        fromLocation: fromLoc || 'Start',
+        toLocation: toLoc || 'Destination',
+        durationMin,
+        time: timeLabel,
+        topSpeedMph,
+      };
+    };
 
     const tripSegments: MemberEventSegment[] = dbTrips
       .filter((t) => {
         const ts = t.createdAt?.toMillis ? t.createdAt.toMillis() : new Date(t.createdAt || t.startTime || 0).getTime();
         return ts >= dayStart && ts < dayEnd && !localSegments.some((s) => s.id === t.id);
       })
-      .map((t) => ({
-        id: t.id || `trip-${Math.random().toString(36).slice(2, 7)}`,
-        mode: 'driving' as ActivityMode,
-        fromLocation: t.startAddress || 'Origin',
-        toLocation: t.endAddress || t.title || 'Destination',
-        time: t.startTime && t.endTime ? `${t.startTime} – ${t.endTime}` : (t.startTime || 'Recorded trip'),
-        color: avatarBg,
-        durationMin: Number(t.durationMin || 0),
-        distanceKm: Number(t.distanceKm || 0),
-        topSpeedMph: t.topSpeedKmh ? Math.round(t.topSpeedKmh * 0.621371) : Number(t.topSpeedMph || 0),
-        avgSpeedMph: t.avgSpeedKmh ? Math.round(t.avgSpeedKmh * 0.621371) : Number(t.avgSpeedMph || 0),
-        drivingFlags: {
-          hardBraking: Number(t.hardBraking || 0),
-          rapidAccel: Number(t.rapidAccel || 0),
-          highSpeed: Number(t.highSpeed || 0),
-          phoneUsage: Number(t.phoneUsageMin || 0),
-          accidents: Number(t.accidents || 0),
-        },
-        points: Array.isArray(t.routePoints) ? t.routePoints : [],
-      }));
+      .map((t) => {
+        const startStr = fmtClockPart(t.startTime);
+        const endStr = fmtClockPart(t.endTime);
+        return {
+          id: t.id || `trip-${Math.random().toString(36).slice(2, 7)}`,
+          mode: 'driving' as ActivityMode,
+          fromLocation: t.startAddress || 'Origin',
+          toLocation: t.endAddress || t.title || 'Destination',
+          time: startStr && endStr ? (startStr === endStr ? startStr : `${startStr} – ${endStr}`) : (startStr || 'Recorded trip'),
+          color: avatarBg,
+          durationMin: Number(t.durationMin || 0),
+          distanceKm: Number(t.distanceKm || 0),
+          topSpeedMph: t.topSpeedKmh ? Math.round(t.topSpeedKmh * 0.621371) : Number(t.topSpeedMph || 0),
+          avgSpeedMph: t.avgSpeedKmh ? Math.round(t.avgSpeedKmh * 0.621371) : Number(t.avgSpeedMph || 0),
+          drivingFlags: {
+            hardBraking: Number(t.hardBraking || 0),
+            rapidAccel: Number(t.rapidAccel || 0),
+            highSpeed: Number(t.highSpeed || 0),
+            phoneUsage: Number(t.phoneUsageMin || 0),
+            accidents: Number(t.accidents || 0),
+          },
+          points: Array.isArray(t.routePoints) ? t.routePoints : [],
+        };
+      });
 
-    return [...localSegments, ...tripSegments];
+    // Normalize & deduplicate segments with identical time + distance + mode
+    const seenKeys = new Set<string>();
+    const combined: MemberEventSegment[] = [];
+    for (const rawSeg of [...localSegments, ...tripSegments]) {
+      const seg = normalizeSegment(rawSeg);
+      const dedupeKey = `${seg.mode}|${seg.time}|${seg.distanceKm.toFixed(1)}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+      combined.push(seg);
+    }
+    return combined;
   }, [dayActivityLogs, dbTrips, selectedDayIndex, avatarBg]);
 
   useEffect(() => {
@@ -544,10 +656,21 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   const sheetHeight = useRef(new Animated.Value(startH)).current;
   const currentHeightRef = useRef<number>(startH);
   const [isExpanded, setIsExpanded] = useState<boolean>(!!initialExpanded);
+  const isExpandedRef = useRef<boolean>(!!initialExpanded);
+  isExpandedRef.current = isExpanded;
 
   useEffect(() => {
     setIsRouteActive(isTravelRouteActive);
   }, [isTravelRouteActive]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [visible, onClose]);
 
   useEffect(() => {
     if (visible) {
@@ -575,7 +698,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
         }
       },
       onPanResponderRelease: (_, gesture) => {
-        if (!isExpanded) {
+        if (!isExpandedRef.current) {
           if (gesture.dy < -35) {
             // Dragged UP from peek -> Expand full!
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -585,6 +708,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
               bounciness: 4,
             }).start(() => {
               currentHeightRef.current = expandedRef.current;
+              isExpandedRef.current = true;
               setIsExpanded(true);
             });
           } else if (gesture.dy > 50) {
@@ -611,6 +735,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
               bounciness: 4,
             }).start(() => {
               currentHeightRef.current = peekRef.current;
+              isExpandedRef.current = false;
               setIsExpanded(false);
             });
           } else {
@@ -754,6 +879,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
       <Animated.View
         style={[
           styles.sheetContainer,
+          isDark && { backgroundColor: themeColors.surface, borderTopWidth: 1, borderColor: themeColors.border },
           { height: sheetHeight },
           isWide && { width: '100%', maxWidth: 600, alignSelf: 'center' },
         ]}
@@ -874,7 +1000,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                   height={18}
                   viewBox="0 0 24 24"
                   fill="none"
-                  stroke="#17203A"
+                  stroke={isDark ? '#F1F5F9' : '#17203A'}
                   strokeWidth={2.4}
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -898,7 +1024,9 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
               <View style={styles.ribbonDivider} />
 
               <View style={styles.statusRibbonItem}>
-                <Text style={{ fontSize: 13, marginRight: 3 }}>{motionIcon}</Text>
+                <View style={{ marginRight: 5 }}>
+                  <ModeLineIcon mode={motionMode} size={14} color="#2F5FD0" />
+                </View>
                 <Text style={styles.statusRibbonText}>{motionLabel}</Text>
               </View>
 
@@ -947,7 +1075,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
               <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
                 <Path
                   d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
-                  stroke="#17203A"
+                  stroke={isDark ? '#E2E8F0' : '#17203A'}
                   strokeWidth={2.2}
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -965,12 +1093,12 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
               <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
                 <Path
                   d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"
-                  stroke="#17203A"
+                  stroke={isDark ? '#E2E8F0' : '#17203A'}
                   strokeWidth={2.2}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
-                <Path d="M13.73 21a2 2 0 0 1-3.46 0" stroke="#17203A" strokeWidth={2.2} />
+                <Path d="M13.73 21a2 2 0 0 1-3.46 0" stroke={isDark ? '#E2E8F0' : '#17203A'} strokeWidth={2.2} />
               </Svg>
               <Text style={styles.actionBtnText}>Ring</Text>
             </TouchableOpacity>
@@ -1168,10 +1296,8 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
               {ongoingActivity && (
                 <View style={[styles.eventRouteCard, styles.ongoingCardHighlight]}>
                   <View style={styles.eventRouteHeader}>
-                    <View style={[styles.eventModeBadge, { backgroundColor: '#DCFCE7' }]}>
-                      <Text style={{ fontSize: 14 }}>
-                        {ongoingActivity.mode === 'walking' ? '🚶' : ongoingActivity.mode === 'running' ? '🏃' : ongoingActivity.mode === 'metro' ? '🚇' : ongoingActivity.mode === 'flying' ? '✈️' : '🚗'}
-                      </Text>
+                    <View style={[styles.eventModeBadge, { backgroundColor: adaptColorForDark('#DCFCE7', isDark, 'input'), borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.3)' }]}>
+                      <ModeLineIcon mode={ongoingActivity.mode} size={16} color="#059669" />
                     </View>
                     <View style={styles.eventFromToWrap}>
                       <Text style={styles.eventLocText} numberOfLines={1}>{ongoingActivity.fromLocation}</Text>
@@ -1194,23 +1320,37 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                     onPlay={() => {
                       setPlaybackEventPoints(ongoingActivity.points);
                       setPlaybackEventMode(ongoingActivity.mode === 'walking' || ongoingActivity.mode === 'running' ? 'walking' : 'driving');
+                      setPlaybackTopSpeedPoint(ongoingActivity.topSpeedPoint);
+                      setPlaybackIncidents(ongoingActivity.incidents);
                       setIsRoutePlaybackOpen(true);
                     }}
                   />
 
                   <View style={styles.activityMetricsFooter}>
-                    <Text style={styles.metricChip}>⏱ {ongoingActivity.durationMin}m</Text>
-                    <Text style={styles.metricChip}>📏 {ongoingActivity.distanceKm.toFixed(2)} km</Text>
+                    <View style={styles.metricChipRow}>
+                      <ClockLineIcon size={12} color="#475569" />
+                      <Text style={styles.metricChipText}>{ongoingActivity.durationMin}m</Text>
+                    </View>
+                    <View style={styles.metricChipRow}>
+                      <DistanceLineIcon size={12} color="#475569" />
+                      <Text style={styles.metricChipText}>{ongoingActivity.distanceKm.toFixed(2)} km</Text>
+                    </View>
                     {ongoingActivity.steps !== undefined && (
-                      <Text style={styles.metricChip}>👣 {ongoingActivity.steps.toLocaleString()} steps</Text>
+                      <View style={styles.metricChipRow}>
+                        <StepsLineIcon size={12} color="#475569" />
+                        <Text style={styles.metricChipText}>{ongoingActivity.steps.toLocaleString()} steps</Text>
+                      </View>
                     )}
                     {ongoingActivity.mode === 'driving' && (
-                      <Text style={styles.metricChip}>
-                        🚩 {(ongoingActivity.drivingFlags?.hardBraking || 0) +
-                          (ongoingActivity.drivingFlags?.rapidAccel || 0) +
-                          (ongoingActivity.drivingFlags?.highSpeed || 0) +
-                          (ongoingActivity.drivingFlags?.accidents || 0)} flags
-                      </Text>
+                      <View style={styles.metricChipRow}>
+                        <FlagLineIcon size={12} color="#EF4444" />
+                        <Text style={styles.metricChipText}>
+                          {(ongoingActivity.drivingFlags?.hardBraking || 0) +
+                            (ongoingActivity.drivingFlags?.rapidAccel || 0) +
+                            (ongoingActivity.drivingFlags?.highSpeed || 0) +
+                            (ongoingActivity.drivingFlags?.accidents || 0)} flags
+                        </Text>
+                      </View>
                     )}
                   </View>
                 </View>
@@ -1237,6 +1377,16 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                     : seg.mode === 'flying'
                     ? '#7C3AED'
                     : '#2F5FD0';
+                const fadedBorder =
+                  seg.mode === 'walking'
+                    ? 'rgba(16, 185, 129, 0.28)'
+                    : seg.mode === 'running'
+                    ? 'rgba(234, 88, 12, 0.28)'
+                    : seg.mode === 'metro'
+                    ? 'rgba(2, 132, 199, 0.28)'
+                    : seg.mode === 'flying'
+                    ? 'rgba(124, 58, 237, 0.28)'
+                    : 'rgba(47, 95, 208, 0.26)';
 
                 const flagTotal =
                   (seg.drivingFlags?.hardBraking || 0) +
@@ -1245,35 +1395,22 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                   (seg.drivingFlags?.accidents || 0);
 
                 return (
-                  <View key={seg.id} style={styles.eventRouteCard}>
+                  <View
+                    key={seg.id}
+                    style={[
+                      styles.eventRouteCard,
+                      isDark && { backgroundColor: themeColors.card },
+                      {
+                        borderWidth: 1.5,
+                        borderColor: fadedBorder,
+                        shadowColor: modeStroke,
+                        shadowOpacity: 0.08,
+                      },
+                    ]}
+                  >
                     <View style={styles.eventRouteHeader}>
-                      <View style={[styles.eventModeBadge, { backgroundColor: modeBg }]}>
-                        {seg.mode === 'walking' ? (
-                          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                            <Circle cx={13} cy={4} r={2} />
-                            <Path d="M9 20l3-6 3 2 2 4M6 14l4-3 3 2 3-5M10 10l-2 4" />
-                          </Svg>
-                        ) : seg.mode === 'running' ? (
-                          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round">
-                            <Circle cx={15} cy={4} r={2} />
-                            <Path d="M4 17l4-2 3-5 4 2 4-2M11 10l-1 5 4 3v4" />
-                          </Svg>
-                        ) : seg.mode === 'metro' ? (
-                          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                            <Rect x="5" y="3" width="14" height="14" rx="3" />
-                            <Path d="M5 11h14M9 17l-2 4M15 17l2 4" />
-                          </Svg>
-                        ) : seg.mode === 'flying' ? (
-                          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                            <Path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z" />
-                          </Svg>
-                        ) : (
-                          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={modeStroke} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-                            <Path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2 10.9 2 11 2 11.2V16c0 .6.4 1 1 1h2" />
-                            <Circle cx={7} cy={17} r={2} />
-                            <Circle cx={17} cy={17} r={2} />
-                          </Svg>
-                        )}
+                      <View style={[styles.eventModeBadge, { backgroundColor: adaptColorForDark(modeBg, isDark, 'input'), borderWidth: 1, borderColor: fadedBorder }]}>
+                        <ModeLineIcon mode={seg.mode} size={16} color={modeStroke} />
                       </View>
 
                       <View style={styles.eventFromToWrap}>
@@ -1288,7 +1425,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                         </Text>
                       </View>
 
-                      <Text style={styles.eventTimeLabel}>{seg.time}</Text>
+                      <Text style={styles.eventTimeLabel} numberOfLines={1}>{seg.time}</Text>
                     </View>
 
                     <MiniRouteMapPreview
@@ -1299,34 +1436,69 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                       onPlay={() => {
                         setPlaybackEventPoints(seg.points);
                         setPlaybackEventMode(seg.mode === 'walking' || seg.mode === 'running' ? 'walking' : 'driving');
+                        setPlaybackTopSpeedPoint(seg.topSpeedPoint);
+                        setPlaybackIncidents(seg.incidents);
                         setIsRoutePlaybackOpen(true);
                       }}
                     />
 
-                    {/* Bottom Metrics Footer Strip */}
+                    {/* Bottom Metrics Footer Strip (Line-Art Icons) */}
                     <View style={styles.activityMetricsFooter}>
-                      <Text style={styles.metricChip}>⏱ {seg.durationMin}m</Text>
-                      <Text style={styles.metricChip}>📏 {seg.distanceKm.toFixed(1)} km</Text>
+                      <View style={styles.metricChipRow}>
+                        <ClockLineIcon size={12} color="#475569" />
+                        <Text style={styles.metricChipText}>{seg.durationMin}m</Text>
+                      </View>
+                      <View style={styles.metricChipRow}>
+                        <DistanceLineIcon size={12} color="#475569" />
+                        <Text style={styles.metricChipText}>{seg.distanceKm.toFixed(1)} km</Text>
+                      </View>
                       {(seg.mode === 'walking' || seg.mode === 'running') && seg.steps !== undefined && (
-                        <Text style={styles.metricChip}>👣 {seg.steps.toLocaleString()} steps</Text>
+                        <View style={styles.metricChipRow}>
+                          <StepsLineIcon size={12} color="#475569" />
+                          <Text style={styles.metricChipText}>{seg.steps.toLocaleString()} steps</Text>
+                        </View>
                       )}
                       {seg.mode === 'driving' && (
                         <>
-                          <Text style={[styles.metricChip, flagTotal > 0 && styles.metricChipAlert]}>
-                            {flagTotal === 0 ? '✓ 0 flags' : `🚩 ${flagTotal} flag${flagTotal > 1 ? 's' : ''}`}
-                          </Text>
+                          <View style={[styles.metricChipRow, flagTotal > 0 && styles.metricChipAlert]}>
+                            {flagTotal === 0 ? (
+                              <CheckLineIcon size={12} color="#10B981" />
+                            ) : (
+                              <FlagLineIcon size={12} color="#B45309" />
+                            )}
+                            <Text style={[styles.metricChipText, flagTotal > 0 && { color: '#B45309' }]}>
+                              {flagTotal === 0 ? '0 flags' : `${flagTotal} flag${flagTotal > 1 ? 's' : ''}`}
+                            </Text>
+                          </View>
                           {seg.topSpeedMph ? (
-                            <Text style={styles.metricChip}>🏎️ Top {seg.topSpeedMph} mph</Text>
+                            <View style={styles.metricChipRow}>
+                              <SpeedLineIcon size={12} color="#2F5FD0" />
+                              <Text style={styles.metricChipText}>Top {seg.topSpeedMph} mph</Text>
+                            </View>
                           ) : null}
                         </>
                       )}
                       {(seg.mode === 'metro' || seg.mode === 'flying') && seg.avgSpeedMph ? (
-                        <Text style={styles.metricChip}>⚡ Avg {seg.avgSpeedMph} mph</Text>
+                        <View style={styles.metricChipRow}>
+                          <ZapLineIcon size={12} color="#F59E0B" />
+                          <Text style={styles.metricChipText}>Avg {seg.avgSpeedMph} mph</Text>
+                        </View>
                       ) : null}
                     </View>
                   </View>
                 );
               })}
+
+              {!ongoingActivity && eventSegments.length === 0 && (
+                <View style={[styles.eventRouteCard, { alignItems: 'center', paddingVertical: 18, borderWidth: 1, borderColor: isDark ? themeColors.border : '#E2E8F0' }]}>
+                  <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 13.5, color: isDark ? '#CBD5E1' : '#475569' }}>
+                    No routes recorded for {selectedDayBundle?.dateLabel || 'this day'}
+                  </Text>
+                  <Text style={{ fontFamily: 'Nunito-SemiBold', fontSize: 11.5, color: '#64748B', marginTop: 3, textAlign: 'center' }}>
+                    Trips appear automatically once movement is detected
+                  </Text>
+                </View>
+              )}
 
               {eventSegments.length > visibleRoutesLimit && (
                 <TouchableOpacity
@@ -1347,7 +1519,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
             {/* ============================================================ */}
             {/* 4. DRIVING SUMMARY (Requested order: 3rd after travel hist)   */}
             {/* ============================================================ */}
-            <View style={styles.drivingSummaryCard}>
+            <View style={[styles.drivingSummaryCard, isDark && { backgroundColor: themeColors.card, borderColor: themeColors.border }]}>
               <View style={styles.drivingSummaryHeaderRow}>
                 <View style={styles.drivingCarIconCircle}>
                   <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
@@ -1363,8 +1535,8 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                   <Text style={styles.drivingSummarySub}>{drivingSummary.tripRange}</Text>
                 </View>
 
-                <View style={[styles.drivingSafetyScorePill, !hasDayDrives && { backgroundColor: '#F1F5F9' }]}>
-                  <Text style={[styles.drivingSafetyScoreText, !hasDayDrives && { color: '#64748B' }]}>
+                <View style={[styles.drivingSafetyScorePill, !hasDayDrives && { backgroundColor: adaptColorForDark('#F1F5F9', isDark, 'input') }]}>
+                  <Text style={[styles.drivingSafetyScoreText, !hasDayDrives && { color: isDark ? '#CBD5E1' : '#64748B' }]}>
                     {drivingSummary.badgeLabel}
                     {drivingSummary.safetyScore !== null ? ` · ${drivingSummary.safetyScore}` : ''}
                   </Text>
@@ -1375,7 +1547,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
               <View style={styles.drivingEventsContainer}>
                 {/* 1. Phone Usage */}
                 <View style={styles.drivingEventItem}>
-                  <View style={[styles.eventIconWrap, { backgroundColor: '#EBF2FF' }]}>
+                  <View style={[styles.eventIconWrap, { backgroundColor: adaptColorForDark('#EBF2FF', isDark, 'input') }]}>
                     <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                       <Rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
                       <Path d="M12 18h.01" />
@@ -1392,7 +1564,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
 
                 {/* 2. Hard Braking */}
                 <View style={styles.drivingEventItem}>
-                  <View style={[styles.eventIconWrap, { backgroundColor: '#FFE4E6' }]}>
+                  <View style={[styles.eventIconWrap, { backgroundColor: adaptColorForDark('#FFE4E6', isDark, 'input') }]}>
                     <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#EF4444" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                       <Path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2 10.9 2 11 2 11.2V16c0 .6.4 1 1 1h2" />
                       <Circle cx="7" cy="17" r="2" />
@@ -1410,7 +1582,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
 
                 {/* 3. Rapid Acceleration */}
                 <View style={styles.drivingEventItem}>
-                  <View style={[styles.eventIconWrap, { backgroundColor: '#FEF3C7' }]}>
+                  <View style={[styles.eventIconWrap, { backgroundColor: adaptColorForDark('#FEF3C7', isDark, 'input') }]}>
                     <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#F59E0B" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                       <Path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
                     </Svg>
@@ -1427,7 +1599,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                 </View>
                 {/* 4. High Speed */}
                 <View style={styles.drivingEventItem}>
-                  <View style={[styles.eventIconWrap, { backgroundColor: '#F3E8FF' }]}>
+                  <View style={[styles.eventIconWrap, { backgroundColor: adaptColorForDark('#F3E8FF', isDark, 'input') }]}>
                     <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                       <Path d="M12 14l4-4" />
                       <Path d="M3.34 19a10 10 0 1 1 17.32 0" />
@@ -1446,7 +1618,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
 
                 {/* 5. Accidents / Impact Guard */}
                 <View style={styles.drivingEventItem}>
-                  <View style={[styles.eventIconWrap, { backgroundColor: '#FEE2E2' }]}>
+                  <View style={[styles.eventIconWrap, { backgroundColor: adaptColorForDark('#FEE2E2', isDark, 'input') }]}>
                     <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                       <Path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
                       <Path d="M12 9v4M12 17h.01" />
@@ -1570,9 +1742,13 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
           timeRange={selectedDayBundle?.dateLabel || selectedTimeRange}
           customPoints={playbackEventPoints}
           routeMode={playbackEventMode}
+          topSpeedPoint={playbackTopSpeedPoint}
+          incidents={playbackIncidents}
           onClose={() => {
             setIsRoutePlaybackOpen(false);
             setPlaybackEventPoints(undefined);
+            setPlaybackTopSpeedPoint(undefined);
+            setPlaybackIncidents(undefined);
           }}
         />
 
@@ -1626,7 +1802,7 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   sheetOverlay: {
     position: 'absolute',
     left: 0,
@@ -2425,10 +2601,12 @@ const styles = StyleSheet.create({
   },
   eventFromToWrap: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     flexWrap: 'nowrap',
+    overflow: 'hidden',
   },
   eventLocText: {
     fontFamily: 'Fredoka-SemiBold',
@@ -2440,6 +2618,8 @@ const styles = StyleSheet.create({
     fontFamily: 'Nunito-Bold',
     fontSize: 11,
     color: '#64748B',
+    flexShrink: 0,
+    maxWidth: 132,
   },
   seeMoreRoutesBtn: {
     backgroundColor: '#EFF6FF',
@@ -2473,6 +2653,22 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 6,
     paddingTop: 2,
+  },
+  metricChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.22)',
+  },
+  metricChipText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11,
+    color: '#334155',
   },
   metricChip: {
     fontFamily: 'Nunito-Bold',

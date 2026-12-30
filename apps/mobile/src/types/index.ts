@@ -19,6 +19,7 @@ export interface DeviceLocationPing {
   altitude_meters: number;
   horizontal_accuracy_meters: number;
   speed_mps: number;
+  raw_doppler_speed_mps?: number;
   heading_degrees: number;
   battery_percentage: number;
   motion_state: MotionState;

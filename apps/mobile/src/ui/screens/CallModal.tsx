@@ -61,13 +61,13 @@ export const CallModal: React.FC<CallModalProps> = ({
   }, [isVisible, call?.status]);
 
   useEffect(() => {
-    if (!isAccepted) {
-      setElapsedSec(0);
+    if (!isAccepted || voipState !== 'connected') {
+      if (!isAccepted) setElapsedSec(0);
       return;
     }
     const timer = setInterval(() => setElapsedSec((prev) => prev + 1), 1000);
     return () => clearInterval(timer);
-  }, [isAccepted]);
+  }, [isAccepted, voipState]);
 
   if (!call || !isVisible) return null;
 
@@ -85,7 +85,7 @@ export const CallModal: React.FC<CallModalProps> = ({
     ? `Reconnecting audio... · ${formatDuration(elapsedSec)}`
     : voipState === 'failed'
     ? 'Audio unavailable · Tap Phone to dial'
-    : `Connecting VoIP audio... · ${formatDuration(elapsedSec)}`;
+    : 'Connecting VoIP audio...';
 
   const handleCarrierDial = () => {
     if (!peerPhone) return;

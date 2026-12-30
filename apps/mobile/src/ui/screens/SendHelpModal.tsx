@@ -17,6 +17,7 @@ import { useGuardian } from '../../context/GuardianContext';
 import { FamilyHubService, FamilyIceCard } from '../../core/FamilyHubService';
 import { OfflineSmsFallback, StoredBreadcrumb } from '../../core/OfflineSmsFallback';
 import { IceMedicalCardModal } from './hub/StandoutSafetyModals';
+import { useThemedStyles, useAppTheme } from '../theme';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
@@ -45,6 +46,8 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
   onSendHelp,
   onCancelSOS,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { members, circleId, currentLocation, sendOfflineSmsSOS } = useGuardian();
   const [isHolding, setIsHolding] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
@@ -63,6 +66,8 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const panX = useRef(new Animated.Value(0)).current;
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const onCancelRef = useRef(onCancelSOS);
+  onCancelRef.current = onCancelSOS;
 
   // Concentric Pulse Halo animation
   useEffect(() => {
@@ -91,7 +96,17 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
         ])
       );
       loop.start();
-      return () => loop.stop();
+      return () => {
+        loop.stop();
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+      };
+    }
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
     }
   }, [visible, isSOSActive]);
 
@@ -165,8 +180,8 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
             duration: 120,
             useNativeDriver: true,
           }).start(() => {
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            onCancelSOS();
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            Promise.resolve(onCancelRef.current()).catch(() => {});
             panX.setValue(0);
           });
         } else {
@@ -213,7 +228,7 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
               height={22}
               viewBox="0 0 24 24"
               fill="none"
-              stroke="#17203A"
+              stroke={__isDark ? '#F1F5F9' : '#17203A'}
               strokeWidth={2.6}
               strokeLinecap="round"
             >
@@ -399,7 +414,7 @@ export const SendHelpModal: React.FC<SendHelpModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     justifyContent: 'space-between',

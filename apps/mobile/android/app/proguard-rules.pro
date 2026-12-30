@@ -37,12 +37,29 @@
 -dontwarn okio.**
 -keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
 
-# Expo Location & TaskManager (reflective TaskConsumer instantiation)
+# Kotlin Metadata & Reflection (required by Expo Modules RecordTypeConverter in R8 release builds)
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,AnnotationDefault
+-keep class kotlin.Metadata { *; }
+-keep class kotlin.reflect.** { *; }
+
+# Expo Modules Kotlin Records & TypeConverters (prevents RecordCastException / NPE on LocationOptions, etc.)
+-keep class expo.modules.kotlin.records.** { *; }
+-keep class expo.modules.kotlin.types.** { *; }
+-keep class expo.modules.kotlin.allocators.** { *; }
+-keep class * implements expo.modules.kotlin.records.Record { *; }
+-keepclassmembers class * implements expo.modules.kotlin.records.Record {
+    <fields>;
+    <methods>;
+}
+
+# Expo Location, TaskManager & Headless AppLoader (prevents R8 stripping RNHeadlessAppLoader)
 -keep class expo.modules.location.** { *; }
 -keep class expo.modules.taskManager.** { *; }
 -keep class expo.modules.taskmanager.** { *; }
 -keep class expo.modules.interfaces.taskManager.** { *; }
 -keep class org.unimodules.interfaces.taskManager.** { *; }
--keep class com.guardiannet.app.blocker.** { *; }
+-keep class expo.modules.apploader.** { *; }
+-keep class expo.modules.adapters.react.apploader.** { *; }
+-keep class * implements expo.modules.apploader.HeadlessAppLoader { *; }
 -keep class com.guardiannet.app.sos.** { *; }
 -keep class com.guardiannet.app.widgets.** { *; }

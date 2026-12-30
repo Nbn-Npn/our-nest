@@ -3,6 +3,7 @@ import { View, TouchableOpacity, StyleSheet, Image, LayoutChangeEvent } from 're
 import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { RoadRoutingService, RoadCoord } from '../../core/RoadRoutingService';
+import { useAppTheme } from '../theme';
 
 interface MiniRouteMapPreviewProps {
   points: { lat: number; lng: number }[];
@@ -35,6 +36,7 @@ export const MiniRouteMapPreview: React.FC<MiniRouteMapPreviewProps> = React.mem
   onPlay,
 }) => {
   const [width, setWidth] = useState<number>(300);
+  const { isDark } = useAppTheme();
   const [roadPoints, setRoadPoints] = useState<RoadCoord[]>(points || []);
   const pointsKey = useMemo(() => JSON.stringify(points), [points]);
 
@@ -117,8 +119,10 @@ export const MiniRouteMapPreview: React.FC<MiniRouteMapPreviewProps> = React.mem
         const ty = baseTileY + dy;
         if (ty >= 0 && ty < maxTile) {
           tiles.push({
-            key: `${z}_${tx}_${ty}`,
-            url: `https://tile.openstreetmap.org/${z}/${tx}/${ty}.png`,
+            key: `${isDark ? 'd' : 'l'}_${z}_${tx}_${ty}`,
+            url: isDark
+              ? `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${Math.min(z, 16)}/${ty}/${tx}`
+              : `https://tile.openstreetmap.org/${z}/${tx}/${ty}.png`,
             left,
             top,
           });
@@ -145,7 +149,7 @@ export const MiniRouteMapPreview: React.FC<MiniRouteMapPreviewProps> = React.mem
       startPt: mapped[0],
       endPt: mapped[mapped.length - 1],
     };
-  }, [activeCoords, width, height]);
+  }, [activeCoords, width, height, isDark]);
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;

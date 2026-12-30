@@ -49,14 +49,19 @@ async function ensureChannels() {
   ]);
 }
 
+let notifInitInFlight = false;
+let notifPromptedThisSession = false;
+
 export const NotificationService = {
   async initAndRegisterToken(userId: string): Promise<string | null> {
-    if (!userId) return null;
+    if (!userId || notifInitInFlight) return null;
+    notifInitInFlight = true;
     try {
       await ensureChannels();
       const existing = await Notifications.getPermissionsAsync();
       let status = existing.status;
-      if (status !== 'granted') {
+      if (status !== 'granted' && existing.canAskAgain !== false && !notifPromptedThisSession) {
+        notifPromptedThisSession = true;
         const req = await Notifications.requestPermissionsAsync();
         status = req.status;
       }
@@ -73,6 +78,8 @@ export const NotificationService = {
       return tokenStr;
     } catch {
       return null;
+    } finally {
+      notifInitInFlight = false;
     }
   },
 

@@ -20,6 +20,7 @@ import { useGuardian } from '../../../context/GuardianContext';
 import { FamilyHubService, FamilyIceCard, FamilyPrescription } from '../../../core/FamilyHubService';
 import { useAppDialog } from '../../components/AppDialog';
 import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../../theme';
 
 /* ============================================================================
  * 1. WALK-HOME / TRANSIT SAFETY TIMER (DYNAMIC TRANSIT GUARD)
@@ -28,6 +29,8 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
   visible,
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const {
     safetyTimers,
@@ -100,12 +103,12 @@ export const WalkHomeTimerModal: React.FC<{ visible: boolean; onClose: () => voi
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -250,6 +253,8 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
   visible,
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { ghostMode, setGhostMode, guestPasses, createGuestPass, revokeGuestPass } = useGuardian();
   const { showDialog } = useAppDialog();
@@ -291,12 +296,12 @@ export const GuestPassPrivacyModal: React.FC<{ visible: boolean; onClose: () => 
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -425,6 +430,8 @@ export const ElderlyCareModal: React.FC<{
   prescriptions?: FamilyPrescription[];
   onClose: () => void;
 }> = ({ visible, circleId = '', prescriptions = [], onClose }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const {
     elderlyCheckIns,
@@ -542,12 +549,12 @@ export const ElderlyCareModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -556,7 +563,7 @@ export const ElderlyCareModal: React.FC<{
             <Text style={styles.headerSub}>Check-ins &amp; prescriptions</Text>
           </View>
           <TouchableOpacity
-            style={[styles.iconCircleBtn, { backgroundColor: '#DCFCE7' }]}
+            style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#DCFCE7', __isDark, 'input') }]}
             onPress={() => {
               if (activeSection === 'checkins') setIsAdding(!isAdding);
               else setIsAddingRx(!isAddingRx);
@@ -861,6 +868,8 @@ export const IceMedicalCardModal: React.FC<{
   iceCards: FamilyIceCard[];
   onClose: () => void;
 }> = ({ visible, circleId, iceCards, onClose }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -911,12 +920,12 @@ export const IceMedicalCardModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -924,7 +933,7 @@ export const IceMedicalCardModal: React.FC<{
             <Text style={styles.headerTitle}>Medical ICE Card</Text>
             <Text style={styles.headerSub}>Emergency responder info</Text>
           </View>
-          <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#FEE2E2' }]} onPress={() => setIsEditing(!isEditing)}>
+          <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#FEE2E2', __isDark, 'input') }]} onPress={() => setIsEditing(!isEditing)}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth={2.5}>
               <Path d={isEditing ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
             </Svg>
@@ -1011,10 +1020,10 @@ export const IceMedicalCardModal: React.FC<{
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

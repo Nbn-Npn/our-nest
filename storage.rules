@@ -11,12 +11,12 @@ service firebase.storage {
         && firestore.exists(/databases/(default)/documents/circles/$(circleId)/members/$(request.auth.uid));
     }
 
-    // User profile avatars (publicly readable to signed-in app users, owner write-only, max 2 MB)
+    // User profile avatars (publicly readable to signed-in app users, owner write-only, max 10 MB)
     match /users/{userId}/avatar/{fileName} {
       allow read: if isSignedIn();
       allow write: if isSignedIn()
                    && request.auth.uid == userId
-                   && request.resource.size < 2 * 1024 * 1024
+                   && request.resource.size < 10 * 1024 * 1024
                    && request.resource.contentType.matches('image/.*');
       allow delete: if isSignedIn() && request.auth.uid == userId;
     }

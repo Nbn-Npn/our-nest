@@ -24,6 +24,8 @@ import { FamilyHubService } from '../../../core/FamilyHubService';
 import { NotificationService } from '../../../core/NotificationService';
 import { useAppDialog } from '../../components/AppDialog';
 import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
+import { KeyboardSafeView } from '../../components/KeyboardSafeView';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../../theme';
 
 /* ============================================================================
  * 1. FULL-CAPABILITY AI ASSISTANT CHAT (MULTI-TURN ACTIONS + VOICE MODE)
@@ -109,6 +111,8 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
   visible,
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const {
     circleId,
@@ -1039,12 +1043,12 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
   const formatSec = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
-      <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
+      <KeyboardSafeView style={styles.container}>
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -1062,7 +1066,7 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
                 setVoiceModeEnabled((v) => !v);
               }}
             >
-              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={voiceModeEnabled ? '#FFFFFF' : '#17203A'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={voiceModeEnabled ? '#FFFFFF' : (__isDark ? '#F1F5F9' : '#17203A')} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                 <Path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
                 <Path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
               </Svg>
@@ -1218,7 +1222,7 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
                   setShowAttachMenu(!showAttachMenu);
                 }}
               >
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={showAttachMenu ? '#FFFFFF' : '#17203A'} strokeWidth={2.5} strokeLinecap="round">
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={showAttachMenu ? '#FFFFFF' : (__isDark ? '#F1F5F9' : '#17203A')} strokeWidth={2.5} strokeLinecap="round">
                   <Path d={showAttachMenu ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
                 </Svg>
               </TouchableOpacity>
@@ -1245,7 +1249,7 @@ export const AiAssistantModal: React.FC<{ visible: boolean; onClose: () => void 
             </View>
           )}
         </View>
-      </View>
+      </KeyboardSafeView>
     </Modal>
   );
 };
@@ -1257,6 +1261,8 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
   visible,
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const {
     hazards,
@@ -1302,12 +1308,12 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
-      <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
+      <KeyboardSafeView style={styles.container}>
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -1316,7 +1322,7 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
             <Text style={styles.headerSub}>Live Open-Meteo &amp; radar</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#DBEAFE' }]} onPress={handleRefresh}>
+            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#DBEAFE', __isDark, 'input') }]} onPress={handleRefresh}>
               {isRefreshing ? (
                 <ActivityIndicator size="small" color="#2563EB" />
               ) : (
@@ -1326,7 +1332,7 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
                 </Svg>
               )}
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#FEF3C7' }]} onPress={() => setIsReporting(!isReporting)}>
+            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#FEF3C7', __isDark, 'input') }]} onPress={() => setIsReporting(!isReporting)}>
               <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.5}>
                 <Path d={isReporting ? 'M18 6L6 18M6 6l12 12' : 'M12 5v14M5 12h14'} />
               </Svg>
@@ -1464,15 +1470,15 @@ export const WeatherRadarModal: React.FC<{ visible: boolean; onClose: () => void
             })
           )}
         </ModalScrollView>
-      </View>
+      </KeyboardSafeView>
     </Modal>
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

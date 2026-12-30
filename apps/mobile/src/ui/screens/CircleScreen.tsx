@@ -26,6 +26,8 @@ import * as Haptics from 'expo-haptics';
 import { useGuardian } from '../../context/GuardianContext';
 import { GeofenceZone, CircleMember, UserRole, MotionState } from '../../types';
 import { useAppDialog } from '../components/AppDialog';
+import { KeyboardSafeView } from '../components/KeyboardSafeView';
+import { useAppTheme, useThemedStyles, adaptColorForDark } from '../theme';
 import { DynamicTaskBanner } from '../components/DynamicTaskBanner';
 import { DeviceDetailModal } from './DeviceDetailModal';
 import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollView';
@@ -167,6 +169,8 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   } = useGuardian();
 
   const { showDialog } = useAppDialog();
+  const { isDark, colors: themeColors } = useAppTheme();
+  const styles = useThemedStyles(baseStyles);
   const { isLandscape, gridColumns, contentMaxWidth } = useResponsiveLayout();
   const tileWidthPct = gridColumns === 4 ? '23.6%' : gridColumns === 3 ? '32%' : '48.6%';
 
@@ -702,7 +706,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
     {
       key: 'documents',
       title: 'Documents',
-      subtitle: 'Store & share important documents',
+      subtitle: 'Store & share family docs',
       iconBg: '#E0E7FF',
       stroke: '#4F46E5',
       onPress: () => setActiveHubTool('documents'),
@@ -923,7 +927,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   );
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, isDark && { backgroundColor: themeColors.background }]}>
       <ModalScrollView
         refreshTrigger={isActive}
         style={{ flex: 1 }}
@@ -945,11 +949,11 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         {/* ============================================================ */}
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>{circleName || 'Our Family'}</Text>
+            <Text style={[styles.title, isDark && { color: themeColors.textPrimary }]}>{circleName || 'Our Family'}</Text>
           </View>
 
           <TouchableOpacity
-            style={styles.editCircleHeaderBtn}
+            style={[styles.editCircleHeaderBtn, isDark && { backgroundColor: themeColors.card, borderColor: themeColors.border }]}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               setCircleEditName(circleName || 'Our Family');
@@ -1003,8 +1007,8 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                   styles.hubCard,
                   { width: tileWidthPct },
                   isFeatured && {
-                    backgroundColor: (tile as any).cardBg,
-                    borderColor: (tile as any).cardBorder,
+                    backgroundColor: adaptColorForDark((tile as any).cardBg, isDark, 'bg'),
+                    borderColor: adaptColorForDark((tile as any).cardBorder, isDark, 'border'),
                     borderWidth: 1.5,
                   },
                   isBeingDragged && styles.hubCardDragPlaceholder,
@@ -1030,7 +1034,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                     <Text
                       style={[
                         styles.hubCardSub,
-                        isFeatured && { color: (tile as any).subColor, fontFamily: 'Nunito-ExtraBold' },
+                        isFeatured && { color: adaptColorForDark((tile as any).subColor, isDark, 'text'), fontFamily: 'Nunito-ExtraBold' },
                       ]}
                       numberOfLines={2}
                     >
@@ -1038,7 +1042,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                     </Text>
                   </View>
                   <View style={styles.hubCardBottom}>
-                    <View style={[styles.hubIconBadge, { backgroundColor: tile.iconBg }]}>
+                    <View style={[styles.hubIconBadge, { backgroundColor: adaptColorForDark(tile.iconBg, isDark, 'input') }]}>
                       {tile.icon}
                     </View>
                   </View>
@@ -1075,8 +1079,8 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                   ],
                 },
                 (draggingTile.key === 'people' || draggingTile.key === 'places') && {
-                  backgroundColor: (draggingTile as any).cardBg,
-                  borderColor: (draggingTile as any).cardBorder,
+                  backgroundColor: adaptColorForDark((draggingTile as any).cardBg, isDark, 'bg'),
+                  borderColor: adaptColorForDark((draggingTile as any).cardBorder, isDark, 'border'),
                 },
               ]}
             >
@@ -1085,7 +1089,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
                 <Text style={styles.hubCardSub} numberOfLines={2}>{draggingTile.subtitle}</Text>
               </View>
               <View style={styles.hubCardBottom}>
-                <View style={[styles.hubIconBadge, { backgroundColor: draggingTile.iconBg }]}>
+                <View style={[styles.hubIconBadge, { backgroundColor: adaptColorForDark(draggingTile.iconBg, isDark, 'input') }]}>
                   {draggingTile.icon}
                 </View>
               </View>
@@ -1108,10 +1112,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         transparent={true}
         onRequestClose={() => setIsEditCircleModalOpen(false)}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
-        >
+        <KeyboardSafeView style={styles.modalOverlay}>
           <View style={styles.editSheetContainer}>
             <View style={styles.editSheetHeader}>
               <View style={{ flex: 1 }}>
@@ -1280,7 +1281,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               </TouchableOpacity>
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardSafeView>
       </Modal>
 
       {/* ============================================================ */}
@@ -1292,10 +1293,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         transparent={true}
         onRequestClose={() => setEditingZone(null)}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
-        >
+        <KeyboardSafeView style={styles.modalOverlay}>
           <View style={styles.editSheetContainer}>
             <View style={styles.editSheetHeader}>
               <Text style={styles.editSheetTitle}>Edit Safe Zone</Text>
@@ -1398,7 +1396,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               </View>
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardSafeView>
       </Modal>
 
       {/* ============================================================ */}
@@ -1410,10 +1408,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
         transparent={true}
         onRequestClose={() => setIsPairModalOpen(false)}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
-        >
+        <KeyboardSafeView style={styles.modalOverlay}>
           <View style={styles.editSheetContainer}>
             <View style={styles.editSheetHeader}>
               <Text style={styles.editSheetTitle}>Pair Family Device</Text>
@@ -1500,7 +1495,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
               </TouchableOpacity>
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardSafeView>
       </Modal>
 
       {/* ============================================================ */}
@@ -1786,7 +1781,7 @@ export const CircleScreen: React.FC<CircleScreenProps> = React.memo(({
   );
 });
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F3F7FF',

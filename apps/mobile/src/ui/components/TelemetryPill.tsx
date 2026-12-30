@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { Theme } from '../theme';
+import { Theme , useThemedStyles, useAppTheme } from '../theme';
 
 interface TelemetryPillProps {
   latencyMs: number;
@@ -9,6 +9,8 @@ interface TelemetryPillProps {
 }
 
 export const TelemetryPill: React.FC<TelemetryPillProps> = ({ latencyMs, h3Cell, motionState }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const isOptimalLatency = latencyMs < 800;
 
   return (
@@ -36,7 +38,7 @@ export const TelemetryPill: React.FC<TelemetryPillProps> = ({ latencyMs, h3Cell,
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',

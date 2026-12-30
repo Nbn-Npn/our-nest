@@ -19,6 +19,7 @@ import { CircleHubData } from '../../../core/FamilyHubService';
 import { LiveWeatherData } from '../../../core/WeatherService';
 import { useAppDialog } from '../../components/AppDialog';
 import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../../theme';
 
 interface WidgetsModalProps {
   visible: boolean;
@@ -110,6 +111,8 @@ const WidgetPreviewBox: React.FC<{
   listTitle: string;
   pendingItems: { id: string; text: string }[];
 }> = ({ cfg, circleName, memberCount, liveWeather, activeGuardCount, openTasks, listTitle, pendingItems }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const th = THEMES[cfg.theme] || THEMES.light;
   const widthStyle = cfg.size === 'small' ? '64%' : '100%';
   const minH = cfg.size === 'large' ? 185 : cfg.size === 'medium' ? 128 : 118;
@@ -191,6 +194,8 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
   activeGuardCount,
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { showDialog } = useAppDialog();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [widgets, setWidgets] = useState<CustomWidgetConfig[]>(STARTER_WIDGETS);
@@ -284,15 +289,15 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onShow={handleModalShow} onRequestClose={() => (editing ? setEditing(null) : onClose())}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onShow={handleModalShow} onRequestClose={() => (editing ? setEditing(null) : onClose())}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity
             style={styles.iconCircleBtn}
             onPress={() => (editing ? setEditing(null) : onClose())}
           >
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d={editing ? 'M15 18l-6-6 6-6' : 'M18 6L6 18M6 6l12 12'} />
             </Svg>
           </TouchableOpacity>
@@ -303,7 +308,7 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
             </Text>
           </View>
           {!editing ? (
-            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#E0F2FE' }]} onPress={handleCreateNew}>
+            <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#E0F2FE', __isDark, 'input') }]} onPress={handleCreateNew}>
               <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#0284C7" strokeWidth={2.5}>
                 <Path d="M12 5v14M5 12h14" />
               </Svg>
@@ -485,10 +490,10 @@ export const WidgetsModal: React.FC<WidgetsModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

@@ -12,10 +12,13 @@ import {
   Platform,
 } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
+import { KeyboardSafeView } from '../components/KeyboardSafeView';
+import { ShieldLineIcon, AlertLineIcon } from '../components/LineArtIcons';
 import * as Haptics from 'expo-haptics';
 import { useGuardian } from '../../context/GuardianContext';
 import { GeofenceZone } from '../../types';
 import { useAppDialog } from '../components/AppDialog';
+import { useThemedStyles, useAppTheme } from '../theme';
 
 const PRESET_COLORS = [
   '#2F5FD0', // Blue
@@ -36,6 +39,8 @@ const PRESET_DIAMETERS = [
 ];
 
 export const GeofenceScreen: React.FC = () => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { geofences, toggleGeofence, deleteGeofence, addGeofence, updateGeofence, currentLocation } = useGuardian();
   const { showDialog } = useAppDialog();
 
@@ -210,9 +215,16 @@ export const GeofenceScreen: React.FC = () => {
                     <Text style={styles.placeName}>{zone.name}</Text>
                     <View style={[styles.dotBadge, { backgroundColor: color }]} />
                   </View>
-                  <Text style={[styles.typeSubtext, { color: zone.type === 'DANGER' ? '#EF4444' : '#10B981' }]}>
-                    {zone.type === 'DANGER' ? '⚠️ Place to avoid' : '🛡️ Place to go to'} · {diameter}m
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                    {zone.type === 'DANGER' ? (
+                      <AlertLineIcon size={12} color="#EF4444" />
+                    ) : (
+                      <ShieldLineIcon size={12} color="#10B981" />
+                    )}
+                    <Text style={[styles.typeSubtext, { color: zone.type === 'DANGER' ? '#EF4444' : '#10B981', marginTop: 0 }]}>
+                      {zone.type === 'DANGER' ? 'Place to avoid' : 'Place to go to'} · {diameter}m
+                    </Text>
+                  </View>
                 </View>
 
                 {/* Edit Button */}
@@ -288,10 +300,7 @@ export const GeofenceScreen: React.FC = () => {
         transparent={true}
         onRequestClose={() => setEditingZone(null)}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
-        >
+        <KeyboardSafeView style={styles.modalOverlay}>
           <View style={styles.editSheetContainer}>
             <View style={styles.editSheetHeader}>
               <Text style={styles.editSheetTitle}>Edit Safe Zone</Text>
@@ -436,13 +445,13 @@ export const GeofenceScreen: React.FC = () => {
               </View>
             </ScrollView>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardSafeView>
       </Modal>
     </View>
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F3F7FF',

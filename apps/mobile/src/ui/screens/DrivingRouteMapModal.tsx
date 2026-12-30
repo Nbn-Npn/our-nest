@@ -17,6 +17,8 @@ import { LEAFLET_CSS, LEAFLET_JS } from '../components/leafletBundle';
 import { TravelTrackingService } from '../../core/TravelTrackingService';
 import { useGuardian } from '../../context/GuardianContext';
 import { RoadRoutingService, RoadCoord } from '../../core/RoadRoutingService';
+import { ModeLineIcon } from '../components/LineArtIcons';
+import { useAppTheme, useThemedStyles, adaptColorForDark } from '../theme';
 
 interface DrivingRouteMapModalProps {
   visible: boolean;
@@ -47,6 +49,8 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
   onClose,
 }) => {
   const { deviceId, userProfile } = useGuardian();
+  const { isDark } = useAppTheme();
+  const styles = useThemedStyles(baseStyles);
   const isMe =
     !member ||
     member.user_id === deviceId ||
@@ -259,26 +263,42 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
     }
   };
 
-  const distMiles = effectiveTrip?.distanceMiles ?? (effectiveTrip?.distanceKm ? Number((effectiveTrip.distanceKm * 0.621371).toFixed(1)) : undefined);
-  const maxMph = effectiveTrip?.topSpeedMph ?? (effectiveTrip?.topSpeedKmh ? Math.round(effectiveTrip.topSpeedKmh * 0.621371) : undefined);
+  const distMiles = effectiveTrip?.distanceMiles ?? (effectiveTrip?.distanceKm ? Number((effectiveTrip.distanceKm * 0.621371).toFixed(1)) : 0);
+  const maxMph = effectiveTrip?.topSpeedMph ?? (effectiveTrip?.topSpeedKmh ? Math.round(effectiveTrip.topSpeedKmh * 0.621371) : 0);
+
+  const topSpeedPt = useMemo(() => {
+    if (effectiveTrip?.topSpeedPoint?.lat && effectiveTrip?.topSpeedPoint?.lng) {
+      return effectiveTrip.topSpeedPoint;
+    }
+    let best: any = null;
+    for (const p of routePoints as any[]) {
+      const mph = parseInt(String(p.speed || '0'), 10) || 0;
+      if (mph > 0 && (!best || mph > best.speedMph)) {
+        best = { lat: p.lat, lng: p.lng, time: p.time, speedMph: mph };
+      }
+    }
+    return best;
+  }, [effectiveTrip?.topSpeedPoint, routePoints]);
 
   const tripStats = {
-    distanceStr: distMiles ? `${distMiles} mi Trip` : '3.4 mi Trip',
-    maxSpeed: maxMph ?? 22,
+    distanceStr: distMiles > 0 ? `${distMiles} mi Trip` : 'No Drive Recorded',
+    maxSpeed: maxMph,
     highSpeed: effectiveTrip?.highSpeed ?? 0,
     phoneUsage: effectiveTrip?.phoneUsageMin ?? 0,
     hardBraking: effectiveTrip?.hardBraking ?? 0,
-    rapidAccel: effectiveTrip?.rapidAccel ?? (incidents.length > 0 ? 1 : 0),
-    startLoc: effectiveTrip?.startAddress || 'Lekhnath, Gandaki Province',
-    startTime: routePoints[0]?.time || '5:50 PM',
-    endLoc: effectiveTrip?.endAddress || 'Lekhnath, Gandaki Province',
-    endTime: routePoints[routePoints.length - 1]?.time || '6:02 PM',
+    rapidAccel: effectiveTrip?.rapidAccel ?? 0,
+    startLoc: effectiveTrip?.startAddress || 'Start Location',
+    startTime: routePoints[0]?.time || '--',
+    endLoc: effectiveTrip?.endAddress || 'Destination',
+    endTime: routePoints[routePoints.length - 1]?.time || '--',
   };
 
+  const hasRoute = routePoints.length >= 2;
   const routeCoordsJson = JSON.stringify(activePath.map((p: any) => [p.lat, p.lng]));
   const incidentsJson = JSON.stringify(incidents);
-  const startPtJson = JSON.stringify([routePoints[0].lat, routePoints[0].lng]);
-  const endPtJson = JSON.stringify([routePoints[routePoints.length - 1].lat, routePoints[routePoints.length - 1].lng]);
+  const topSpeedJson = JSON.stringify(topSpeedPt || null);
+  const startPtJson = JSON.stringify(hasRoute ? [routePoints[0].lat, routePoints[0].lng] : [0, 0]);
+  const endPtJson = JSON.stringify(hasRoute ? [routePoints[routePoints.length - 1].lat, routePoints[routePoints.length - 1].lng] : [0, 0]);
 
   const htmlContent = useMemo(
     () => `
@@ -296,9 +316,10 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
       height: 100%;
       margin: 0;
       padding: 0;
-      background: #E8ECEF;
+      background: ${isDark ? '#0B1120' : '#E8ECEF'};
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     }
+    ${isDark ? '.leaflet-tile-pane { filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(94%) saturate(80%); }' : ''}
     .leaflet-control-attribution { display: none !important; }
     
     .incident-marker-wrap {
@@ -381,6 +402,7 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
   <script>
     var routeCoords = ${routeCoordsJson};
     var incidents = ${incidentsJson};
+    var topSpeedPt = ${topSpeedJson};
     var startPt = ${startPtJson};
     var endPt = ${endPtJson};
 
@@ -392,6 +414,17 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19
     }).addTo(map);
+
+    if (topSpeedPt && typeof topSpeedPt.lat === 'number' && typeof topSpeedPt.lng === 'number' && topSpeedPt.speedMph > 0) {
+      var tsHtml = '<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);">' +
+        '<div style="background:#0F172A;color:#FFFFFF;font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:10px;white-space:nowrap;border:1.5px solid #F59E0B;box-shadow:0 3px 10px rgba(0,0,0,0.32);">Top ' + topSpeedPt.speedMph + ' mph' + (topSpeedPt.time ? ' · ' + topSpeedPt.time : '') + '</div>' +
+        '<div style="width:12px;height:12px;border-radius:50%;background:#F59E0B;border:2.5px solid #FFFFFF;margin-top:3px;"></div>' +
+      '</div>';
+      L.marker([topSpeedPt.lat, topSpeedPt.lng], {
+        icon: L.divIcon({ className: '', html: tsHtml, iconSize: [0, 0], iconAnchor: [0, 0] }),
+        zIndexOffset: 900
+      }).addTo(map);
+    }
 
     // 1. Blue Route Line
     var polyline = L.polyline(routeCoords, {
@@ -472,13 +505,13 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
 </body>
 </html>
   `,
-    [avatarColor, initial, routeCoordsJson, incidentsJson, startPtJson, endPtJson]
+    [avatarColor, avatarUrl, initial, routeCoordsJson, incidentsJson, topSpeedJson, startPtJson, endPtJson, isDark]
   );
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent={true} />
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor="transparent" translucent={true} />
 
         {/* Offline-Ready Leaflet Map Canvas */}
         <WebView
@@ -494,7 +527,7 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
         {/* Top Floating Bar */}
         <View style={styles.topBar}>
           <TouchableOpacity style={styles.topBackBtn} onPress={onClose} activeOpacity={0.8}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#1E293B" strokeWidth={2.5}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={isDark ? '#F1F5F9' : '#1E293B'} strokeWidth={2.5}>
               <Path d="M15 18l-6-6 6-6" />
             </Svg>
           </TouchableOpacity>
@@ -512,7 +545,7 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.topCircleBtn} onPress={reCenterMap} activeOpacity={0.8}>
-              <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#1E293B" strokeWidth={2.2}>
+              <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={isDark ? '#F1F5F9' : '#1E293B'} strokeWidth={2.2}>
                 <Circle cx="12" cy="12" r="3" />
                 <Circle cx="12" cy="12" r="7" strokeDasharray="3 3" />
               </Svg>
@@ -549,7 +582,7 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
 
             {/* 3. Phone Usage */}
             <View style={styles.metricItem}>
-              <View style={[styles.metricIconWrap, { backgroundColor: '#FEE2E2' }]}>
+              <View style={[styles.metricIconWrap, { backgroundColor: adaptColorForDark('#FEE2E2', isDark, 'input') }]}>
                 <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#EF4444" strokeWidth={2.2}>
                   <Circle cx="12" cy="12" r="5" />
                 </Svg>
@@ -601,9 +634,9 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
             </TouchableOpacity>
 
             <View style={styles.speedCalloutRow}>
-              <Text style={styles.carEmoji}>🚗</Text>
+              <ModeLineIcon mode="driving" size={16} color="#2563EB" />
               <Text style={styles.speedCalloutText}>
-                {currentTime} / {currentSpeed}
+                {currentTime} · {currentSpeed}
               </Text>
             </View>
 
@@ -674,7 +707,7 @@ const DrivingRouteMapModalInner: React.FC<DrivingRouteMapModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#FFFFFF',

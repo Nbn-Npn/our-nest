@@ -38,32 +38,37 @@ export function computeEffectiveSpeedMps(
   timeMs: number,
   accuracy: number = 15
 ): number {
-  const safeAcc = Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 20;
-  if (safeAcc > 65) return 0;
+  const safeAcc = Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 25;
+  // Never trust coarse cell/Wi-Fi fixes for speed computation
+  if (safeAcc > 40) return 0;
 
   let derived = 0;
   if (prevTimeMs > 0 && (prevLat !== 0 || prevLng !== 0)) {
     const dtSec = (timeMs - prevTimeMs) / 1000;
-    if (dtSec >= 1 && dtSec <= 180) {
+    if (dtSec >= 2 && dtSec <= 120) {
       const dist = haversineMeters(prevLat, prevLng, lat, lng);
-      // Noise floor: ignore displacement smaller than accuracy jitter
-      const noiseFloor = Math.max(6, Math.min(25, safeAcc * 0.65));
+      // Strict noise floor: ignore displacement smaller than accuracy uncertainty
+      const noiseFloor = Math.max(10, Math.min(30, safeAcc * 0.85));
       if (dist >= noiseFloor) {
         const d = dist / dtSec;
-        if (d <= 280) {
+        if (d <= 250) {
           derived = d;
         }
       }
     }
   }
 
-  const sanitizedRaw = Number.isFinite(rawSpeed) && rawSpeed > 0.25 && rawSpeed <= 280 ? rawSpeed : 0;
+  const sanitizedRaw = Number.isFinite(rawSpeed) && rawSpeed > 0.35 && rawSpeed <= 250 ? rawSpeed : 0;
 
-  // Prefer hardware Doppler GPS speed when valid and consistent; fall back to derived speed
-  if (sanitizedRaw > 0) {
-    // Reject obvious indoor GPS Doppler spikes when displacement is near zero
-    if (prevTimeMs > 0 && timeMs - prevTimeMs >= 3000 && derived === 0 && sanitizedRaw > 2.5 && safeAcc > 18) {
+  // Prefer hardware Doppler GPS speed when accurate and cross-checked against displacement
+  if (sanitizedRaw > 0 && safeAcc <= 28) {
+    // Reject obvious indoor Doppler spikes when net displacement is zero
+    if (prevTimeMs > 0 && timeMs - prevTimeMs >= 3000 && derived === 0 && sanitizedRaw > 1.8 && safeAcc > 14) {
       return 0;
+    }
+    // Cap Doppler spikes if wildly higher than real coordinate displacement over >= 4s
+    if (derived > 0 && prevTimeMs > 0 && timeMs - prevTimeMs >= 4000) {
+      return Math.min(sanitizedRaw, Math.max(derived * 1.65, derived + 4.5));
     }
     return sanitizedRaw;
   }
@@ -140,6 +145,10 @@ export class LocationEngine {
   private recentSpeedsMps: number[] = [];
   private lowSpeedSinceMs: number | null = null;
   private lastSamplingRestartMs: number = 0;
+  private isStartingTracking: boolean = false;
+  private lastPermissionPromptMs: number = 0;
+  private lastStartErrorMs: number = 0;
+  private batterySub: { remove(): void } | null = null;
 
   private constructor() {}
 
@@ -164,7 +173,8 @@ export class LocationEngine {
       .catch(() => {});
 
     try {
-      Battery.addBatteryLevelListener(({ batteryLevel }) => {
+      this.batterySub?.remove();
+      this.batterySub = Battery.addBatteryLevelListener(({ batteryLevel }) => {
         if (batteryLevel >= 0) {
           this.lastBatteryPct = Math.max(1, Math.min(100, Math.round(batteryLevel * 100)));
         }
@@ -221,44 +231,56 @@ export class LocationEngine {
   }
 
   public async startTracking() {
-    const { status: foregroundStatus } = await Location.requestForegroundPermissionsAsync();
-    if (foregroundStatus !== 'granted') {
-      throw new Error('Foreground location permission denied');
+    if (this.isStartingTracking) return;
+    if (Date.now() - this.lastStartErrorMs < 15000 && !this.locationSubscription) {
+      return;
     }
-
-    // 1. Instant cached fix (within 3 min)
+    this.isStartingTracking = true;
     try {
-      const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 180000 });
-      if (lastKnown) {
-        await this.handleLocationUpdate(lastKnown);
-      }
-    } catch {}
-
-    // 2. Start continuous foreground watcher
-    await this.restartLocationSampling();
-
-    // 3. Start Android Foreground Service background updates (if granted)
-    startBackgroundLocationUpdates().catch(() => {});
-
-    // 4. Request background permission non-blockingly and start service once granted
-    Location.getBackgroundPermissionsAsync()
-      .then((res) => {
-        if (res.status === 'granted') {
-          startBackgroundLocationUpdates().catch(() => {});
-        } else {
-          Location.requestBackgroundPermissionsAsync()
-            .then((req) => {
-              if (req.status === 'granted') {
-                startBackgroundLocationUpdates().catch(() => {});
-              }
-            })
-            .catch(() => {});
+      // Always check existing permission FIRST so we never spam GrantPermissionsActivity
+      const existing = await Location.getForegroundPermissionsAsync();
+      let foregroundStatus = existing.status;
+      if (foregroundStatus !== 'granted') {
+        const canPrompt = existing.canAskAgain !== false && Date.now() - this.lastPermissionPromptMs > 60000;
+        if (!canPrompt) {
+          throw new Error('Foreground location permission denied');
         }
-      })
-      .catch(() => {});
+        this.lastPermissionPromptMs = Date.now();
+        const req = await Location.requestForegroundPermissionsAsync();
+        foregroundStatus = req.status;
+      }
+      if (foregroundStatus !== 'granted') {
+        throw new Error('Foreground location permission denied');
+      }
 
-    // 5. Timeout-guarded live fix
-    this.fetchQuickFix(6000).catch(() => {});
+      // 1. Instant cached fix (within 3 min)
+      try {
+        const lastKnown = await Location.getLastKnownPositionAsync({ maxAge: 180000 });
+        if (lastKnown) {
+          await this.handleLocationUpdate(lastKnown);
+        }
+      } catch {}
+
+      // 2. Start continuous foreground watcher
+      await this.restartLocationSampling();
+
+      // 3. Start Android Foreground Service background updates ONLY if background permission was already granted via Prominent Disclosure
+      Location.getBackgroundPermissionsAsync()
+        .then((res) => {
+          if (res.status === 'granted') {
+            startBackgroundLocationUpdates().catch(() => {});
+          }
+        })
+        .catch(() => {});
+
+      // 5. Timeout-guarded live fix
+      this.fetchQuickFix(6000).catch(() => {});
+    } catch (err) {
+      this.lastStartErrorMs = Date.now();
+      throw err;
+    } finally {
+      this.isStartingTracking = false;
+    }
   }
 
   public async ingestExternalLocation(loc: Location.LocationObject): Promise<DeviceLocationPing | null> {
@@ -316,7 +338,9 @@ export class LocationEngine {
           await this.handleLocationUpdate(loc);
         }
       );
+      this.lastStartErrorMs = 0;
     } catch (err) {
+      this.lastStartErrorMs = Date.now();
       console.error('[LocationEngine] Error watching position:', err);
     }
   }
@@ -354,18 +378,15 @@ export class LocationEngine {
     this.lastProcessedLat = lat;
     this.lastProcessedLng = lng;
 
-    let batteryLevel = this.lastBatteryPct;
-    try {
-      const b = await Battery.getBatteryLevelAsync();
-      if (b >= 0) {
-        batteryLevel = Math.max(1, Math.min(100, Math.round(b * 100)));
-        this.lastBatteryPct = batteryLevel;
-      }
-    } catch {}
+    const batteryLevel = this.lastBatteryPct;
 
     this.lastLatitude = lat;
     this.lastLongitude = lng;
 
+    const rawDoppler =
+      Number.isFinite(Number(loc.coords.speed)) && Number(loc.coords.speed) > 0.3 && accuracy <= 25
+        ? Number(loc.coords.speed)
+        : 0;
     const rawSpeed = computeEffectiveSpeedMps(
       Number(loc.coords.speed),
       this.prevFixLat,
@@ -415,6 +436,7 @@ export class LocationEngine {
       altitude_meters: loc.coords.altitude || 0,
       horizontal_accuracy_meters: accuracy,
       speed_mps: smoothedSpeed,
+      raw_doppler_speed_mps: rawDoppler,
       heading_degrees: heading,
       battery_percentage: batteryLevel,
       motion_state: this.currentMotionState,
@@ -451,6 +473,10 @@ export class LocationEngine {
     if (this.locationSubscription) {
       this.locationSubscription.remove();
       this.locationSubscription = null;
+    }
+    if (this.batterySub) {
+      try { this.batterySub.remove(); } catch {}
+      this.batterySub = null;
     }
     this.recentSpeedsMps = [];
     this.lowSpeedSinceMs = null;

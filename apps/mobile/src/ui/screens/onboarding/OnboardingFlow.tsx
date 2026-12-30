@@ -848,11 +848,11 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
               <Path d="m9 12 2 2 4-4" />
             </Svg>
           ),
-          title: 'Allow Location All The Time',
-          subtitle: 'Select "Allow all the time" so safe-zone alerts and SOS breadcrumbs work even when your phone is locked.',
+          title: 'Background Location Disclosure',
+          subtitle: 'OUR NEST collects location data to enable live family map sharing, safe-zone arrival alerts, activity routes, and SOS breadcrumbs even when the app is closed or not in use.',
           bullets: [
-            { title: 'Automatic Place Alerts', desc: 'Notifies your family when you arrive or leave Home or School.' },
-            { title: 'Walk-Home & SOS Guard', desc: 'Continues sharing emergency coordinates in the background.' },
+            { title: 'Automatic Place Alerts', desc: 'Notifies your family when you arrive or leave Home, School, or Danger Zones.' },
+            { title: 'Walk-Home & SOS Guard', desc: 'Continues sharing emergency coordinates even when the app is closed or not in use.' },
           ],
           granted: alwaysGranted,
           statusText: alwaysGranted ? 'Granted' : 'Requires "Allow all the time"',

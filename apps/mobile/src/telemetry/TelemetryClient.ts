@@ -1,4 +1,5 @@
 import { DeviceLocationPing } from '../types';
+import { LEGACY_LAN_API_ENABLED } from '../core/api';
 
 export class TelemetryClient {
   private static instance: TelemetryClient;
@@ -145,6 +146,7 @@ export class TelemetryClient {
   }
 
   public connect() {
+    if (!LEGACY_LAN_API_ENABLED) return;
     if (this.ws) return;
     this.isManuallyClosed = false;
 
@@ -242,6 +244,7 @@ export class TelemetryClient {
    * Dispatches high-frequency location ping over WebSocket or HTTP fallback
    */
   public sendLocationPing(ping: DeviceLocationPing) {
+    if (!LEGACY_LAN_API_ENABLED) return;
     if (this.isConnected && this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(ping));
     } else {

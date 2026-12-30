@@ -17,6 +17,7 @@ import { LEAFLET_CSS, LEAFLET_JS } from '../components/leafletBundle';
 import { TravelTrackingService } from '../../core/TravelTrackingService';
 import { FirebaseService, CloudTimelineEvent } from '../../core/firebase';
 import { useGuardian } from '../../context/GuardianContext';
+import { useAppTheme, useThemedStyles } from '../theme';
 
 interface MemberHeatmapModalProps {
   visible: boolean;
@@ -46,6 +47,8 @@ const MemberHeatmapModalInner: React.FC<Omit<MemberHeatmapModalProps, 'member'> 
   onClose,
 }) => {
   const { circleId, deviceId } = useGuardian();
+  const { isDark } = useAppTheme();
+  const styles = useThemedStyles(baseStyles);
   const [period, setPeriod] = useState<(typeof PERIOD_OPTIONS)[number]>('7 Days');
   const [timelineEvents, setTimelineEvents] = useState<CloudTimelineEvent[]>([]);
   const [dbRouteDays, setDbRouteDays] = useState<Record<string, any[]>>({});
@@ -160,7 +163,8 @@ const MemberHeatmapModalInner: React.FC<Omit<MemberHeatmapModalProps, 'member'> 
   <script>${LEAFLET_JS}</script>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; }
-    html, body, #map { width:100%; height:100%; background:#e2e8f0; }
+    html, body, #map { width:100%; height:100%; background:${isDark ? '#0B1120' : '#e2e8f0'}; }
+    ${isDark ? '.leaflet-tile-pane { filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(94%) saturate(80%); }' : ''}
     .leaflet-control-attribution { display: none !important; }
   </style>
 </head>
@@ -217,12 +221,12 @@ const MemberHeatmapModalInner: React.FC<Omit<MemberHeatmapModalProps, 'member'> 
 </body>
 </html>
     `;
-  }, [hotspots]);
+  }, [hotspots, isDark]);
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent={true}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={true} />
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={isDark ? '#0B1120' : '#FFFFFF'} translucent={true} />
 
         {/* Header */}
         <View style={styles.header}>
@@ -234,7 +238,7 @@ const MemberHeatmapModalInner: React.FC<Omit<MemberHeatmapModalProps, 'member'> 
             }}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
-            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -277,7 +281,7 @@ const MemberHeatmapModalInner: React.FC<Omit<MemberHeatmapModalProps, 'member'> 
         <View style={styles.mapWrap}>
           <WebView
             originWhitelist={['*']}
-            source={{ html: htmlContent }}
+            source={{ html: htmlContent, baseUrl: 'https://tile.openstreetmap.org' }}
             style={StyleSheet.absoluteFillObject}
             javaScriptEnabled={true}
             domStorageEnabled={true}
@@ -318,7 +322,7 @@ const MemberHeatmapModalInner: React.FC<Omit<MemberHeatmapModalProps, 'member'> 
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F3F7FF',

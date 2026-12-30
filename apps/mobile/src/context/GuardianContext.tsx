@@ -28,6 +28,7 @@ import { WeatherService, LiveWeatherData } from '../core/WeatherService';
 import { NotificationService } from '../core/NotificationService';
 import { AppBlockerService } from '../core/AppBlockerService';
 import { VoipCallEngine, VoipConnectionState } from '../core/VoipCallEngine';
+import { ThemeDarkModeContext } from '../ui/theme';
 import {
   saveBackgroundTrackingContext,
   clearBackgroundTrackingContext,
@@ -72,6 +73,7 @@ export interface AppSettings {
   notifyBattery: boolean;
   notifyDriving: boolean;
   notifySOS: boolean;
+  darkMode: boolean;
 }
 
 export interface GhostModeSettings {
@@ -292,6 +294,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   notifyBattery: true,
   notifyDriving: false,
   notifySOS: true,
+  darkMode: false,
 };
 
 function getHaversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -462,6 +465,17 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   })();
   const userProfileRef = useRef<UserProfile>(emptyProfile);
   userProfileRef.current = userProfile;
+  // Single canonical avatar registry per userId so Map, People sheet, and Chat never flicker between photo and initial
+  const avatarRegistryRef = useRef<Record<string, string>>({});
+  const resolveCanonicalAvatar = (uid?: string, ...candidates: (string | undefined | null)[]): string | undefined => {
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim().length > 0) {
+        if (uid) avatarRegistryRef.current[uid] = c.trim();
+        return c.trim();
+      }
+    }
+    return uid ? avatarRegistryRef.current[uid] : undefined;
+  };
 
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
@@ -731,36 +745,43 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   }, []);
 
   const updateUserProfile = async (updates: Partial<UserProfile>) => {
-    const updated = { ...userProfileRef.current, ...updates };
+    const mergedAvatar =
+      'avatar_url' in updates
+        ? (updates.avatar_url || undefined)
+        : userProfileRef.current.avatar_url;
+    const updated: UserProfile = {
+      ...userProfileRef.current,
+      ...updates,
+      avatar_url: mergedAvatar,
+    };
     if (updates.name && !updates.initial) {
       updated.initial = updates.name.trim().charAt(0).toUpperCase();
     }
     setUserProfile(updated);
     userProfileRef.current = updated;
+    if (deviceId) {
+      if (updated.avatar_url) avatarRegistryRef.current[deviceId] = updated.avatar_url;
+      else delete avatarRegistryRef.current[deviceId];
+    }
+    // Immediately update local member list so new avatar/name reflects across Map & Nest without waiting
+    setMembers((prev) =>
+      prev.map((m) =>
+        m.user_id === deviceId || m.user_id === 'user-me'
+          ? {
+              ...m,
+              name: updated.name,
+              role: (updated.role as any) || m.role,
+              avatar_url: updated.avatar_url,
+              avatar_initial: updated.initial,
+              color: updated.avatarColor || m.color,
+            }
+          : m
+      )
+    );
     try {
       await AsyncStorage.setItem('@safefamily_user_profile', JSON.stringify(updated));
-      await Promise.all([
-        ApiService.updateUserProfile(deviceId, {
-          name: updated.name,
-          phone: updated.phone,
-          email: updated.email,
-          role: updated.role,
-          birthday: updated.birthday,
-          avatarColor: updated.avatarColor,
-          avatarUrl: updated.avatar_url,
-          initial: updated.initial,
-        }).catch(() =>
-          ApiService.loginOrRegister({
-            userId: deviceId,
-            name: updated.name,
-            phone: updated.phone,
-            email: updated.email,
-            role: updated.role,
-            birthday: updated.birthday,
-            avatarColor: updated.avatarColor,
-            avatarUrl: updated.avatar_url,
-          }).catch(() => {})
-        ),
+      const cloudAvatarVal = updated.avatar_url || '';
+      const syncOps: Promise<any>[] = [
         FirebaseService.syncUserProfile(deviceId, {
           name: updated.name,
           phone: updated.phone,
@@ -768,10 +789,38 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           role: updated.role,
           birthday: updated.birthday,
           avatarColor: updated.avatarColor,
-          avatarUrl: updated.avatar_url,
+          avatarUrl: cloudAvatarVal,
           initial: updated.initial,
         }).catch(() => {}),
-      ]);
+      ];
+      if (circleId && deviceId) {
+        syncOps.push(
+          FirebaseService.updateMemberProfile(circleId, deviceId, {
+            name: updated.name,
+            role: updated.role,
+            phoneNumber: updated.phone,
+            email: updated.email,
+            color: updated.avatarColor,
+            avatarUrl: cloudAvatarVal,
+            avatar_url: cloudAvatarVal,
+            avatarInitial: updated.initial,
+            avatar_initial: updated.initial,
+          }).catch(() => {})
+        );
+      }
+      await Promise.all(syncOps);
+
+      // Fire-and-forget legacy REST sync so unreachable REST endpoint never delays Save Changes
+      ApiService.updateUserProfile(deviceId, {
+        name: updated.name,
+        phone: updated.phone,
+        email: updated.email,
+        role: updated.role,
+        birthday: updated.birthday,
+        avatarColor: updated.avatarColor,
+        avatarUrl: cloudAvatarVal,
+        initial: updated.initial,
+      }).catch(() => {});
     } catch {}
   };
 
@@ -794,20 +843,35 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     } catch {}
   };
 
+  const permRequestInFlightRef = useRef(false);
+
   const requestLocationPermission = async (): Promise<boolean> => {
+    if (permRequestInFlightRef.current) return false;
+    permRequestInFlightRef.current = true;
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
+      const existing = await Location.getForegroundPermissionsAsync();
+      let status = existing.status;
+      if (status !== 'granted' && existing.canAskAgain !== false) {
+        const req = await Location.requestForegroundPermissionsAsync();
+        status = req.status;
+      }
       const granted = status === 'granted';
       setLocationPermission(granted ? 'granted' : 'denied');
 
       if (granted) {
         try {
-          await Location.requestBackgroundPermissionsAsync();
+          const existingBg = await Location.getBackgroundPermissionsAsync();
+          if (existingBg.status !== 'granted' && existingBg.canAskAgain !== false) {
+            await Location.requestBackgroundPermissionsAsync();
+          }
         } catch {}
         try {
           const Notifications = require('expo-notifications');
-          if (Notifications?.requestPermissionsAsync) {
-            await Notifications.requestPermissionsAsync();
+          if (Notifications?.getPermissionsAsync && Notifications?.requestPermissionsAsync) {
+            const existingN = await Notifications.getPermissionsAsync();
+            if (existingN.status !== 'granted' && existingN.canAskAgain !== false) {
+              await Notifications.requestPermissionsAsync();
+            }
           }
         } catch {}
         LocationEngine.getInstance().startTracking().catch(() => {});
@@ -815,6 +879,8 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       return granted;
     } catch {
       return false;
+    } finally {
+      permRequestInFlightRef.current = false;
     }
   };
 
@@ -1208,10 +1274,23 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           cloudMembers.forEach((cm) => {
             if (cm.user_id === deviceId) return;
             const existing = map.get(cm.user_id);
+            const resolvedAvatar = resolveCanonicalAvatar(cm.user_id, cm.avatar_url, existing?.avatar_url);
+            const resolvedStatus =
+              existing?.status_text && existing.status_text !== 'Joined circle' && cm.status_text === 'Joined circle'
+                ? existing.status_text
+                : (cm.status_text || existing?.status_text || 'Active now');
             map.set(cm.user_id, {
               ...(existing || {}),
               ...cm,
-              name: cm.name || existing?.name || 'Family Member',
+              name: cm.name && cm.name !== 'Family Member' ? cm.name : (existing?.name || cm.name || 'Family Member'),
+              avatar_url: resolvedAvatar,
+              avatar_initial: cm.avatar_initial || existing?.avatar_initial || (cm.name || existing?.name || 'M').charAt(0).toUpperCase(),
+              color: cm.color || existing?.color || '#2F5FD0',
+              status_text: resolvedStatus,
+              location_name:
+                existing?.location_name && existing.location_name !== 'Location pending' && cm.location_name === 'Location pending'
+                  ? existing.location_name
+                  : (cm.location_name || existing?.location_name || 'Location pending'),
               phone_number: cm.phone_number || existing?.phone_number || '',
               last_location: existing?.last_location || cm.last_location,
             });
@@ -1229,9 +1308,14 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           cloudLocMembers.forEach((cm) => {
             if (cm.user_id === deviceId) return;
             const existing = map.get(cm.user_id);
+            const resolvedAvatar = resolveCanonicalAvatar(cm.user_id, existing?.avatar_url, cm.avatar_url);
             map.set(cm.user_id, {
               ...(existing || {}),
               ...cm,
+              name: existing?.name && existing.name !== 'Family Member' ? existing.name : (cm.name || 'Family Member'),
+              avatar_url: resolvedAvatar,
+              avatar_initial: existing?.avatar_initial || cm.avatar_initial || (existing?.name || cm.name || 'M').charAt(0).toUpperCase(),
+              color: existing?.color || cm.color || '#2F5FD0',
               phone_number: existing?.phone_number || cm.phone_number || '',
               email: existing?.email || cm.email || '',
               last_location: cm.last_location || existing?.last_location,
@@ -1384,11 +1468,12 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
             }
           });
         }
-        // Surface the newest active RINGING/ACCEPTED call involving this user (within last 2 min for RINGING)
+        // Surface the newest active RINGING/ACCEPTED call involving this user (ignore stale > 2h ACCEPTED calls)
         const live = cloudCalls.find(
           (c) =>
             (c.callerId === deviceId || c.calleeId === deviceId) &&
-            (c.status === 'ACCEPTED' || (c.status === 'RINGING' && now - (c.timestamp || 0) < 120000))
+            ((c.status === 'ACCEPTED' && now - (c.timestamp || 0) < 2 * 60 * 60 * 1000) ||
+              (c.status === 'RINGING' && now - (c.timestamp || 0) < 120000))
         );
         setActiveCall((prev) => {
           if (live) return live;
@@ -1447,6 +1532,19 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
 
     let hasAdaptedToUserLocation = false;
     let previousInsideZoneIds = new Set<string>();
+    let hasSeededGeofenceState = false;
+    const insideZonesStorageKey = `@safefamily_inside_zones_${circleId}_${deviceId}`;
+    AsyncStorage.getItem(insideZonesStorageKey)
+      .then((raw) => {
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) {
+            previousInsideZoneIds = new Set(arr.filter((id) => typeof id === 'string'));
+            hasSeededGeofenceState = true;
+          }
+        }
+      })
+      .catch(() => {});
     let hasAlertedLowBattery = false;
     let lastUiPingLat = 0;
     let lastUiPingLng = 0;
@@ -1557,6 +1655,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         const currentInsideIds = new Set<string>();
         const userName = userProfileRef.current.name;
         const notifyPlaces = settingsRef.current.notifyPlaces;
+        const shouldSuppressAlerts = !hasSeededGeofenceState;
 
         for (const zone of activeGeofences) {
           if (zone.is_active === false) continue;
@@ -1570,7 +1669,7 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
 
             if (isInside) {
               currentInsideIds.add(zone.geofence_id);
-              if (!wasInside && notifyPlaces) {
+              if (!shouldSuppressAlerts && !wasInside && notifyPlaces) {
                 const isDanger = zone.type === 'DANGER';
                 publishAlert({
                   circleId,
@@ -1597,25 +1696,36 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
           }
         }
 
-        previousInsideZoneIds.forEach((prevId) => {
-          if (!currentInsideIds.has(prevId) && notifyPlaces) {
-            const exitedZone = activeGeofences.find((g) => g.geofence_id === prevId);
-            if (exitedZone) {
-              publishAlert({
-                circleId,
-                userId: deviceId,
-                userName,
-                type: 'departure',
-                title: `${userName} left ${exitedZone.name}`,
-                subtitle: 'On the move',
-                timestamp: Date.now(),
-                iconBg: '#E3EBFC',
-                iconStroke: '#2F5FD0',
-              }).catch(() => {});
+        if (!shouldSuppressAlerts) {
+          previousInsideZoneIds.forEach((prevId) => {
+            if (!currentInsideIds.has(prevId) && notifyPlaces) {
+              const exitedZone = activeGeofences.find((g) => g.geofence_id === prevId);
+              if (exitedZone) {
+                publishAlert({
+                  circleId,
+                  userId: deviceId,
+                  userName,
+                  type: 'departure',
+                  title: `${userName} left ${exitedZone.name}`,
+                  subtitle: 'On the move',
+                  timestamp: Date.now(),
+                  iconBg: '#E3EBFC',
+                  iconStroke: '#2F5FD0',
+                }).catch(() => {});
+              }
             }
-          }
-        });
+          });
+        }
+
+        const changed =
+          shouldSuppressAlerts ||
+          currentInsideIds.size !== previousInsideZoneIds.size ||
+          Array.from(currentInsideIds).some((id) => !previousInsideZoneIds.has(id));
         previousInsideZoneIds = currentInsideIds;
+        hasSeededGeofenceState = true;
+        if (changed) {
+          AsyncStorage.setItem(insideZonesStorageKey, JSON.stringify(Array.from(currentInsideIds))).catch(() => {});
+        }
       }
 
       // Low Battery Detection (<= 15%, respecting settings.notifyBattery)
@@ -1652,8 +1762,12 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
 
     // Re-ensure GPS tracking & background service are alive and finalize stale sessions on foreground
     let bgResumeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastFgRetryMs = 0;
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
+        const nowMs = Date.now();
+        if (nowMs - lastFgRetryMs < 15000) return;
+        lastFgRetryMs = nowMs;
         Location.getForegroundPermissionsAsync().then(({ status }) => {
           setLocationPermission(status === 'granted' ? 'granted' : 'denied');
           if (status === 'granted') {
@@ -1964,7 +2078,9 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
     } catch (err: any) {
       console.log('[VoipCallEngine] Accept call error:', err?.message || err);
       setVoipState('failed');
-      await FirebaseService.updateCallStatus(circleId, activeCall.id, 'ACCEPTED');
+      setActiveCall(null);
+      await VoipCallEngine.endCall().catch(() => {});
+      await FirebaseService.updateCallStatus(circleId, activeCall.id, 'ENDED').catch(() => {});
     }
   };
 
@@ -3195,9 +3311,11 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
   );
 
   return (
-    <GuardianContext.Provider value={contextValue}>
-      {children}
-    </GuardianContext.Provider>
+    <ThemeDarkModeContext.Provider value={Boolean(settings?.darkMode)}>
+      <GuardianContext.Provider value={contextValue}>
+        {children}
+      </GuardianContext.Provider>
+    </ThemeDarkModeContext.Provider>
   );
 };
 

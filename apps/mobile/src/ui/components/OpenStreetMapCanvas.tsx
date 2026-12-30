@@ -20,6 +20,7 @@ interface OpenStreetMapCanvasProps {
   geofences?: GeofenceZone[];
   hazards?: any[];
   showRadarOverlay?: boolean;
+  darkMode?: boolean;
   currentLocation?: DeviceLocationPing | null;
   userProfile?: UserProfile;
   ghostMode?: GhostModeSettings;
@@ -54,7 +55,7 @@ const convertUriToBase64 = (uri: string): Promise<string> => {
 };
 
 export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenStreetMapCanvasProps>(
-  ({ members = [], geofences = [], hazards = [], showRadarOverlay = false, currentLocation, userProfile, ghostMode, onSelectMember, onMapLongPress }, ref) => {
+  ({ members = [], geofences = [], hazards = [], showRadarOverlay = false, darkMode = false, currentLocation, userProfile, ghostMode, onSelectMember, onMapLongPress }, ref) => {
     const webViewRef = useRef<WebView | null>(null);
 
     useImperativeHandle(ref, () => ({
@@ -208,6 +209,15 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
       }
     }, [dataPayload]);
 
+    // Sync Dark Mode map tiles cleanly without reloading WebView
+    useEffect(() => {
+      if (isMapReadyRef.current && webViewRef.current) {
+        webViewRef.current.injectJavaScript(
+          `if (window.setDarkMode) { window.setDarkMode(${darkMode ? 'true' : 'false'}); } true;`
+        );
+      }
+    }, [darkMode]);
+
     // Trigger Leaflet resize cleanly on phone rotation / tablet split-screen
     useEffect(() => {
       if (!isMapReadyRef.current || !webViewRef.current) return;
@@ -236,8 +246,15 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
       margin: 0;
       padding: 0;
       overflow: hidden;
-      background: #E8ECEF;
+      background: ${darkMode ? '#0B1120' : '#E8ECEF'};
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    .dark-map-tiles .leaflet-tile-pane {
+      filter: invert(100%) hue-rotate(180deg) brightness(90%) contrast(94%) saturate(80%);
+    }
+    .dark-map-tiles .zone-center-badge {
+      background: #131C31 !important;
+      box-shadow: 0 3px 10px rgba(0,0,0,0.5) !important;
     }
     .leaflet-control-attribution { display: none !important; }
 
@@ -399,7 +416,7 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
         attributionControl: false
       }).setView([28.1882, 84.0621], 15);
 
-      // Multiple tile layers: Standard OSM & Satellite
+      // Multiple tile layers: OpenStreetMap (with crisp keyless dark transform in Dark Mode) & Satellite/Terrain (always unfiltered/normal)
       var osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19
       });
@@ -408,8 +425,33 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
         maxZoom: 19
       });
 
+      var isDarkTheme = ${darkMode ? 'true' : 'false'};
       layerList = [osmLayer, satelliteLayer];
       osmLayer.addTo(map);
+
+      function applyMapDarkClass() {
+        var mapEl = document.getElementById('map');
+        if (!mapEl) return;
+        var shouldFilter = isDarkTheme && currentLayerIndex === 0;
+        if (shouldFilter) {
+          mapEl.classList.add('dark-map-tiles');
+          document.documentElement.style.background = '#0B1120';
+          document.body.style.background = '#0B1120';
+          mapEl.style.background = '#0B1120';
+        } else {
+          mapEl.classList.remove('dark-map-tiles');
+          var bg = isDarkTheme ? '#0B1120' : '#E8ECEF';
+          document.documentElement.style.background = bg;
+          document.body.style.background = bg;
+          mapEl.style.background = bg;
+        }
+      }
+      applyMapDarkClass();
+
+      window.setDarkMode = function(enabled) {
+        isDarkTheme = !!enabled;
+        applyMapDarkClass();
+      };
 
       userLocationLayer = L.layerGroup().addTo(map);
       markerLayer = L.layerGroup().addTo(map);
@@ -444,6 +486,7 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
       map.removeLayer(layerList[currentLayerIndex]);
       currentLayerIndex = (currentLayerIndex + 1) % layerList.length;
       map.addLayer(layerList[currentLayerIndex]);
+      if (typeof applyMapDarkClass === 'function') applyMapDarkClass();
     };
 
     window.focusLocation = function(lat, lng) {
@@ -772,10 +815,39 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
             }
           });
 
-          // Center Icon Badge for Zone/Place on Map
-          var zoneIconEmoji = zone.icon || (isDanger ? '⚠️' : '🏠');
+          // Center Line-Art SVG Icon Badge for Zone/Place on Map
+          function getZoneSvgIcon(rawIcon, danger, strokeCol) {
+            var v = String(rawIcon || '').trim().toLowerCase();
+            var inner = '';
+            if (v === 'school' || v === '🎓' || v === '🏫') {
+              inner = '<path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>';
+            } else if (v === 'work' || v === '💼') {
+              inner = '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>';
+            } else if (v === 'gym' || v === '🏋️' || v === '🏋') {
+              inner = '<path d="M3 10v4M6 8v8M18 8v8M21 10v4M6 12h12"/>';
+            } else if (v === 'park' || v === '🌳') {
+              inner = '<path d="M12 22v-7"/><path d="M7 15h10l-3-6h2l-4-7-4 7h2z"/>';
+            } else if (v === 'cafe' || v === '☕') {
+              inner = '<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/>';
+            } else if (v === 'hospital' || v === '🏥') {
+              inner = '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/>';
+            } else if (v === 'warning' || v === 'danger' || v === '⚠️' || v === '⚠' || danger) {
+              inner = '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>';
+            } else if (v === 'shield' || v === '🛡️' || v === '🛡') {
+              inner = '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>';
+            } else if (v === 'heart' || v === '❤️' || v === '❤') {
+              inner = '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>';
+            } else if (v === 'car' || v === '🚗') {
+              inner = '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9L16 10l-2.2-2.3H5l-1.4.9-1.5 2.8V16c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>';
+            } else if (v === 'pin' || v === '📍') {
+              inner = '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>';
+            } else {
+              inner = '<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/><path d="M9.5 21v-6h5v6"/>';
+            }
+            return '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="' + strokeCol + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + inner + '</svg>';
+          }
           var centerBadgeHtml = '<div class="zone-center-badge" style="border-color:' + color + ';">' +
-            '<span style="font-size:18px; line-height:1;">' + zoneIconEmoji + '</span>' +
+            getZoneSvgIcon(zone.icon, isDanger, color) +
           '</div>';
 
           var centerBadgeIcon = L.divIcon({
@@ -856,6 +928,9 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
         if (data.type === 'MAP_READY') {
           isMapReadyRef.current = true;
           sendDataToWebView();
+          webViewRef.current?.injectJavaScript(
+            `if (window.setDarkMode) { window.setDarkMode(${darkMode ? 'true' : 'false'}); } true;`
+          );
         } else if (data.type === 'MARKER_CLICK' && onSelectMember) {
           if (data.userId === 'user-me') {
             onSelectMember({
@@ -886,12 +961,12 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
     };
 
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, { backgroundColor: darkMode ? '#0B1120' : '#E8ECEF' }]}>
         <WebView
           ref={webViewRef}
           originWhitelist={['*']}
           source={htmlSource}
-          style={styles.webView}
+          style={[styles.webView, { backgroundColor: darkMode ? '#0B1120' : '#E8ECEF' }]}
           javaScriptEnabled={true}
           domStorageEnabled={true}
           allowFileAccess={true}

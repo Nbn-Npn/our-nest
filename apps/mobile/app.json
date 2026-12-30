@@ -2,7 +2,7 @@
   "expo": {
     "name": "OUR NEST",
     "slug": "our-nest",
-    "version": "1.2.3",
+    "version": "1.3.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -21,10 +21,10 @@
           "voip",
           "audio"
         ],
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "GuardianNet requires persistent location access to monitor family safety, safe zones, and dispatch emergency SOS.",
-        "NSLocationWhenInUseUsageDescription": "GuardianNet tracks real-time location for family circle safety.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "OUR NEST collects location data to enable live family map sharing, safe-zone alerts, activity routes, and emergency SOS even when the app is closed or not in use.",
+        "NSLocationWhenInUseUsageDescription": "OUR NEST tracks real-time location for family nest safety and live map sharing.",
         "NSMotionUsageDescription": "Motion detection enables adaptive battery conservation and automotive crash detection.",
-        "NSMicrophoneUsageDescription": "Microphone is accessed only during active emergency SOS or crash alerts for live ambient audio streaming to parents."
+        "NSMicrophoneUsageDescription": "Microphone is accessed only during in-app family voice calls, voice notes, or active emergency SOS alerts."
       }
     },
     "android": {
@@ -33,7 +33,7 @@
         "backgroundColor": "#FFF9EF"
       },
       "package": "com.guardiannet.app",
-      "versionCode": 5,
+      "versionCode": 6,
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",
@@ -41,12 +41,15 @@
         "ACTIVITY_RECOGNITION",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_LOCATION",
+        "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "INTERNET",
+        "MODIFY_AUDIO_SETTINGS",
         "POST_NOTIFICATIONS",
         "RECORD_AUDIO",
         "USE_FULL_SCREEN_INTENT",
+        "VIBRATE",
         "WAKE_LOCK",
-        "RECEIVE_BOOT_COMPLETED",
-        "HIGH_SAMPLING_RATE_SENSORS"
+        "RECEIVE_BOOT_COMPLETED"
       ]
     }
   }

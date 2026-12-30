@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
+import { useThemedStyles, useAppTheme } from '../theme';
 
 export interface CalendarDotItem {
   date: string; // YYYY-MM-DD
@@ -34,6 +35,8 @@ export const FamilyCalendarGrid: React.FC<FamilyCalendarGridProps> = ({
   mode = 'month',
   repeatAnnualDates = [],
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const todayStr = toYMD(new Date());
   const initialDate = useMemo(() => {
     const parsed = new Date(`${selectedDate}T12:00:00`);
@@ -171,7 +174,7 @@ export const FamilyCalendarGrid: React.FC<FamilyCalendarGridProps> = ({
     <View style={styles.container}>
       <View style={styles.headerRow}>
         <TouchableOpacity style={styles.navBtn} onPress={() => shiftMonth(-1)}>
-          <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.5}>
+          <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.5}>
             <Path d="M15 18l-6-6 6-6" />
           </Svg>
         </TouchableOpacity>
@@ -182,7 +185,7 @@ export const FamilyCalendarGrid: React.FC<FamilyCalendarGridProps> = ({
           </TouchableOpacity>
         </View>
         <TouchableOpacity style={styles.navBtn} onPress={() => shiftMonth(1)}>
-          <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.5}>
+          <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.5}>
             <Path d="M9 18l6-6-6-6" />
           </Svg>
         </TouchableOpacity>
@@ -239,7 +242,7 @@ export const FamilyCalendarGrid: React.FC<FamilyCalendarGridProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,

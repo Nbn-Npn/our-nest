@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TextInput } from 'react-native';
 import { Theme } from '../theme';
+import { KeyboardSafeView } from '../components/KeyboardSafeView';
 
 interface EmergencySOSModalProps {
   visible: boolean;
@@ -24,19 +25,30 @@ export const EmergencySOSModal: React.FC<EmergencySOSModalProps> = ({
   const [sosMsg, setSosMsg] = useState('');
   const [sentNotice, setSentNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (visible) {
+      setSosMsg('');
+      setSentNotice(null);
+    }
+  }, [visible]);
+
   if (!visible) return null;
 
-  const dispatchMsg = (text: string) => {
+  const dispatchMsg = async (text: string) => {
     const clean = text.trim();
     if (!clean || !onSendMessage) return;
-    onSendMessage(clean);
-    setSentNotice(`Sent: "${clean}"`);
-    setSosMsg('');
+    try {
+      await Promise.resolve(onSendMessage(clean));
+      setSentNotice(`Sent: "${clean}"`);
+      setSosMsg('');
+    } catch {
+      setSentNotice('Could not deliver update. SOS remains active.');
+    }
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
-      <View style={styles.overlay}>
+    <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={() => {}}>
+      <KeyboardSafeView style={styles.overlay}>
         <View style={styles.container}>
           <View style={styles.pulsingHeader}>
             <View style={styles.beaconDot} />
@@ -127,7 +139,7 @@ export const EmergencySOSModal: React.FC<EmergencySOSModalProps> = ({
             <Text style={styles.resolveText}>I AM SAFE - CANCEL SOS</Text>
           </TouchableOpacity>
         </View>
-      </View>
+      </KeyboardSafeView>
     </Modal>
   );
 };

@@ -22,6 +22,8 @@ import { FirebaseService } from '../../core/firebase';
 import { useAppDialog } from '../components/AppDialog';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollView';
+import { useAppTheme, useThemedStyles, adaptColorForDark } from '../theme';
+import { MoonLineIcon, SunLineIcon } from '../components/LineArtIcons';
 
 const getImagePicker = () => {
   try {
@@ -89,6 +91,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   } = useGuardian();
 
   const { showDialog } = useAppDialog();
+  const { isDark, colors: themeColors } = useAppTheme();
+  const styles = useThemedStyles(baseStyles);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
 
   useEffect(() => {
@@ -147,15 +151,16 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           return;
         }
         const result = await picker.launchCameraAsync({
+          mediaTypes: picker.MediaTypeOptions?.Images ?? ['images'],
           allowsEditing: true,
           aspect: [1, 1],
-          quality: 0.7,
+          quality: 0.35,
         });
         if (!result.canceled && result.assets && result.assets.length > 0) {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
           setEditAvatarUrl(result.assets[0].uri);
-          return;
         }
+        return;
       }
     } catch (e) {
       // Fallback
@@ -189,15 +194,16 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           return;
         }
         const result = await picker.launchImageLibraryAsync({
+          mediaTypes: picker.MediaTypeOptions?.Images ?? ['images'],
           allowsEditing: true,
           aspect: [1, 1],
-          quality: 0.7,
+          quality: 0.35,
         });
         if (!result.canceled && result.assets && result.assets.length > 0) {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
           setEditAvatarUrl(result.assets[0].uri);
-          return;
         }
+        return;
       }
     } catch (e) {
       // Fallback
@@ -217,7 +223,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     });
   };
 
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+
   const handleSaveProfile = async () => {
+    if (isSavingProfile) return;
     if (!editName.trim()) {
       showDialog({
         title: 'Required',
@@ -226,36 +235,45 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       });
       return;
     }
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    let finalAvatarUrl: string | undefined = editAvatarUrl || undefined;
-    if (
-      finalAvatarUrl &&
-      !finalAvatarUrl.startsWith('http://') &&
-      !finalAvatarUrl.startsWith('https://')
-    ) {
-      try {
-        finalAvatarUrl = await FirebaseService.uploadUserAvatar(deviceId, finalAvatarUrl);
-      } catch (err: any) {
-        finalAvatarUrl = userProfile.avatar_url && userProfile.avatar_url.startsWith('http')
-          ? userProfile.avatar_url
-          : undefined;
+    setIsSavingProfile(true);
+    try {
+      let finalAvatarUrl: string | undefined = editAvatarUrl || undefined;
+      if (
+        finalAvatarUrl &&
+        !finalAvatarUrl.startsWith('http://') &&
+        !finalAvatarUrl.startsWith('https://')
+      ) {
+        try {
+          finalAvatarUrl = await FirebaseService.uploadUserAvatar(deviceId, finalAvatarUrl);
+        } catch (err: any) {
+          showDialog({
+            title: 'Photo Upload Failed',
+            message: err?.message || 'Could not upload your profile picture. Please try again.',
+            type: 'danger',
+          });
+          setIsSavingProfile(false);
+          return;
+        }
       }
+      await updateUserProfile({
+        name: editName.trim(),
+        phone: editPhone.trim(),
+        email: editEmail.trim(),
+        role: editRole,
+        avatarColor: editColor,
+        avatar_url: finalAvatarUrl,
+        initial: editName.trim().charAt(0).toUpperCase(),
+      });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setIsEditModalOpen(false);
+      showDialog({
+        title: 'Profile Updated',
+        message: 'Your profile details and avatar photo have been updated.',
+        type: 'success',
+      });
+    } finally {
+      setIsSavingProfile(false);
     }
-    await updateUserProfile({
-      name: editName.trim(),
-      phone: editPhone.trim(),
-      email: editEmail.trim(),
-      role: editRole,
-      avatarColor: editColor,
-      avatar_url: finalAvatarUrl,
-      initial: editName.trim().charAt(0).toUpperCase(),
-    });
-    setIsEditModalOpen(false);
-    showDialog({
-      title: 'Profile Updated',
-      message: 'Your profile details and avatar photo have been updated.',
-      type: 'success',
-    });
   };
 
   const handleToggleSetting = async (key: keyof typeof settings, val: boolean) => {
@@ -305,11 +323,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   if (!visible) return null;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, isDark && { backgroundColor: themeColors.background }]}>
       {/* Top Back Navigation Bar */}
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, isDark && { backgroundColor: themeColors.surface, borderBottomColor: themeColors.border }]}>
         <TouchableOpacity
-          style={styles.backButton}
+          style={[styles.backButton, isDark && { backgroundColor: themeColors.surfaceAlt }]}
           onPress={onClose}
           activeOpacity={0.7}
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
@@ -317,7 +335,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
             <Path
               d="m15 5-7 7 7 7"
-              stroke="#17203A"
+              stroke={themeColors.textPrimary}
               strokeWidth={2.4}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -543,9 +561,35 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </TouchableOpacity>
           </View>
 
+          {/* Section: Appearance (Dark Mode Toggle) */}
+          <Text style={[styles.sectionHeader, isDark && { color: themeColors.textMuted }]}>Appearance</Text>
+          <View style={[styles.cardGroup, isDark && { backgroundColor: themeColors.card, borderWidth: 1, borderColor: themeColors.border }]}>
+            <View style={styles.cardRow}>
+              <View style={[styles.iconCircle, isDark && { backgroundColor: themeColors.surfaceAlt }]}>
+                {settings.darkMode ? (
+                  <MoonLineIcon size={20} color="#60A5FA" />
+                ) : (
+                  <SunLineIcon size={20} color="#F59E0B" />
+                )}
+              </View>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={[styles.rowTitle, isDark && { color: themeColors.textPrimary }]}>Dark Mode</Text>
+                <Text style={[styles.rowSubtext, isDark && { color: themeColors.textMuted }]}>
+                  {settings.darkMode ? 'Dark theme & night map active' : 'Switch to dark theme & night map'}
+                </Text>
+              </View>
+              <Switch
+                value={Boolean(settings.darkMode)}
+                onValueChange={(val) => handleToggleSetting('darkMode', val)}
+                trackColor={{ false: '#D1D5DB', true: '#2F5FD0' }}
+                thumbColor={Platform.OS === 'android' ? '#FFFFFF' : undefined}
+              />
+            </View>
+          </View>
+
           {/* Section: Safety & Protection */}
-          <Text style={styles.sectionHeader}>Safety & Protection</Text>
-          <View style={styles.cardGroup}>
+          <Text style={[styles.sectionHeader, isDark && { color: themeColors.textMuted }]}>Safety & Protection</Text>
+          <View style={[styles.cardGroup, isDark && { backgroundColor: themeColors.card, borderWidth: 1, borderColor: themeColors.border }]}>
             {/* Crash Detection Switch */}
             <View style={styles.cardRow}>
               <View style={styles.iconCircle}>
@@ -843,7 +887,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   }}
                   activeOpacity={0.7}
                 >
-                  <View style={[styles.iconCircle, { backgroundColor: '#EFF6FF' }]}>
+                  <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#EFF6FF', isDark, 'input') }]}>
                     <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                       <Path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
                     </Svg>
@@ -867,7 +911,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 showDialog({
                   title: 'About OUR NEST',
-                  message: 'OUR NEST v1.2.0 (Build 106)\n\n• High-Concurrency P2P Mesh\n• Real-time Adaptive Location Matrix\n• Sub-40ms Telemetry Pipeline\n\n© 2026 OUR NEST Networks.',
+                  message: 'OUR NEST v1.3.0 (Build 6)\n\n• Live Family GPS & Activity Routes\n• Safe Zones, Driving Telematics & SOS\n• Private Family Chat, VoIP & Shared Hub\n\n© 2026 OUR NEST.',
                   type: 'info',
                 });
               }}
@@ -882,7 +926,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <View style={styles.rowTextContainer}>
                 <Text style={styles.rowTitle}>About app</Text>
               </View>
-              <Text style={styles.rowCountBadge}>v1.2.0</Text>
+              <Text style={styles.rowCountBadge}>v1.3.0</Text>
               <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
                 <Path
                   d="m9 5 7 7-7 7"
@@ -899,7 +943,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           <Text style={styles.sectionHeader}>Safety Features & Diagnostics</Text>
           <View style={styles.cardGroup}>
             <View style={styles.cardRow}>
-              <View style={[styles.iconCircle, { backgroundColor: '#EFF6FF' }]}>
+              <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#EFF6FF', isDark, 'input') }]}>
                 <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2}>
                   <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                 </Svg>
@@ -914,7 +958,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <View style={styles.rowDivider} />
 
             <View style={styles.cardRow}>
-              <View style={[styles.iconCircle, { backgroundColor: '#FFFBEB' }]}>
+              <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#FFFBEB', isDark, 'input') }]}>
                 <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.2}>
                   <Path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07" />
                 </Svg>
@@ -941,7 +985,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               }}
               activeOpacity={0.75}
             >
-              <View style={[styles.iconCircle, { backgroundColor: '#FDF2F8' }]}>
+              <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#FDF2F8', isDark, 'input') }]}>
                 <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#DB2777" strokeWidth={2.2}>
                   <Path d="M12 2a10 10 0 1 0 10 10H12V2z" />
                 </Svg>
@@ -965,7 +1009,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               }}
               activeOpacity={0.7}
             >
-              <View style={[styles.iconCircle, { backgroundColor: '#ECFDF5' }]}>
+              <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#ECFDF5', isDark, 'input') }]}>
                 <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                   <Path d="m9 12 2 2 4-4" />
@@ -1005,7 +1049,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               }}
               activeOpacity={0.7}
             >
-              <View style={[styles.iconCircle, { backgroundColor: '#F3F7FF' }]}>
+              <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#F3F7FF', isDark, 'input') }]}>
                 <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                   <Path d="m16 17 5-5-5-5" />
@@ -1055,7 +1099,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               }}
               activeOpacity={0.7}
             >
-              <View style={[styles.iconCircle, { backgroundColor: '#FEF2F2' }]}>
+              <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#FEF2F2', isDark, 'input') }]}>
                 <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M3 6h18" />
                   <Path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
@@ -1072,7 +1116,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           {/* Bottom Branding */}
           <View style={styles.footerBranding}>
             <Text style={styles.brandTitle}>OUR NEST</Text>
-            <Text style={styles.brandSubtitle}>Version 1.2.0 (Build 2)</Text>
+            <Text style={styles.brandSubtitle}>Version 1.3.0 (Build 6)</Text>
           </View>
 
           <View style={{ height: 40 }} />
@@ -1267,11 +1311,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={styles.saveButton}
+                  style={[styles.saveButton, isSavingProfile && { opacity: 0.65 }]}
                   onPress={handleSaveProfile}
+                  disabled={isSavingProfile}
                   activeOpacity={0.85}
                 >
-                  <Text style={styles.saveButtonText}>Save Changes</Text>
+                  <Text style={styles.saveButtonText}>
+                    {isSavingProfile ? 'Saving...' : 'Save Changes'}
+                  </Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -1284,7 +1331,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
 const ANDROID_TOP_OFFSET = RNStatusBar.currentHeight ? RNStatusBar.currentHeight + 12 : 52;
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#F3F7FF',

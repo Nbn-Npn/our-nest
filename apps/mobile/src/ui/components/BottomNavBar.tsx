@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { useResponsiveLayout } from '../hooks/useResponsiveLayout';
+import { useAppTheme } from '../theme';
 
 export type NavTab = 'alerts' | 'map' | 'circle';
 
@@ -12,20 +13,22 @@ interface BottomNavBarProps {
 }
 
 export const BottomNavBar: React.FC<BottomNavBarProps> = ({ activeTab, onTabChange, alertBadgeCount = 0 }) => {
-  const ACTIVE_COLOR = '#2F5FD0';
-  const INACTIVE_COLOR = '#4A5372';
+  const { isDark, colors } = useAppTheme();
+  const ACTIVE_COLOR = isDark ? '#60A5FA' : '#2F5FD0';
+  const INACTIVE_COLOR = isDark ? '#94A3B8' : '#4A5372';
   const { isLandscape, isTablet } = useResponsiveLayout();
 
   return (
     <View
       style={[
         styles.navContainer,
+        isDark && { backgroundColor: colors.navBg, borderWidth: 1, borderColor: colors.border },
         (isLandscape || isTablet) && { maxWidth: 420, height: isLandscape ? 58 : 66, bottom: isLandscape ? 10 : 18 },
       ]}
     >
       {/* 1. Alerts Tab (Left) */}
       <TouchableOpacity
-        style={[styles.tabItem, activeTab === 'alerts' && styles.tabItemActive]}
+        style={[styles.tabItem, activeTab === 'alerts' && (isDark ? { backgroundColor: colors.primarySoft } : styles.tabItemActive)]}
         onPress={() => onTabChange('alerts')}
         activeOpacity={0.8}
       >
@@ -66,14 +69,14 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({ activeTab, onTabChan
             </View>
           )}
         </View>
-        <Text style={[styles.tabLabel, activeTab === 'alerts' && styles.tabLabelActive]}>
+        <Text style={[styles.tabLabel, isDark && { color: INACTIVE_COLOR }, activeTab === 'alerts' && { color: ACTIVE_COLOR }]}>
           Alerts
         </Text>
       </TouchableOpacity>
 
       {/* 2. Map Tab (Middle) */}
       <TouchableOpacity
-        style={[styles.tabItem, activeTab === 'map' && styles.tabItemActive]}
+        style={[styles.tabItem, activeTab === 'map' && (isDark ? { backgroundColor: colors.primarySoft } : styles.tabItemActive)]}
         onPress={() => onTabChange('map')}
         activeOpacity={0.8}
       >
@@ -90,14 +93,14 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({ activeTab, onTabChan
           <Path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z" />
           <Path d="M9 4v14M15 6v14" />
         </Svg>
-        <Text style={[styles.tabLabel, activeTab === 'map' && styles.tabLabelActive]}>
+        <Text style={[styles.tabLabel, isDark && { color: INACTIVE_COLOR }, activeTab === 'map' && { color: ACTIVE_COLOR }]}>
           Map
         </Text>
       </TouchableOpacity>
 
       {/* 3. Circle Tab (Right: Combined Places, People, Pets, Devices, Safety) */}
       <TouchableOpacity
-        style={[styles.tabItem, activeTab === 'circle' && styles.tabItemActive]}
+        style={[styles.tabItem, activeTab === 'circle' && (isDark ? { backgroundColor: colors.primarySoft } : styles.tabItemActive)]}
         onPress={() => onTabChange('circle')}
         activeOpacity={0.8}
       >
@@ -116,7 +119,7 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({ activeTab, onTabChan
           <Circle cx="17.5" cy="9" r="2.5" />
           <Path d="M17 14c2.7 0 4.5 1.8 4.5 5" />
         </Svg>
-        <Text style={[styles.tabLabel, activeTab === 'circle' && styles.tabLabelActive]}>
+        <Text style={[styles.tabLabel, isDark && { color: INACTIVE_COLOR }, activeTab === 'circle' && { color: ACTIVE_COLOR }]}>
           Nest
         </Text>
       </TouchableOpacity>

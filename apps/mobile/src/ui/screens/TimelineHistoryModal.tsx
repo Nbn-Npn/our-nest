@@ -19,7 +19,17 @@ import { RoutePlaybackModal } from './RoutePlaybackModal';
 import { MiniRouteMapPreview } from '../components/MiniRouteMapPreview';
 import { TravelPoint } from '../../data/travelHistory';
 import { useGuardian } from '../../context/GuardianContext';
+import { useAppTheme, useThemedStyles, adaptColorForDark } from '../theme';
 import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollView';
+import {
+  ModeLineIcon,
+  HomeLineIcon,
+  ExitLineIcon,
+  ClockLineIcon,
+  AlertLineIcon,
+  BatteryLineIcon,
+  SpeedLineIcon,
+} from '../components/LineArtIcons';
 
 interface TimelineHistoryModalProps {
   visible: boolean;
@@ -39,6 +49,8 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
 }) => {
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { deviceId, circleId, userProfile } = useGuardian();
+  const { isDark, colors: themeColors } = useAppTheme();
+  const styles = useThemedStyles(baseStyles);
   const isMe =
     !member ||
     member.user_id === deviceId ||
@@ -48,54 +60,125 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
   const displayName = isMe ? (userProfile.name || 'YOU') : member?.name || 'Member';
   const [planDays, setPlanDays] = useState<15 | 30>(15);
   const [dbRouteDays, setDbRouteDays] = useState<Record<string, any[]>>({});
+  const [dbTrips, setDbTrips] = useState<any[]>([]);
 
   useEffect(() => {
     if (!visible || !member?.user_id) return;
     const targetCid = member.circle_id || circleId;
     if (!targetCid) return;
-    const unsub = FirebaseService.listenUserRouteDays(targetCid, member.user_id, (daysMap) => {
+    const unsubDays = FirebaseService.listenUserRouteDays(targetCid, member.user_id, (daysMap) => {
       setDbRouteDays(daysMap || {});
     });
-    return () => unsub();
+    const unsubTrips = FirebaseService.listenUserTrips(targetCid, member.user_id, (trips) => {
+      if (Array.isArray(trips)) setDbTrips(trips);
+    });
+    return () => {
+      unsubDays();
+      unsubTrips();
+    };
   }, [visible, member?.user_id, member?.circle_id, circleId]);
+
+  const fmtClockPart = (raw?: string) => {
+    if (!raw) return '';
+    const s = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+      const ms = new Date(s).getTime();
+      if (Number.isFinite(ms)) {
+        return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      }
+    }
+    return s;
+  };
 
   const timelineDays = useMemo(() => {
     const base = TravelTrackingService.getInstance().get15DaysTimeline(displayName, planDays);
-    if (isMe) return base;
-    return base.map((bundle) => {
+    return base.map((bundle, idx) => {
+      const { dayStart, dayEnd } = getLocalDayRange(idx);
       const cloudLogs = Array.isArray(dbRouteDays[bundle.dateKey]) ? dbRouteDays[bundle.dateKey] : [];
-      const events = cloudLogs
-        .map((log: any) => ({
-          id: log.id || `${bundle.dateKey}-${log.startTime}`,
-          type: (log.mode === 'driving' ? 'drove' : 'walked') as any,
-          title:
-            log.mode === 'driving'
+      const localEvents = isMe ? bundle.events : [];
+      const seenIds = new Set<string>(localEvents.map((e) => e.id));
+
+      const cloudEvents = cloudLogs
+        .filter((log: any) => {
+          const id = log?.id || `${bundle.dateKey}-${log?.startTime}`;
+          if (seenIds.has(id)) return false;
+          seenIds.add(id);
+          return true;
+        })
+        .map((log: any) => {
+          const timeText = fmtClockPart(log.timeStr || '');
+          const isDrive = log.mode === 'driving';
+          return {
+            id: log.id || `${bundle.dateKey}-${log.startTime}`,
+            type: (isDrive ? 'drove' : 'walked') as any,
+            title: isDrive
               ? `${displayName} drove to ${log.toLocation || 'Destination'}`
               : `${displayName} walked to ${log.toLocation || 'Destination'}`,
-          subtitle: `${log.fromLocation || 'Start'} → ${log.toLocation || 'Destination'} · ${log.durationMin || 0} min`,
-          time: log.timeStr || '',
-          timestamp: Number(log.startTime || 0),
-          dateKey: bundle.dateKey,
-          distanceMiles: Number(((log.distanceMeters || (log.distanceKm || 0) * 1000) / 1609.34).toFixed(1)),
-          durationMin: Number(log.durationMin || 0),
-          topSpeedMph: Number(log.topSpeedMph || 0),
-          safetyScore: log.safetyScore,
-          color: log.mode === 'driving' ? '#2F5FD0' : '#10B981',
-        }))
-        .sort((a: any, b: any) => b.timestamp - a.timestamp);
-      const totalDist = cloudLogs.reduce(
-        (acc: number, l: any) => acc + Number(l.distanceMeters || (l.distanceKm || 0) * 1000) / 1609.34,
-        0
-      );
+            subtitle: `${log.fromLocation || 'Start'} → ${log.toLocation || 'Destination'} · ${log.durationMin || 0} min`,
+            description: `${log.fromLocation || 'Start'} → ${log.toLocation || 'Destination'} · ${log.durationMin || 0} min`,
+            time: timeText,
+            timeStr: timeText,
+            timestamp: Number(log.startTime || dayStart),
+            dateKey: bundle.dateKey,
+            distanceMiles: Number(((log.distanceMeters || (log.distanceKm || 0) * 1000) / 1609.34).toFixed(1)),
+            durationMin: Number(log.durationMin || 0),
+            topSpeedMph: Number(log.topSpeedMph || 0),
+            safetyScore: log.safetyScore,
+            color: isDrive ? '#2F5FD0' : '#10B981',
+          };
+        });
+
+      const tripEvents = dbTrips
+        .filter((t: any) => {
+          const ts = t.createdAt?.toMillis ? t.createdAt.toMillis() : new Date(t.createdAt || t.startTime || 0).getTime();
+          return ts >= dayStart && ts < dayEnd && !seenIds.has(t.id);
+        })
+        .map((t: any) => {
+          const ts = t.createdAt?.toMillis ? t.createdAt.toMillis() : new Date(t.createdAt || t.startTime || 0).getTime();
+          const startStr = fmtClockPart(t.startTime);
+          const endStr = fmtClockPart(t.endTime);
+          const timeText = startStr && endStr ? (startStr === endStr ? startStr : `${startStr} – ${endStr}`) : (startStr || '');
+          const distMi = Number(((t.distanceKm || 0) * 0.621371).toFixed(1));
+          const topMph = t.topSpeedKmh ? Math.round(t.topSpeedKmh * 0.621371) : Number(t.topSpeedMph || 0);
+          return {
+            id: t.id || `trip-${ts}`,
+            type: 'drove' as any,
+            title: t.title || `${displayName} drove to ${t.endAddress || 'Destination'}`,
+            subtitle: `${t.startAddress || 'Origin'} → ${t.endAddress || 'Destination'} · ${t.durationMin || 0} min`,
+            description: `${t.startAddress || 'Origin'} → ${t.endAddress || 'Destination'} · ${t.durationMin || 0} min`,
+            time: timeText,
+            timeStr: timeText,
+            timestamp: Number.isFinite(ts) ? ts : dayStart,
+            dateKey: bundle.dateKey,
+            distanceMiles: distMi,
+            durationMin: Number(t.durationMin || 0),
+            topSpeedMph: topMph,
+            safetyScore: t.safetyScore,
+            color: '#2F5FD0',
+          };
+        });
+
+      // Deduplicate identical mode+time+distance entries
+      const seenKeys = new Set<string>();
+      const events = [...localEvents, ...cloudEvents, ...tripEvents]
+        .filter((e: any) => {
+          const k = `${e.type}|${e.timeStr || e.time}|${Number(e.distanceMiles || 0).toFixed(1)}`;
+          if (seenKeys.has(k)) return false;
+          seenKeys.add(k);
+          return true;
+        })
+        .sort((a: any, b: any) => (b.timestamp || 0) - (a.timestamp || 0));
+
+      const totalDist = events.reduce((acc: number, e: any) => acc + Number(e.distanceMiles || 0), 0);
       return {
         ...bundle,
         totalDistanceMiles: Number(totalDist.toFixed(1)),
-        totalTrips: cloudLogs.filter((l: any) => l.mode === 'driving').length,
-        totalWalks: cloudLogs.filter((l: any) => l.mode === 'walking' || l.mode === 'running').length,
+        totalTrips: events.filter((e: any) => e.type === 'drove').length,
+        totalWalks: events.filter((e: any) => e.type === 'walked').length,
         events,
       };
     });
-  }, [displayName, visible, planDays, isMe, dbRouteDays]);
+  }, [displayName, visible, planDays, isMe, dbRouteDays, dbTrips]);
 
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
   const [isPlaybackOpen, setIsPlaybackOpen] = useState(false);
@@ -103,9 +186,12 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
 
   const dayPreviewPoints: TravelPoint[] = useMemo(() => {
     const svc = TravelTrackingService.getInstance();
-    const { dateKey } = getLocalDayRange(selectedDayIndex);
+    const { dateKey, dayStart, dayEnd } = getLocalDayRange(selectedDayIndex);
     const logs = isMe
-      ? svc.getDayActivityLogs(displayName, selectedDayIndex, member?.name)
+      ? [
+          ...svc.getDayActivityLogs(displayName, selectedDayIndex, member?.name),
+          ...(Array.isArray(dbRouteDays[dateKey]) ? dbRouteDays[dateKey] : []),
+        ]
       : (Array.isArray(dbRouteDays[dateKey]) ? dbRouteDays[dateKey] : []);
     const collected: TravelPoint[] = [];
     // Activity logs are newest-first; reverse so route preview plays chronologically
@@ -123,6 +209,27 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
         });
       }
     });
+    if (collected.length < 2) {
+      dbTrips
+        .filter((t: any) => {
+          const ts = t.createdAt?.toMillis ? t.createdAt.toMillis() : new Date(t.createdAt || t.startTime || 0).getTime();
+          return ts >= dayStart && ts < dayEnd;
+        })
+        .forEach((t: any) => {
+          if (Array.isArray(t.routePoints)) {
+            t.routePoints.forEach((p: any) => {
+              if (typeof p.lat === 'number' && typeof p.lng === 'number' && (p.lat !== 0 || p.lng !== 0)) {
+                collected.push({
+                  lat: p.lat,
+                  lng: p.lng,
+                  time: fmtClockPart(p.time || ''),
+                  speed: p.speedMph ? `${p.speedMph} mph` : undefined,
+                });
+              }
+            });
+          }
+        });
+    }
     if (collected.length >= 2) return collected;
 
     if (isMe && selectedDayIndex === 0) {
@@ -149,12 +256,12 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
   }, [displayName, selectedDayIndex, member?.name, isMe, visible, dbRouteDays]);
 
   return (
-    <Modal visible={visible} animationType="slide" onShow={handleModalShow} onRequestClose={onClose}>
-      <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onShow={handleModalShow} onRequestClose={onClose}>
+      <View style={[styles.container, isDark && { backgroundColor: themeColors.background }]}>
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={isDark ? themeColors.surface : '#FFFFFF'} />
 
         {/* Header */}
-        <View style={styles.header}>
+        <View style={[styles.header, isDark && { backgroundColor: themeColors.surface, borderBottomColor: themeColors.border }]}>
           <TouchableOpacity
             style={styles.closeBtn}
             onPress={() => {
@@ -163,7 +270,7 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
             }}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
-            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#1E293B" strokeWidth={2.4}>
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={isDark ? '#F1F5F9' : '#1E293B'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -237,7 +344,9 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
                 <Text style={styles.dayDateSub}>{currentBundle.dayOfWeek} · {currentBundle.dateKey}</Text>
               </View>
               <View style={styles.dayBadge}>
-                <Text style={styles.dayBadgeText}>{currentBundle.events.length} activities</Text>
+                <Text style={styles.dayBadgeText}>
+                  {currentBundle.events.length} {currentBundle.events.length === 1 ? 'activity' : 'activities'}
+                </Text>
               </View>
             </View>
 
@@ -265,7 +374,9 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
 
             {currentBundle.events.length === 0 ? (
               <View style={styles.emptyWrap}>
-                <Text style={{ fontSize: 32, marginBottom: 8 }}>🏠</Text>
+                <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: adaptColorForDark('#ECFDF5', isDark, 'input'), alignItems: 'center', justifyContent: 'center', marginBottom: 10 }}>
+                  <HomeLineIcon size={26} color="#059669" />
+                </View>
                 <Text style={styles.emptyTitle}>Stayed in Safe Zone</Text>
                 <Text style={styles.emptySub}>No unusual travel or movement registered on this day.</Text>
               </View>
@@ -284,20 +395,22 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
                   evt.type === 'arrived' ? '#059669' :
                   evt.type === 'sos' ? '#EF4444' :
                   '#D97706';
-                const emoji =
-                  evt.type === 'walked' ? '🚶' :
-                  evt.type === 'drove' ? '🚗' :
-                  evt.type === 'arrived' ? '🏠' :
-                  evt.type === 'departed' ? '🚪' :
-                  evt.type === 'stayed' ? '⏱️' :
-                  evt.type === 'sos' ? '🚨' :
-                  '🔋';
+
+                const renderEventIcon = () => {
+                  if (evt.type === 'walked') return <ModeLineIcon mode="walking" size={17} color={strokeColor} />;
+                  if (evt.type === 'drove') return <ModeLineIcon mode="driving" size={17} color={strokeColor} />;
+                  if (evt.type === 'arrived') return <HomeLineIcon size={17} color={strokeColor} />;
+                  if (evt.type === 'departed') return <ExitLineIcon size={17} color={strokeColor} />;
+                  if (evt.type === 'stayed') return <ClockLineIcon size={17} color={strokeColor} />;
+                  if (evt.type === 'sos') return <AlertLineIcon size={17} color={strokeColor} />;
+                  return <BatteryLineIcon size={17} color={strokeColor} />;
+                };
 
                 return (
                   <View key={evt.id} style={styles.eventRow}>
                     <View style={styles.eventLeftCol}>
-                      <View style={[styles.eventBadge, { backgroundColor: badgeBg }]}>
-                        <Text style={{ fontSize: 16 }}>{emoji}</Text>
+                      <View style={[styles.eventBadge, { backgroundColor: adaptColorForDark(badgeBg, isDark, 'input'), borderWidth: 1, borderColor: `${strokeColor}33` }]}>
+                        {renderEventIcon()}
                       </View>
                       {!isLast && <View style={styles.timelineConnector} />}
                     </View>
@@ -320,8 +433,20 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
 
                       {evt.topSpeedMph !== undefined && (
                         <View style={styles.tripMetaRow}>
-                          <Text style={styles.tripMetaBadge}>🏎️ Top: {evt.topSpeedMph} mph</Text>
-                          {evt.durationMin && <Text style={styles.tripMetaBadge}>⏱️ {evt.durationMin} min</Text>}
+                          <View style={[styles.tripMetaBadge, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+                            <SpeedLineIcon size={12} color={isDark ? '#CBD5E1' : '#475569'} />
+                            <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11.5, color: isDark ? '#CBD5E1' : '#475569' }}>
+                              Top: {evt.topSpeedMph} mph
+                            </Text>
+                          </View>
+                          {evt.durationMin ? (
+                            <View style={[styles.tripMetaBadge, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+                              <ClockLineIcon size={12} color={isDark ? '#CBD5E1' : '#475569'} />
+                              <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 11.5, color: isDark ? '#CBD5E1' : '#475569' }}>
+                                {evt.durationMin} min
+                              </Text>
+                            </View>
+                          ) : null}
                         </View>
                       )}
                     </View>
@@ -359,13 +484,13 @@ const TimelineHistoryModalInner: React.FC<TimelineHistoryModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F8FAFC',
   },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 20,
     paddingBottom: 14,
     flexDirection: 'row',

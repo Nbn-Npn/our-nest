@@ -14,6 +14,9 @@ import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { GeofenceZone } from '../../types';
 import { useAppDialog } from '../components/AppDialog';
+import { KeyboardSafeView } from '../components/KeyboardSafeView';
+import { ZoneLineIcon, normalizeZoneIconKey } from '../components/LineArtIcons';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../theme';
 
 interface AddPlaceModalProps {
   visible: boolean;
@@ -63,6 +66,8 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   onDelete,
 }) => {
   const { showDialog } = useAppDialog();
+  const styles = useThemedStyles(baseStyles);
+  const { isDark, colors: themeColors } = useAppTheme();
   const [step, setStep] = useState<SetupStep>('confirm');
   const [name, setName] = useState('');
   const [placeType, setPlaceType] = useState<'SAFE' | 'DANGER'>('SAFE');
@@ -216,7 +221,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
   const sliderPercent = ((diameter - 50) / (1200 - 50)) * 100;
 
   return (
-    <View style={styles.overlay} pointerEvents="box-none">
+    <KeyboardSafeView style={styles.overlay} pointerEvents="box-none">
       {/* ========================================================== */}
       {/* STEP 1: CONFIRMATION PROMPT ("Ask them if they want to set up a zone at first") */}
       {/* ========================================================== */}
@@ -224,7 +229,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           <View style={styles.sheetContainer}>
             <View style={styles.dragPill} />
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
-              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
                 <Path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
               </Svg>
             </TouchableOpacity>
@@ -265,7 +270,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           <View style={styles.sheetContainer}>
             <View style={styles.dragPill} />
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
-              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
                 <Path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
               </Svg>
             </TouchableOpacity>
@@ -380,22 +385,22 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 })}
               </View>
 
-              {/* Icon Picker (Shows in middle of zone on map) */}
+              {/* Icon Picker (Line-Art SVG Icons shown in center of zone on map) */}
               <Text style={styles.fieldLabel}>ZONE ICON (DISPLAYED IN MAP CENTER)</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.iconChipsRow}>
                 {ZONE_ICONS.map((item) => {
-                  const isSelected = selectedIcon === item.icon;
+                  const isSelected = normalizeZoneIconKey(selectedIcon) === item.id;
                   return (
                     <TouchableOpacity
                       key={item.id}
                       style={[styles.iconChip, isSelected && styles.iconChipActive]}
                       onPress={() => {
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        setSelectedIcon(item.icon);
+                        setSelectedIcon(item.id);
                       }}
                       activeOpacity={0.75}
                     >
-                      <Text style={styles.iconChipEmoji}>{item.icon}</Text>
+                      <ZoneLineIcon icon={item.id} size={20} color={isSelected ? selectedColor : (isDark ? '#CBD5E1' : '#475569')} />
                       <Text style={[styles.iconChipLabel, isSelected && styles.iconChipLabelActive]}>
                         {item.label}
                       </Text>
@@ -451,7 +456,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           <View style={styles.sheetContainer}>
             <View style={styles.dragPill} />
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
-              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
                 <Path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
               </Svg>
             </TouchableOpacity>
@@ -572,7 +577,7 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           <View style={styles.sheetContainer}>
             <View style={styles.dragPill} />
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
-              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
                 <Path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
               </Svg>
             </TouchableOpacity>
@@ -606,22 +611,22 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
                 )}
               </View>
 
-              {/* Icon Picker (Shows in center of zone on map) */}
+              {/* Icon Picker (Line-Art SVG Icons shown in center of zone on map) */}
               <Text style={styles.fieldLabel}>ZONE ICON (SHOWN IN MIDDLE OF ZONE ON MAP)</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.iconChipsRow}>
                 {ZONE_ICONS.map((item) => {
-                  const isSelected = selectedIcon === item.icon;
+                  const isSelected = normalizeZoneIconKey(selectedIcon) === item.id;
                   return (
                     <TouchableOpacity
                       key={item.id}
                       style={[styles.iconChip, isSelected && styles.iconChipActive]}
                       onPress={() => {
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        setSelectedIcon(item.icon);
+                        setSelectedIcon(item.id);
                       }}
                       activeOpacity={0.75}
                     >
-                      <Text style={styles.iconChipEmoji}>{item.icon}</Text>
+                      <ZoneLineIcon icon={item.id} size={20} color={isSelected ? selectedColor : (isDark ? '#CBD5E1' : '#475569')} />
                       <Text style={[styles.iconChipLabel, isSelected && styles.iconChipLabelActive]}>
                         {item.label}
                       </Text>
@@ -795,13 +800,13 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
           <View style={styles.sheetContainer}>
             <View style={styles.dragPill} />
             <TouchableOpacity onPress={handleDone} style={styles.closeBtn} activeOpacity={0.7}>
-              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+              <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
                 <Path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
               </Svg>
             </TouchableOpacity>
 
             <View style={styles.stepConfirmBody}>
-              <View style={[styles.successIconCircle, { backgroundColor: '#ECFDF5', borderColor: '#10B981' }]}>
+              <View style={[styles.successIconCircle, { backgroundColor: adaptColorForDark('#ECFDF5', isDark, 'input'), borderColor: '#10B981' }]}>
                 <Svg width={36} height={36} viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth={2.8}>
                   <Path d="m5 13 4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
                 </Svg>
@@ -837,11 +842,11 @@ export const AddPlaceModal: React.FC<AddPlaceModalProps> = ({
             </View>
           </View>
         )}
-      </View>
+      </KeyboardSafeView>
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   overlay: {
     position: 'absolute',
     left: 0,

@@ -25,6 +25,7 @@ import {
 import { FirebaseService } from '../../../core/firebase';
 import { useAppDialog } from '../../components/AppDialog';
 import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../../theme';
 
 interface NotesModalProps {
   visible: boolean;
@@ -51,6 +52,8 @@ const SketchCanvasModal: React.FC<{
   onSave: (paths: FamilyNoteDrawingPath[]) => void;
   onClose: () => void;
 }> = ({ visible, initialPaths, paperColor, onSave, onClose }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const [paths, setPaths] = useState<FamilyNoteDrawingPath[]>(initialPaths);
   const [activePath, setActivePath] = useState<string>('');
   const [inkColor, setInkColor] = useState<string>(INK_COLORS[0]);
@@ -97,10 +100,10 @@ const SketchCanvasModal: React.FC<{
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>
       <View style={styles.sketchContainer}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.editorHeader}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -220,6 +223,8 @@ export const NotesModal: React.FC<NotesModalProps> = ({
   notes,
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const [filterMode, setFilterMode] = useState<'all' | 'shared' | 'mine' | 'private'>('all');
@@ -513,12 +518,12 @@ export const NotesModal: React.FC<NotesModalProps> = ({
   );
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -527,7 +532,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
             <Text style={styles.headerSub}>{visibleNotes.length} notes · Sketch, photos &amp; checklists</Text>
           </View>
           <TouchableOpacity
-            style={[styles.iconCircleBtn, { backgroundColor: '#FEF3C7' }]}
+            style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#FEF3C7', __isDark, 'input') }]}
             onPress={openNewNote}
           >
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.5}>
@@ -593,7 +598,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
             {/* Top Editor Bar */}
             <View style={styles.editorHeader}>
               <TouchableOpacity style={styles.iconCircleBtn} onPress={resetEditor}>
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
                   <Path d="M15 18l-6-6 6-6" />
                 </Svg>
               </TouchableOpacity>
@@ -781,7 +786,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                 style={styles.toolbarBtn}
                 onPress={() => setShowSketchPad(true)}
               >
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
                 </Svg>
                 <Text style={styles.toolbarLabel}>Sketch</Text>
@@ -791,7 +796,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                 style={styles.toolbarBtn}
                 onPress={() => handlePickImage(false)}
               >
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
                   <Circle cx="8.5" cy="8.5" r="1.5" />
                   <Path d="M21 15l-5-5L5 21" />
@@ -803,7 +808,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                 style={styles.toolbarBtn}
                 onPress={() => handlePickImage(true)}
               >
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
                   <Circle cx="12" cy="13" r="4" />
                 </Svg>
@@ -814,7 +819,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                 style={styles.toolbarBtn}
                 onPress={handleInsertChecklist}
               >
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M9 11l3 3L22 4" />
                   <Path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
                 </Svg>
@@ -833,7 +838,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                 style={styles.toolbarBtn}
                 onPress={() => setShowStylePanel((p) => (p === 'category' ? 'none' : 'category'))}
               >
-                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
                 </Svg>
                 <Text style={styles.toolbarLabel}>{category}</Text>
@@ -857,10 +862,10 @@ export const NotesModal: React.FC<NotesModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',
@@ -935,7 +940,7 @@ const styles = StyleSheet.create({
   /* Full-Screen Note Editor */
   editorScreen: { flex: 1 },
   editorHeader: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 16,
     paddingBottom: 12,
     flexDirection: 'row',

@@ -18,6 +18,8 @@ import { CircleMember, GeofenceZone, getFamilyRoleTitle } from '../../../types';
 import { useAppDialog } from '../../components/AppDialog';
 import { useGuardian } from '../../../context/GuardianContext';
 import { ModalScrollView, useModalScrollFix } from '../../components/ModalScrollView';
+import { ZoneLineIcon } from '../../components/LineArtIcons';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../../theme';
 
 export interface ConnectedDeviceItem {
   id: string;
@@ -57,6 +59,8 @@ export const CirclePeopleModal: React.FC<{
   onStartAudio,
   onVoiceOverride,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   const { activeInviteCode, joinRequests, respondToJoinRequest } = useGuardian();
@@ -108,12 +112,12 @@ export const CirclePeopleModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -121,7 +125,7 @@ export const CirclePeopleModal: React.FC<{
             <Text style={styles.headerTitle}>Family Members</Text>
             <Text style={styles.headerSub}>{peopleMembers.length + 1} people in circle</Text>
           </View>
-          <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#EFF6FF' }]} onPress={handleInvite}>
+          <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#EFF6FF', __isDark, 'input') }]} onPress={handleInvite}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.5}>
               <Path d="M12 5v14M5 12h14" />
             </Svg>
@@ -216,8 +220,12 @@ export const CirclePeopleModal: React.FC<{
                 }}
                 activeOpacity={0.8}
               >
-                <View style={[styles.avatar, { backgroundColor: m.color || '#2F5FD0' }]}>
-                  <Text style={styles.avatarText}>{m.avatar_initial || m.name[0]}</Text>
+                <View style={[styles.avatar, { backgroundColor: m.color || '#2F5FD0', overflow: 'hidden' }]}>
+                  {m.avatar_url ? (
+                    <Image source={{ uri: m.avatar_url }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                  ) : (
+                    <Text style={styles.avatarText}>{m.avatar_initial || m.name[0]}</Text>
+                  )}
                 </View>
                 <View style={{ flex: 1 }}>
                   <View style={styles.titleRow}>
@@ -227,22 +235,22 @@ export const CirclePeopleModal: React.FC<{
                     </View>
                   </View>
                   <Text style={styles.rowSub} numberOfLines={1}>
-                    {m.status_text || m.location_name || 'Active'} · {batt}% 🔋
+                    {m.status_text || m.location_name || 'Active'} · {batt}% battery
                   </Text>
                 </View>
                 {isKid ? (
                   <View style={{ flexDirection: 'row', gap: 6 }}>
                     <TouchableOpacity
-                      style={[styles.microBtn, { backgroundColor: '#EFF6FF' }]}
+                      style={[styles.microBtn, { backgroundColor: adaptColorForDark('#EFF6FF', __isDark, 'input') }]}
                       onPress={() => onStartAudio(m.user_id, m.name)}
                     >
-                      <Text style={{ fontSize: 14 }}>🎧</Text>
+                      <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"><Path d="M3 18v-6a9 9 0 0 1 18 0v6" /><Path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" /></Svg>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      style={[styles.microBtn, { backgroundColor: '#FEF3C7' }]}
+                      style={[styles.microBtn, { backgroundColor: adaptColorForDark('#FEF3C7', __isDark, 'input') }]}
                       onPress={() => onVoiceOverride(m.user_id, m.name)}
                     >
-                      <Text style={{ fontSize: 14 }}>📢</Text>
+                      <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"><Path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07" /></Svg>
                     </TouchableOpacity>
                   </View>
                 ) : (
@@ -272,16 +280,18 @@ export const CirclePlacesModal: React.FC<{
   onToggleZone: (id: string) => void;
   onDeleteZone: (id: string, name: string) => void;
 }> = ({ visible, geofences, onClose, onAddPlace, onEditZone, onToggleZone, onDeleteZone }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -290,7 +300,7 @@ export const CirclePlacesModal: React.FC<{
             <Text style={styles.headerSub}>{geofences.length} configured zones</Text>
           </View>
           <TouchableOpacity
-            style={[styles.iconCircleBtn, { backgroundColor: '#DCFCE7' }]}
+            style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#DCFCE7', __isDark, 'input') }]}
             onPress={() => {
               onClose();
               onAddPlace();
@@ -309,7 +319,7 @@ export const CirclePlacesModal: React.FC<{
             return (
               <View key={zone.geofence_id} style={styles.itemCard}>
                 <View style={[styles.placeIcon, { backgroundColor: `${color}18` }]}>
-                  <Text style={{ fontSize: 18 }}>{zone.icon || '📍'}</Text>
+                  <ZoneLineIcon icon={zone.icon} isDanger={zone.type === 'DANGER'} size={18} color={color} />
                 </View>
                 <TouchableOpacity
                   style={{ flex: 1 }}
@@ -356,16 +366,18 @@ export const CircleDevicesModal: React.FC<{
   onPairPress: () => void;
   onRemoveDevice: (id: string, name: string) => void;
 }> = ({ visible, devices, onClose, onSelectDevice, onPairPress, onRemoveDevice }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -374,7 +386,7 @@ export const CircleDevicesModal: React.FC<{
             <Text style={styles.headerSub}>Watches, GPS tags & car OBD-II</Text>
           </View>
           <TouchableOpacity
-            style={[styles.iconCircleBtn, { backgroundColor: '#EFF6FF' }]}
+            style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#EFF6FF', __isDark, 'input') }]}
             onPress={() => {
               onClose();
               onPairPress();
@@ -397,7 +409,7 @@ export const CircleDevicesModal: React.FC<{
               }}
               activeOpacity={0.8}
             >
-              <View style={[styles.placeIcon, { backgroundColor: '#EFF6FF' }]}>
+              <View style={[styles.placeIcon, { backgroundColor: adaptColorForDark('#EFF6FF', __isDark, 'input') }]}>
                 <Text style={{ fontSize: 18 }}>
                   {dev.type === 'WATCH' ? '⌚' : dev.type === 'OBD' ? '🚗' : '🏷️'}
                 </Text>
@@ -405,7 +417,7 @@ export const CircleDevicesModal: React.FC<{
               <View style={{ flex: 1 }}>
                 <Text style={styles.rowTitle}>{dev.name}</Text>
                 <Text style={styles.rowSub}>
-                  {dev.assignedTo} · {dev.battery}% 🔋 · {dev.lastSync}
+                  {dev.assignedTo} · {dev.battery}% battery · {dev.lastSync}
                 </Text>
               </View>
               <TouchableOpacity onPress={() => onRemoveDevice(dev.id, dev.name)}>
@@ -430,6 +442,8 @@ export const CirclePetsModal: React.FC<{
   onClose: () => void;
   onSelectPet: (pet: CircleMember) => void;
 }> = ({ visible, petMembers, onClose, onSelectPet }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { showDialog } = useAppDialog();
   if (!visible) return null;
@@ -459,12 +473,12 @@ export const CirclePetsModal: React.FC<{
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={handleModalShow}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true} onRequestClose={onClose} onShow={handleModalShow}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconCircleBtn} onPress={onClose}>
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -472,7 +486,7 @@ export const CirclePetsModal: React.FC<{
             <Text style={styles.headerTitle}>Family Pets</Text>
             <Text style={styles.headerSub}>{petMembers.length} tracked pet{petMembers.length === 1 ? '' : 's'}</Text>
           </View>
-          <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: '#DCFCE7' }]} onPress={handleAddPet}>
+          <TouchableOpacity style={[styles.iconCircleBtn, { backgroundColor: adaptColorForDark('#DCFCE7', __isDark, 'input') }]} onPress={handleAddPet}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth={2.5}>
               <Path d="M12 5v14M5 12h14" />
             </Svg>
@@ -517,10 +531,10 @@ export const CirclePetsModal: React.FC<{
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 18,
     paddingBottom: 14,
     flexDirection: 'row',

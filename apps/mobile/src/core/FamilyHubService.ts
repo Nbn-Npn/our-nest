@@ -363,7 +363,12 @@ export class FamilyHubService {
       calendar: Array.isArray(raw.calendar) ? raw.calendar : base.calendar,
       budget: raw.budget && typeof raw.budget === 'object'
         ? {
-            monthlyLimit: Number(raw.budget.monthlyLimit) || base.budget.monthlyLimit,
+            monthlyLimit: Math.max(
+              0,
+              Number.isFinite(Number(raw.budget.monthlyLimit))
+                ? Number(raw.budget.monthlyLimit)
+                : base.budget.monthlyLimit
+            ),
             transactions: Array.isArray(raw.budget.transactions) ? raw.budget.transactions : [],
             subscriptions: Array.isArray(raw.budget.subscriptions) ? raw.budget.subscriptions : [],
           }

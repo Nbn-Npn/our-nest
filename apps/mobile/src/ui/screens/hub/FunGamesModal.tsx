@@ -18,6 +18,7 @@ import { ConnectFourGame } from './games/ConnectFourGame';
 import { SnakesLaddersGame } from './games/SnakesLaddersGame';
 import { TicTacToeGame } from './games/TicTacToeGame';
 import { MemoryMatchGame } from './games/MemoryMatchGame';
+import { useThemedStyles, useAppTheme } from '../../theme';
 
 type GameId =
   | 'spinWheel'
@@ -116,6 +117,8 @@ const ARCADE_GAMES: ArcadeGameMeta[] = [
 ];
 
 const GameArt: React.FC<{ id: GameId; size?: number }> = ({ id, size = 56 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   switch (id) {
     case 'spinWheel':
       return (
@@ -208,6 +211,8 @@ export const FunGamesModal: React.FC<FunGamesModalProps> = React.memo(({
   memberNames = [],
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { isWide, modalMaxWidth } = useResponsiveLayout();
   const [filter, setFilter] = useState<'all' | 'party' | 'board'>('all');
@@ -237,9 +242,7 @@ export const FunGamesModal: React.FC<FunGamesModalProps> = React.memo(({
   };
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
+    <Modal visible={visible} animationType="slide" statusBarTranslucent={true}
       onShow={handleModalShow}
       onRequestClose={handleBack}
     >
@@ -398,10 +401,10 @@ export const FunGamesModal: React.FC<FunGamesModalProps> = React.memo(({
   );
 });
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#120B29' },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 52 : 14,
+    paddingTop: Platform.OS === 'ios' ? 52 : (StatusBar.currentHeight || 28) + 12,
     paddingHorizontal: 16,
     paddingBottom: 14,
     flexDirection: 'row',

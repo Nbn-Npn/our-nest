@@ -11,7 +11,9 @@ import {
   Platform,
 } from 'react-native';
 import Svg, { Path, Circle as SvgCircle } from 'react-native-svg';
+import { KeyboardSafeView } from './KeyboardSafeView';
 import * as Haptics from 'expo-haptics';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../theme';
 
 export interface DialogButton {
   text: string;
@@ -41,6 +43,8 @@ const AppDialogContext = createContext<AppDialogContextType>({
 export const useAppDialog = () => useContext(AppDialogContext);
 
 export const AppDialogProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const [dialogState, setDialogState] = useState<DialogOptions | null>(null);
   const [inputValue, setInputValue] = useState('');
 
@@ -71,7 +75,7 @@ export const AppDialogProvider: React.FC<{ children: ReactNode }> = ({ children 
     switch (type) {
       case 'success':
         return (
-          <View style={[styles.iconCircle, { backgroundColor: '#ECFDF5' }]}>
+          <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#ECFDF5', __isDark, 'input') }]}>
             <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round">
               <Path d="M20 6L9 17l-5-5" />
             </Svg>
@@ -79,7 +83,7 @@ export const AppDialogProvider: React.FC<{ children: ReactNode }> = ({ children 
         );
       case 'warning':
         return (
-          <View style={[styles.iconCircle, { backgroundColor: '#FEF3C7' }]}>
+          <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#FEF3C7', __isDark, 'input') }]}>
             <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#F59E0B" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
               <Path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
               <Path d="M12 9v4M12 17h.01" />
@@ -88,7 +92,7 @@ export const AppDialogProvider: React.FC<{ children: ReactNode }> = ({ children 
         );
       case 'danger':
         return (
-          <View style={[styles.iconCircle, { backgroundColor: '#FEE2E2' }]}>
+          <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#FEE2E2', __isDark, 'input') }]}>
             <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#EF4444" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
               <SvgCircle cx="12" cy="12" r="10" />
               <Path d="m15 9-6 6M9 9l6 6" />
@@ -97,7 +101,7 @@ export const AppDialogProvider: React.FC<{ children: ReactNode }> = ({ children 
         );
       case 'prompt':
         return (
-          <View style={[styles.iconCircle, { backgroundColor: '#EFF6FF' }]}>
+          <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#EFF6FF', __isDark, 'input') }]}>
             <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
               <Path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
               <Path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
@@ -107,7 +111,7 @@ export const AppDialogProvider: React.FC<{ children: ReactNode }> = ({ children 
       case 'info':
       default:
         return (
-          <View style={[styles.iconCircle, { backgroundColor: '#EFF6FF' }]}>
+          <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark('#EFF6FF', __isDark, 'input') }]}>
             <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
               <SvgCircle cx="12" cy="12" r="10" />
               <Path d="M12 16v-4M12 8h.01" />
@@ -132,10 +136,7 @@ export const AppDialogProvider: React.FC<{ children: ReactNode }> = ({ children 
         statusBarTranslucent={true}
         onRequestClose={hideDialog}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.backdrop}
-        >
+        <KeyboardSafeView style={styles.backdrop}>
           <TouchableWithoutFeedback onPress={hideDialog}>
             <View style={styles.backdropTouchArea} />
           </TouchableWithoutFeedback>
@@ -200,13 +201,13 @@ export const AppDialogProvider: React.FC<{ children: ReactNode }> = ({ children 
               })}
             </View>
           </View>
-        </KeyboardAvoidingView>
+        </KeyboardSafeView>
       </Modal>
     </AppDialogContext.Provider>
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.55)',

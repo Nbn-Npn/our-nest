@@ -13,6 +13,7 @@ import { WalkHomeTimerModal } from './hub/StandoutSafetyModals';
 import { WeatherRadarModal } from './hub/AiAndWeatherModals';
 import { getMemberTravelHistory } from '../../data/travelHistory';
 import { useAppDialog } from '../components/AppDialog';
+import { useAppTheme } from '../theme';
 
 interface MapScreenProps {
   onMemberSelectChange?: (isOpen: boolean) => void;
@@ -114,6 +115,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
     refreshGpsNow,
   } = useGuardian();
   const { showDialog } = useAppDialog();
+  const { isDark, colors: themeColors } = useAppTheme();
   const osmRef = useRef<OpenStreetMapRef | null>(null);
   const [isSendHelpOpen, setIsSendHelpOpen] = useState(false);
   const [isWalkHomeOpen, setIsWalkHomeOpen] = useState(false);
@@ -366,6 +368,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
         geofences={geofences}
         hazards={hazards}
         showRadarOverlay={showRadarOverlay}
+        darkMode={isDark}
         currentLocation={currentLocation}
         userProfile={userProfile}
         ghostMode={ghostMode}
@@ -465,6 +468,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
           <TouchableOpacity
             style={[
               styles.floatingButton,
+              isDark && { backgroundColor: themeColors.navBg, borderWidth: 1, borderColor: themeColors.border },
               hasActiveGuard && { backgroundColor: '#FEF3C7', borderWidth: 2, borderColor: '#F59E0B' },
             ]}
             activeOpacity={0.8}
@@ -473,7 +477,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
               setIsWalkHomeOpen(true);
             }}
           >
-            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={hasActiveGuard ? '#B45309' : '#17203A'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={hasActiveGuard ? '#B45309' : themeColors.textPrimary} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
               <Path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
               <Path d="M9 12l2 2 4-4" />
             </Svg>
@@ -483,6 +487,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
           <TouchableOpacity
             style={[
               styles.floatingButton,
+              isDark && { backgroundColor: themeColors.navBg, borderWidth: 1, borderColor: themeColors.border },
               showRadarOverlay && { backgroundColor: '#DBEAFE', borderWidth: 2, borderColor: '#2563EB' },
             ]}
             activeOpacity={0.8}
@@ -495,14 +500,14 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
               setIsWeatherOpen(true);
             }}
           >
-            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={showRadarOverlay ? '#1D4ED8' : '#17203A'} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={showRadarOverlay ? '#1D4ED8' : themeColors.textPrimary} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
               <Path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
             </Svg>
           </TouchableOpacity>
 
           {/* Layer Button */}
           <TouchableOpacity
-            style={styles.floatingButton}
+            style={[styles.floatingButton, isDark && { backgroundColor: themeColors.navBg, borderWidth: 1, borderColor: themeColors.border }]}
             activeOpacity={0.8}
             onPress={handleToggleLayer}
           >
@@ -511,7 +516,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
               height={24}
               viewBox="0 0 24 24"
               fill="none"
-              stroke="#17203A"
+              stroke={themeColors.textPrimary}
               strokeWidth={2.2}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -523,7 +528,7 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
 
           {/* Current Location Button */}
           <TouchableOpacity
-            style={styles.floatingButton}
+            style={[styles.floatingButton, isDark && { backgroundColor: themeColors.navBg, borderWidth: 1, borderColor: themeColors.border }]}
             activeOpacity={0.8}
             onPress={handleLocateMe}
           >
@@ -532,12 +537,12 @@ export const MapScreen: React.FC<MapScreenProps> = React.memo(({
               height={24}
               viewBox="0 0 24 24"
               fill="none"
-              stroke="#17203A"
+              stroke={themeColors.textPrimary}
               strokeWidth={2.2}
               strokeLinecap="round"
             >
               <Circle cx={12} cy={12} r={6} />
-              <Circle cx={12} cy={12} r={1.5} fill="#17203A" />
+              <Circle cx={12} cy={12} r={1.5} fill={themeColors.textPrimary} />
               <Path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
             </Svg>
           </TouchableOpacity>

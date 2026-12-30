@@ -14,9 +14,13 @@ import {
 import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { useGuardian } from '../../context/GuardianContext';
+import { KeyboardSafeView } from '../components/KeyboardSafeView';
 import { useAppDialog } from '../components/AppDialog';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../theme';
 
 export const CircleSetupScreen: React.FC = () => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { userProfile, createCircle, joinCircle, myJoinRequests, signOut } = useGuardian();
   const { showDialog } = useAppDialog();
 
@@ -95,8 +99,8 @@ export const CircleSetupScreen: React.FC = () => {
   };
 
   return (
-    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFF9EF" />
+    <KeyboardSafeView style={styles.root}>
+      <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={styles.topRow}>
           <View>
@@ -125,7 +129,7 @@ export const CircleSetupScreen: React.FC = () => {
         {/* Create Circle Card */}
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
-            <View style={[styles.iconBox, { backgroundColor: '#F3F7FF' }]}>
+            <View style={[styles.iconBox, { backgroundColor: adaptColorForDark('#F3F7FF', __isDark, 'input') }]}>
               <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                 <Circle cx="12" cy="12" r="9" />
                 <Path d="M12 8v8M8 12h8" />
@@ -162,7 +166,7 @@ export const CircleSetupScreen: React.FC = () => {
         {/* Join Circle Card */}
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
-            <View style={[styles.iconBox, { backgroundColor: '#ECFDF5' }]}>
+            <View style={[styles.iconBox, { backgroundColor: adaptColorForDark('#ECFDF5', __isDark, 'input') }]}>
               <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#0F7F72" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                 <Path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
                 <Circle cx="9" cy="7" r="4" />
@@ -250,13 +254,13 @@ export const CircleSetupScreen: React.FC = () => {
           </View>
         )}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardSafeView>
   );
 };
 
 const TOP_PAD = Platform.OS === 'android' ? (StatusBar.currentHeight || 28) + 20 : 62;
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#FFF9EF',

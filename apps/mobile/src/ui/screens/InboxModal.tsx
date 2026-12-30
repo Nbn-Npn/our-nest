@@ -20,6 +20,8 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { Audio } from 'expo-av';
 import { useAppDialog } from '../components/AppDialog';
+import { KeyboardSafeView, useKeyboardHeight } from '../components/KeyboardSafeView';
+import { useAppTheme, useThemedStyles } from '../theme';
 import { useGuardian } from '../../context/GuardianContext';
 import { FirebaseService, getDmThreadId } from '../../core/firebase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -36,6 +38,7 @@ interface ChatMessage {
   senderName: string;
   senderInitial: string;
   avatarColor: string;
+  avatarUrl?: string;
   messageType?: 'text' | 'image' | 'voice';
   text: string;
   imageUrl?: string;
@@ -54,6 +57,7 @@ interface ChatThread {
   memberCount?: number;
   initial: string;
   avatarColor: string;
+  avatarUrl?: string;
   statusText: string;
   unreadCount: number;
   messages: ChatMessage[];
@@ -76,6 +80,9 @@ function formatDurationSec(sec: number): string {
 
 export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initialChatId }) => {
   const { showDialog } = useAppDialog();
+  const keyboardHeight = useKeyboardHeight();
+  const { isDark, colors: themeColors } = useAppTheme();
+  const styles = useThemedStyles(baseStyles);
   const {
     deviceId,
     circleId,
@@ -146,6 +153,12 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
 
   // Build real threads dynamically from active circle members + real-time Firebase messages
   useEffect(() => {
+    const memberAvatarById = new Map<string, string>();
+    members.forEach((mem) => {
+      if (mem.user_id && mem.avatar_url) {
+        memberAvatarById.set(mem.user_id, mem.avatar_url);
+      }
+    });
     const mapCloudMsg = (m: any): ChatMessage => {
       const isMe = m.senderId === deviceId;
       return {
@@ -156,6 +169,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
           m.avatarInitial ||
           (isMe ? (userProfile?.initial || 'M') : (m.senderName || 'M').charAt(0).toUpperCase()),
         avatarColor: m.avatarColor || (isMe ? (userProfile?.avatarColor || '#2F5FD0') : '#2F5FD0'),
+        avatarUrl: isMe ? userProfile?.avatar_url : (m.avatarUrl || memberAvatarById.get(m.senderId)),
         messageType: m.messageType || (m.audioUrl ? 'voice' : m.imageUrl ? 'image' : 'text'),
         text: m.text || '',
         imageUrl: m.imageUrl,
@@ -204,6 +218,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
           isGroup: false,
           initial: m.avatar_initial || (m.name || 'M').charAt(0).toUpperCase(),
           avatarColor: m.color || '#2F5FD0',
+          avatarUrl: m.avatar_url || undefined,
           statusText: m.status_text || m.location_name || 'In Nest',
           unreadCount: 0,
           messages: threadMsgs,
@@ -544,6 +559,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
         messageType: imageUrl ? 'image' : 'text',
       });
     } catch (err: any) {
+      if (textToSend === undefined && msg) setInputText(msg);
       showDialog({
         title: 'Message Not Sent',
         message: err?.message || 'Could not send message. Please check your connection.',
@@ -564,27 +580,31 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
       transparent={false}
       statusBarTranslucent={true}
       onRequestClose={() => {
-        if (showChatSettings) {
+        if (viewingImageUrl) {
+          setViewingImageUrl(null);
+        } else if (showChatSettings) {
           setShowChatSettings(false);
         } else if (activeChatId) {
+          if (isRecording) handleCancelVoiceRecording().catch(() => {});
           setActiveChatId(null);
         } else {
+          if (isRecording) handleCancelVoiceRecording().catch(() => {});
           onClose();
         }
       }}
     >
       <StatusBar
-        barStyle="dark-content"
-        backgroundColor="#FFFFFF"
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={isDark ? themeColors.surface : '#FFFFFF'}
         translucent={true}
       />
-      <View style={styles.container}>
+      <View style={[styles.container, isDark && { backgroundColor: themeColors.background }]}>
         {/* ========================================================== */}
         {/* HEADER                                                     */}
         {/* ========================================================== */}
-        <View style={styles.header}>
+        <View style={[styles.header, isDark && { backgroundColor: themeColors.surface, borderBottomColor: themeColors.border }]}>
           <TouchableOpacity
-            style={styles.backButton}
+            style={[styles.backButton, isDark && { backgroundColor: themeColors.surfaceAlt }]}
             onPress={() => {
               if (showChatSettings) {
                 setShowChatSettings(false);
@@ -597,14 +617,14 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
             activeOpacity={0.7}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
-            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+            <Svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={themeColors.textPrimary} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
               <Path d="m15 18-6-6 6-6" />
             </Svg>
           </TouchableOpacity>
 
           <View style={styles.headerTitleCol}>
             <View style={styles.titleRow}>
-              <Text style={styles.headerTitle}>
+              <Text style={[styles.headerTitle, isDark && { color: themeColors.textPrimary }]}>
                 {showChatSettings
                   ? (currentChat?.isGroup ? 'Group Settings' : 'Chat Settings')
                   : (activeChatId && currentChat ? currentChat.name : 'Inbox')}
@@ -622,13 +642,9 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
             </Text>
           </View>
 
-          {/* Right Header Action: Settings Gear in Chat, Done in Settings, or Close in List */}
+          {/* Right Header Action: Settings Gear in Chat, Done in Settings, or spacer on root Inbox */}
           {!activeChatId ? (
-            <TouchableOpacity onPress={onClose} style={styles.closeHeaderBtn} activeOpacity={0.7}>
-              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
-                <Path d="M18 6L6 18M6 6l12 12" />
-              </Svg>
-            </TouchableOpacity>
+            <View style={{ width: 32 }} />
           ) : showChatSettings ? (
             <TouchableOpacity
               onPress={() => setShowChatSettings(false)}
@@ -756,8 +772,12 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
                   activeOpacity={0.85}
                 >
                   <View style={{ position: 'relative' }}>
-                    <View style={[styles.chatAvatarCircle, { backgroundColor: chat.avatarColor }]}>
-                      <Text style={styles.chatAvatarText}>{chat.initial}</Text>
+                    <View style={[styles.chatAvatarCircle, { backgroundColor: chat.avatarColor, overflow: 'hidden' }]}>
+                      {chat.avatarUrl ? (
+                        <Image source={{ uri: chat.avatarUrl }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+                      ) : (
+                        <Text style={styles.chatAvatarText}>{chat.initial}</Text>
+                      )}
                     </View>
                     <View style={styles.onlineStatusDot} />
                   </View>
@@ -790,11 +810,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
         {/* VIEW 2: ACTIVE CONVERSATION SCREEN (GROUP & 1-ON-1)        */}
         {/* ========================================================== */}
         {activeChatId && currentChat && !showChatSettings && (
-          <KeyboardAvoidingView
-            style={{ flex: 1 }}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-          >
+          <KeyboardSafeView style={{ flex: 1 }}>
             {/* Messages Feed */}
             <ScrollView
               ref={chatScrollRef}
@@ -880,8 +896,12 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
 
                 return (
                   <View key={m.id} style={styles.otherBubbleRow}>
-                    <View style={[styles.bubbleAvatar, { backgroundColor: m.avatarColor }]}>
-                      <Text style={styles.bubbleAvatarText}>{m.senderInitial}</Text>
+                    <View style={[styles.bubbleAvatar, { backgroundColor: m.avatarColor, overflow: 'hidden' }]}>
+                      {m.avatarUrl ? (
+                        <Image source={{ uri: m.avatarUrl }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+                      ) : (
+                        <Text style={styles.bubbleAvatarText}>{m.senderInitial}</Text>
+                      )}
                     </View>
 
                     <View style={styles.otherBubble}>
@@ -959,7 +979,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
             </View>
 
             {/* Input Row (Text + Photo + Voice Note Recording) */}
-            <View style={styles.inputContainer}>
+            <View style={[styles.inputContainer, { paddingBottom: keyboardHeight > 0 ? 8 : 24 }]}>
               {isRecording ? (
                 <View style={styles.recordingBar}>
                   <TouchableOpacity onPress={handleCancelVoiceRecording} style={styles.cancelRecBtn} activeOpacity={0.75}>
@@ -998,7 +1018,10 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
                   </TouchableOpacity>
 
                   <TextInput
-                    style={styles.chatTextInput}
+                    style={[
+                      styles.chatTextInput,
+                      isDark && { backgroundColor: themeColors.inputBg, color: themeColors.textPrimary, borderColor: themeColors.border },
+                    ]}
                     placeholder={
                       isSendingVoice
                         ? 'Sending voice note...'
@@ -1044,7 +1067,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
                 </>
               )}
             </View>
-          </KeyboardAvoidingView>
+          </KeyboardSafeView>
         )}
 
         {/* ========================================================== */}
@@ -1059,9 +1082,11 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
           >
             {/* Profile Header Card */}
             <View style={styles.settingsHeaderCard}>
-              <View style={[styles.settingsAvatarCircle, { backgroundColor: currentChat.avatarColor }]}>
-                {currentChat.isGroup ? (
-                  <Text style={{ fontSize: 36 }}>{currentChat.initial}</Text>
+              <View style={[styles.settingsAvatarCircle, { backgroundColor: currentChat.avatarColor, overflow: 'hidden' }]}>
+                {!currentChat.isGroup && currentChat.avatarUrl ? (
+                  <Image source={{ uri: currentChat.avatarUrl }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+                ) : currentChat.isGroup ? (
+                  <Text style={{ fontSize: 36, color: '#FFFFFF', fontFamily: 'Fredoka-Bold' }}>{currentChat.initial}</Text>
                 ) : (
                   <Text style={styles.settingsAvatarText}>{currentChat.initial}</Text>
                 )}
@@ -1081,8 +1106,12 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
                 </Text>
 
                 <View style={styles.memberSettingCard}>
-                  <View style={[styles.miniAvatar, { backgroundColor: userProfile.avatarColor || '#2F5FD0' }]}>
-                    <Text style={styles.miniAvatarText}>{userProfile.initial || 'Y'}</Text>
+                  <View style={[styles.miniAvatar, { backgroundColor: userProfile.avatarColor || '#2F5FD0', overflow: 'hidden' }]}>
+                    {userProfile.avatar_url ? (
+                      <Image source={{ uri: userProfile.avatar_url }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+                    ) : (
+                      <Text style={styles.miniAvatarText}>{userProfile.initial || 'Y'}</Text>
+                    )}
                   </View>
                   <View style={{ flex: 1 }}>
                     <View style={styles.memberNameRow}>
@@ -1097,10 +1126,14 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
 
                 {members.map((mem) => (
                   <View key={mem.user_id} style={styles.memberSettingCard}>
-                    <View style={[styles.miniAvatar, { backgroundColor: mem.color || '#2F5FD0' }]}>
-                      <Text style={styles.miniAvatarText}>
-                        {mem.avatar_initial || (mem.name || 'M').charAt(0).toUpperCase()}
-                      </Text>
+                    <View style={[styles.miniAvatar, { backgroundColor: mem.color || '#2F5FD0', overflow: 'hidden' }]}>
+                      {mem.avatar_url ? (
+                        <Image source={{ uri: mem.avatar_url }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+                      ) : (
+                        <Text style={styles.miniAvatarText}>
+                          {mem.avatar_initial || (mem.name || 'M').charAt(0).toUpperCase()}
+                        </Text>
+                      )}
                     </View>
                     <View style={{ flex: 1 }}>
                       <View style={styles.memberNameRow}>
@@ -1269,7 +1302,7 @@ export const InboxModal: React.FC<InboxModalProps> = ({ visible, onClose, initia
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#FFFFFF',

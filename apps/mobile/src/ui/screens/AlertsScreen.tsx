@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
-import { Theme } from '../theme';
+import { Theme, useAppTheme, useThemedStyles, adaptColorForDark } from '../theme';
 import { useGuardian } from '../../context/GuardianContext';
 import { CloudAlert } from '../../core/firebase';
 import { CircleMember } from '../../types';
@@ -37,6 +37,8 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive 
   const { showDialog } = useAppDialog();
   const [busyReqId, setBusyReqId] = useState<string | null>(null);
   const { isLandscape, isWide, contentMaxWidth } = useResponsiveLayout();
+  const { isDark, colors: themeColors } = useAppTheme();
+  const styles = useThemedStyles(baseStyles);
   const [activeFilter, setActiveFilter] = useState<AlertFilter>('all');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
 
@@ -258,7 +260,7 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive 
     } else if (targetMember && onOpenMemberChat) {
       onOpenMemberChat(targetMember);
     } else if (phone) {
-      Linking.openURL(`tel:${phone}`);
+      Linking.openURL(`tel:${phone}`).catch(() => {});
     }
   };
 
@@ -277,13 +279,13 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive 
       item.type === 'arrival' ? '#0F7F72' :
       item.type === 'departure' ? '#DC2626' :
       item.type === 'route' ? '#2F5FD0' :
-      '#17203A'
+      isDark ? '#F1F5F9' : '#17203A'
     );
 
     return (
       <View key={item.id} style={[styles.card, isWide && { width: '48.8%' }]}>
         <View style={styles.cardHeaderRow}>
-          <View style={[styles.iconCircle, { backgroundColor: iconBg }]}>
+          <View style={[styles.iconCircle, { backgroundColor: adaptColorForDark(iconBg, isDark, 'input') }]}>
             {renderIcon(item.type, iconStroke)}
           </View>
 
@@ -322,6 +324,7 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive 
     if (typeof a.timestamp === 'number' && Number.isFinite(a.timestamp)) return a.timestamp;
     const rawCreated = (a as any).createdAt;
     if (rawCreated) {
+      if (typeof rawCreated?.toMillis === 'function') return rawCreated.toMillis();
       const parsed = new Date(rawCreated).getTime();
       if (Number.isFinite(parsed)) return parsed;
     }
@@ -348,7 +351,7 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive 
   const earlierAlerts = filteredAlerts.filter((a) => getAlertTimestamp(a) < startOfToday);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, isDark && { backgroundColor: themeColors.background }]}>
       <ModalScrollView
         refreshTrigger={isActive}
         contentContainerStyle={[
@@ -364,13 +367,13 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive 
       >
         {/* Header + Sort Toggle */}
         <View style={styles.header}>
-          <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
-            <View>
-              <Text style={styles.title}>Alerts</Text>
-              <Text style={styles.subtitle}>Permanent safety log for your nest.</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.title, isDark && { color: themeColors.textPrimary }]}>Alerts</Text>
+              <Text style={[styles.subtitle, isDark && { color: themeColors.textMuted }]} numberOfLines={2}>Permanent safety log for your nest.</Text>
             </View>
             <TouchableOpacity
-              style={styles.sortBtn}
+              style={[styles.sortBtn, { flexShrink: 0 }, isDark && { backgroundColor: themeColors.card, borderColor: themeColors.border }]}
               onPress={() => {
                 Haptics.selectionAsync().catch(() => {});
                 setSortOrder((prev) => (prev === 'newest' ? 'oldest' : 'newest'));
@@ -410,23 +413,23 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive 
         {joinRequests.length > 0 && (
           <View
             style={{
-              backgroundColor: '#EFF6FF',
+              backgroundColor: adaptColorForDark('#EFF6FF', isDark, 'bg'),
               borderRadius: 20,
               padding: 14,
               gap: 10,
               borderWidth: 1.5,
-              borderColor: '#93C5FD',
+              borderColor: isDark ? '#3B82F6' : '#93C5FD',
               marginBottom: 12,
             }}
           >
-            <Text style={{ fontFamily: 'Fredoka-Bold', fontSize: 16, color: '#1E3A8A' }}>
+            <Text style={{ fontFamily: 'Fredoka-Bold', fontSize: 16, color: isDark ? '#93C5FD' : '#1E3A8A' }}>
               Pending Join Requests ({joinRequests.length})
             </Text>
             {joinRequests.map((req) => (
               <View
                 key={req.id}
                 style={{
-                  backgroundColor: '#FFFFFF',
+                  backgroundColor: isDark ? themeColors.card : '#FFFFFF',
                   borderRadius: 16,
                   padding: 12,
                   flexDirection: 'row',
@@ -454,24 +457,24 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive 
                   </Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: '#17203A' }}>
+                  <Text style={{ fontFamily: 'Fredoka-SemiBold', fontSize: 15, color: isDark ? themeColors.textPrimary : '#17203A' }}>
                     {req.requesterName}
                   </Text>
-                  <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12, color: '#64748B' }}>
+                  <Text style={{ fontFamily: 'Nunito-Bold', fontSize: 12, color: isDark ? themeColors.textMuted : '#64748B' }}>
                     {req.requesterRole} wants to join {req.circleName}
                   </Text>
                 </View>
                 <TouchableOpacity
                   disabled={busyReqId === req.requesterId}
                   style={{
-                    backgroundColor: '#FEE2E2',
+                    backgroundColor: adaptColorForDark('#FEE2E2', isDark, 'input'),
                     paddingHorizontal: 11,
                     paddingVertical: 8,
                     borderRadius: 11,
                   }}
                   onPress={() => handleJoinDecision(req.requesterId, req.requesterName, 'DECLINE')}
                 >
-                  <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: '#DC2626' }}>
+                  <Text style={{ fontFamily: 'Nunito-ExtraBold', fontSize: 12, color: isDark ? '#FCA5A5' : '#DC2626' }}>
                     Decline
                   </Text>
                 </TouchableOpacity>
@@ -540,7 +543,7 @@ export const AlertsScreen: React.FC<AlertsScreenProps> = React.memo(({ isActive 
   );
 });
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F3F7FF',

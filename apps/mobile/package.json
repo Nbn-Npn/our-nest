@@ -1,7 +1,7 @@
 {
   "name": "guardian-net-mobile",
-  "version": "1.0.0",
-  "description": "GuardianNet - High-Concurrency Family, Child & Pet Safety App (React Native)",
+  "version": "1.3.0",
+  "description": "OUR NEST - Family Safety, Live GPS & Shared Hub (React Native)",
   "main": "index.js",
   "scripts": {
     "start": "expo start",

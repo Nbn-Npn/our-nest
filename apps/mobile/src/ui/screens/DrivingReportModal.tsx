@@ -15,6 +15,7 @@ import { CircleMember } from '../../types';
 import { TravelTrackingService, getLocalDayRange } from '../../core/TravelTrackingService';
 import { useGuardian } from '../../context/GuardianContext';
 import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollView';
+import { useThemedStyles, useAppTheme, adaptColorForDark } from '../theme';
 
 interface DrivingReportModalProps {
   visible: boolean;
@@ -64,6 +65,8 @@ function computeTripSafetyScore(t: any): number {
 }
 
 export const DrivingReportModal: React.FC<DrivingReportModalProps> = (props) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   if (!props.visible) return null;
   return <DrivingReportModalInner {...props} />;
 };
@@ -74,6 +77,8 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
   trips: externalTrips = [],
   onClose,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const { deviceId, userProfile } = useGuardian();
   const isMe =
@@ -310,7 +315,7 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
   return (
     <Modal visible={true} animationType="slide" onShow={handleModalShow} onRequestClose={onClose}>
       <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <StatusBar barStyle={__isDark ? "light-content" : "dark-content"} backgroundColor={__isDark ? "#131C31" : "#FFFFFF"} />
 
         {/* Header */}
         <View style={styles.header}>
@@ -322,7 +327,7 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
             }}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
-            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" />
             </Svg>
           </TouchableOpacity>
@@ -409,7 +414,7 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
           {/* 2. Aggregate Stat Cards */}
           <View style={styles.statsGrid}>
             <View style={styles.statBox}>
-              <View style={[styles.statIconWrap, { backgroundColor: '#EFF6FF' }]}>
+              <View style={[styles.statIconWrap, { backgroundColor: adaptColorForDark('#EFF6FF', __isDark, 'input') }]}>
                 <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="#2F5FD0" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11z" />
                   <Circle cx="12" cy="10" r="2.5" />
@@ -420,7 +425,7 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
             </View>
 
             <View style={styles.statBox}>
-              <View style={[styles.statIconWrap, { backgroundColor: '#ECFDF5' }]}>
+              <View style={[styles.statIconWrap, { backgroundColor: adaptColorForDark('#ECFDF5', __isDark, 'input') }]}>
                 <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Circle cx="12" cy="12" r="9" />
                   <Path d="M12 7v5l3 2" />
@@ -431,7 +436,7 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
             </View>
 
             <View style={styles.statBox}>
-              <View style={[styles.statIconWrap, { backgroundColor: '#F3E8FF' }]}>
+              <View style={[styles.statIconWrap, { backgroundColor: adaptColorForDark('#F3E8FF', __isDark, 'input') }]}>
                 <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3H5c-.6 0-1.1.4-1.4.9l-1.5 2.8C2 10.9 2 11 2 11.2V16c0 .6.4 1 1 1h2" />
                   <Circle cx="7" cy="17" r="2" />
@@ -443,7 +448,7 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
             </View>
 
             <View style={styles.statBox}>
-              <View style={[styles.statIconWrap, { backgroundColor: '#FEF3C7' }]}>
+              <View style={[styles.statIconWrap, { backgroundColor: adaptColorForDark('#FEF3C7', __isDark, 'input') }]}>
                 <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
                   <Path d="M12 14l4-4" />
                   <Path d="M3.34 19a10 10 0 1 1 17.32 0" />
@@ -682,7 +687,7 @@ const DrivingReportModalInner: React.FC<DrivingReportModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F3F7FF' },
   header: {
     paddingTop: Platform.OS === 'ios' ? 52 : 14,

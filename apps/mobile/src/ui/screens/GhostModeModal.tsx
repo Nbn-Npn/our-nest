@@ -12,6 +12,7 @@ import Svg, { Path, Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { GhostModeSettings } from '../../context/GuardianContext';
 import { ModalScrollView, useModalScrollFix } from '../components/ModalScrollView';
+import { useThemedStyles, useAppTheme } from '../theme';
 
 interface GhostModeModalProps {
   visible: boolean;
@@ -40,6 +41,8 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const { modalShowTick, handleModalShow } = useModalScrollFix(visible);
   const [enabled, setEnabled] = useState(currentSettings.enabled);
   const [privacyMode, setPrivacyMode] = useState<'exact' | 'zone_only' | 'fuzzy'>(
@@ -96,7 +99,7 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
         <View style={styles.sheetContainer}>
           <View style={styles.dragPill} />
           <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
-            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#17203A" strokeWidth={2.4}>
+            <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={__isDark ? '#F1F5F9' : '#17203A'} strokeWidth={2.4}>
               <Path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
             </Svg>
           </TouchableOpacity>
@@ -322,7 +325,7 @@ export const GhostModeModal: React.FC<GhostModeModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',

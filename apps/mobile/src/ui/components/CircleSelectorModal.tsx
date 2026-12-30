@@ -12,6 +12,7 @@ import {
 import Svg, { Path, Circle as SvgCircle, Rect } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { QrCodeSvg } from './QrCodeSvg';
+import { useThemedStyles, useAppTheme } from '../theme';
 
 export interface CircleItem {
   id: string;
@@ -49,6 +50,8 @@ export const CircleSelectorModal: React.FC<CircleSelectorModalProps> = ({
   onCreateCircle,
   onJoinCircle,
 }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const [showShareView, setShowShareView] = useState(false);
   const displayCircles = circles && circles.length > 0 ? circles : [];
   const activeCode = (inviteCode || currentCircleId || 'OUR-NEST').toUpperCase();
@@ -249,7 +252,7 @@ export const CircleSelectorModal: React.FC<CircleSelectorModalProps> = ({
 
 const ANDROID_TOP_OFFSET = RNStatusBar.currentHeight ? RNStatusBar.currentHeight + 58 : 96;
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.48)',

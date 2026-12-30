@@ -99,8 +99,8 @@ rules_version = '2';
 //      - user_id: string (optional, max 128 chars, immutable)
 //      - device_id: string (optional, max 128 chars)
 //      - name: string (optional, max 100 chars)
-//      - email: string (optional, max 150 chars)
-//      - phone_number / phoneNumber: string (optional, max 30 chars)
+//      - email: string (optional, max 150 chars, null allowed)
+//      - phone_number / phoneNumber: string (optional, max 30 chars, null allowed)
 //      - role: string (optional, max 50 chars)
 //      - isOrganizer: bool (optional, privileged)
 //      - ghostMode: bool (optional)
@@ -112,7 +112,7 @@ rules_version = '2';
 //      - statusText: string (optional, max 100 chars)
 //      - status: string (optional, max 50 chars)
 //      - privacyMode: string (optional, max 30 chars, e.g. 'exact', 'zone_only', 'fuzzy')
-//      - avatar_url / avatarUrl: string (optional, max 500 chars)
+//      - avatar_url / avatarUrl: string (optional, max 500 chars, null allowed)
 //      - avatar_initial / avatarInitial: string (optional, max 10 chars)
 //      - color: string (optional, max 30 chars)
 //      - location_name / locationName: string (optional, max 200 chars)
@@ -196,7 +196,7 @@ rules_version = '2';
 //    Fields:
 //      - id: string (optional, max 128 chars)
 //      - circleId: string (optional, max 128 chars)
-//      - userId: string (optional, max 128 chars)
+//      - userId: string (optional, max 128 chars, null allowed)
 //      - userName: string (optional, max 100 chars)
 //      - type: string (optional, max 50 chars)
 //      - title: string (required, 1-150 chars)
@@ -207,6 +207,7 @@ rules_version = '2';
 //      - iconStroke: string (optional, max 50 chars)
 //      - actionLabel: string (optional, max 100 chars)
 //      - dismissed: bool (optional)
+//      - fromServerEscalation: bool (optional, server-only, immutable)
 //      - createdAt: timestamp (optional, immutable)
 //      - updatedAt: timestamp (optional)
 //
@@ -638,9 +639,9 @@ service cloud.firestore {
         (!('user_id' in data) || (data.user_id is string && data.user_id.size() <= 128)) &&
         (!('device_id' in data) || (data.device_id is string && data.device_id.size() <= 128)) &&
         (!('name' in data) || (data.name is string && data.name.size() <= 100)) &&
-        (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
-        (!('phone_number' in data) || (data.phone_number is string && data.phone_number.size() <= 30)) &&
-        (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 30)) &&
+        (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 150)) &&
+        (!('phone_number' in data) || data.phone_number == null || (data.phone_number is string && data.phone_number.size() <= 30)) &&
+        (!('phoneNumber' in data) || data.phoneNumber == null || (data.phoneNumber is string && data.phoneNumber.size() <= 30)) &&
         (!('role' in data) || (data.role is string && data.role.size() <= 50)) &&
         (!('isOrganizer' in data) || data.isOrganizer is bool) &&
         (!('ghostMode' in data) || data.ghostMode is bool) &&
@@ -652,8 +653,8 @@ service cloud.firestore {
         (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 100)) &&
         (!('status' in data) || (data.status is string && data.status.size() <= 50)) &&
         (!('privacyMode' in data) || (data.privacyMode is string && data.privacyMode.size() <= 30)) &&
-        (!('avatar_url' in data) || (data.avatar_url is string && data.avatar_url.size() <= 500)) &&
-        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+        (!('avatar_url' in data) || data.avatar_url == null || (data.avatar_url is string && data.avatar_url.size() <= 500)) &&
+        (!('avatarUrl' in data) || data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
         (!('avatar_initial' in data) || (data.avatar_initial is string && data.avatar_initial.size() <= 10)) &&
         (!('avatarInitial' in data) || (data.avatarInitial is string && data.avatarInitial.size() <= 10)) &&
         (!('color' in data) || (data.color is string && data.color.size() <= 30)) &&
@@ -784,14 +785,14 @@ service cloud.firestore {
       let allowedKeys = [
         'id', 'circleId', 'userId', 'userName', 'type', 'title',
         'subtitle', 'time', 'timestamp', 'iconBg', 'iconStroke',
-        'actionLabel', 'dismissed', 'createdAt', 'updatedAt'
+        'actionLabel', 'dismissed', 'fromServerEscalation', 'createdAt', 'updatedAt'
       ];
 
       return data.keys().hasOnly(allowedKeys) &&
         data.title is string && data.title.size() > 0 && data.title.size() <= 150 &&
         (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
         (!('circleId' in data) || (data.circleId is string && data.circleId.size() <= 128)) &&
-        (!('userId' in data) || (data.userId is string && data.userId.size() <= 128)) &&
+        (!('userId' in data) || data.userId == null || (data.userId is string && data.userId.size() <= 128)) &&
         (!('userName' in data) || (data.userName is string && data.userName.size() <= 100)) &&
         (!('type' in data) || (data.type is string && data.type.size() <= 50)) &&
         (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 250)) &&
@@ -801,6 +802,7 @@ service cloud.firestore {
         (!('iconStroke' in data) || (data.iconStroke is string && data.iconStroke.size() <= 50)) &&
         (!('actionLabel' in data) || (data.actionLabel is string && data.actionLabel.size() <= 100)) &&
         (!('dismissed' in data) || data.dismissed is bool) &&
+        (!('fromServerEscalation' in data) || data.fromServerEscalation is bool) &&
         (!('createdAt' in data) || data.createdAt is timestamp) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -1444,15 +1446,16 @@ service cloud.firestore {
         // Read: Any circle member
         allow read: if isMemberOfCircle(circleId);
 
-        // Create: Authenticated circle member with valid payload
+        // Create: Authenticated circle member with valid payload (cannot spoof server escalation)
         allow create: if isMemberOfCircle(circleId) &&
           (!('userId' in request.resource.data) || request.resource.data.userId == request.auth.uid) &&
+          (!('fromServerEscalation' in request.resource.data) || request.resource.data.fromServerEscalation == false) &&
           isValidAlert(request.resource.data);
 
         // Update: Authenticated circle member with valid payload & immutable fields
         allow update: if isMemberOfCircle(circleId) &&
           isValidAlert(request.resource.data) &&
-          areImmutableFieldsUnchanged(['id', 'circleId', 'createdAt']);
+          areImmutableFieldsUnchanged(['id', 'circleId', 'createdAt', 'fromServerEscalation']);
 
         // Delete: Alert author or circle creator
         allow delete: if isMemberOfCircle(circleId) && (

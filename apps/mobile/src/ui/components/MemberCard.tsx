@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { CircleMember } from '../../types';
-import { Theme } from '../theme';
+import { Theme , useThemedStyles, useAppTheme } from '../theme';
 
 interface MemberCardProps {
   member: CircleMember;
@@ -10,6 +10,8 @@ interface MemberCardProps {
 }
 
 export const MemberCard: React.FC<MemberCardProps> = ({ member, onVoiceOverride, onAmbientAudio }) => {
+  const styles = useThemedStyles(baseStyles);
+  const { isDark: __isDark } = useAppTheme();
   const getStatusColor = () => {
     switch (member.status) {
       case 'ONLINE':
@@ -90,7 +92,7 @@ export const MemberCard: React.FC<MemberCardProps> = ({ member, onVoiceOverride,
   );
 };
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: Theme.borderRadius.md,

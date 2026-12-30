@@ -342,7 +342,7 @@ exports.onLocationUpdated = onDocumentWritten(
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return;
 
     const { circleId, memberId } = event.params;
-    const memberName = String(after.name || 'A member');
+    const memberName = String(after.userName || after.name || 'A member');
     const nowMs = Date.now();
 
     // 1. Live Guest Pass Fan-Out (never leak coordinates to public Guest Passes while Ghost Mode is active)
@@ -726,10 +726,10 @@ exports.respondToJoinRequest = onCall(async (request) => {
           userId: requesterId,
           role: requesterRole,
           name: requesterName,
-          email: reqData.email || null,
-          phone_number: reqData.phone || null,
+          ...(reqData.email ? { email: String(reqData.email).slice(0, 150) } : {}),
+          ...(reqData.phone ? { phone_number: String(reqData.phone).slice(0, 30), phoneNumber: String(reqData.phone).slice(0, 30) } : {}),
           color: reqData.avatarColor || '#2F5FD0',
-          avatar_url: reqData.avatarUrl || null,
+          ...(reqData.avatarUrl ? { avatar_url: String(reqData.avatarUrl).slice(0, 500), avatarUrl: String(reqData.avatarUrl).slice(0, 500) } : {}),
           avatar_initial: reqData.avatarInitial || requesterName.charAt(0).toUpperCase() || 'M',
           isOrganizer: false,
           statusText: 'Joined nest',
@@ -865,6 +865,14 @@ exports.leaveCircle = onCall(async (request) => {
   return { ok: true };
 });
 
+async function deleteByQuery(q) {
+  const snap = await q.limit(200).get().catch(() => null);
+  if (!snap || snap.empty) return;
+  const batch = db.batch();
+  snap.forEach((d) => batch.delete(d.ref));
+  await batch.commit().catch(() => {});
+}
+
 // Organizer Delete Circle (recursively removes subcollections, member links & inviteCode)
 exports.deleteCircle = onCall(async (request) => {
   if (!request.auth) {
@@ -947,7 +955,7 @@ exports.checkOverdueSafetyTimers = onSchedule('every 1 minutes', async () => {
     await alertRef.set({
       id: alertRef.id,
       circleId,
-      userId: t.userId || null,
+      ...(t.userId ? { userId: String(t.userId) } : {}),
       userName,
       type: 'sos',
       fromServerEscalation: true,
@@ -1037,7 +1045,7 @@ exports.checkOverdueElderlyCheckIns = onSchedule('every 15 minutes', async () =>
     await alertRef.set({
       id: alertRef.id,
       circleId,
-      userId: ci.memberUserId || null,
+      ...(ci.memberUserId ? { userId: String(ci.memberUserId) } : {}),
       userName: memberName,
       type: 'danger',
       title: `Senior Check-In Overdue: ${memberName}`,
@@ -1055,14 +1063,6 @@ exports.cleanupExpiredData = onSchedule('every 24 hours', async () => {
   const oneDayAgo = new Date(now - 24 * 3600000);
   const sevenDaysAgo = new Date(now - 7 * 24 * 3600000);
   const thirtyDaysAgo = new Date(now - 30 * 24 * 3600000);
-
-  const deleteByQuery = async (q) => {
-    const snap = await q.limit(200).get().catch(() => null);
-    if (!snap || snap.empty) return;
-    const batch = db.batch();
-    snap.forEach((d) => batch.delete(d.ref));
-    await batch.commit().catch(() => {});
-  };
 
   await Promise.all([
     deleteByQuery(db.collection('guestPasses').where('expiresAt', '<', admin.firestore.Timestamp.fromDate(oneDayAgo))),
