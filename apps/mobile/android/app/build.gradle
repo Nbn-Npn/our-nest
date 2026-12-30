@@ -89,7 +89,7 @@ android {
 
     namespace 'com.guardiannet.app'
     defaultConfig {
-        applicationId 'com.guardiannet.app'
+        applicationId 'com.ournest.pnda'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 6

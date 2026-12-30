@@ -1,6 +1,6 @@
 # OUR NEST — Google Play Store Listing Copy, Assets & Publishing Package (v1.3.0)
 
-> **Package ID:** `com.guardiannet.app`  
+> **Package ID:** `com.ournest.pnda`  
 > **App Version:** `1.3.0` (`versionCode: 6`)  
 > **Signed Play Store Bundle (AAB):** `apps/mobile/android/app/build/outputs/bundle/release/app-release.aab` (`29.37 MB`, `arm64-v8a` + `armeabi-v7a`, 14/14 native `.so` parity)  
 > **Release APK (Direct Phone Test):** `apps/mobile/android/app/build/outputs/apk/release/app-release.apk`  
@@ -10,9 +10,9 @@
 
 ## 1. Store Listing Text
 
-### App Name *(29 / 30 characters)*
+### App Name *(27 / 30 characters)*
 ```
-OUR NEST: Family GPS & Safety
+OurNest: Protect & Organize
 ```
 
 ### Short Description *(79 / 80 characters)*
@@ -91,7 +91,7 @@ PRIVATE BY DESIGN
 ## 4. Final Play Console Submission Checklist
 
 1. **Upload AAB:** Upload `apps/mobile/android/app/build/outputs/bundle/release/app-release.aab` (`versionCode 6`, `1.3.0`) to Internal/Closed Testing or Production.
-2. **Play App Signing SHA-1:** After Play Console generates your App Signing key certificate, copy its **SHA-1 & SHA-256** into Firebase Console → Project Settings → Android App (`com.guardiannet.app`) so Google Sign-In works on Play Store downloads.
+2. **Play App Signing SHA-1:** After Play Console generates your App Signing key certificate, copy its **SHA-1 & SHA-256** into Firebase Console → Project Settings → Android App (`com.ournest.pnda`) so Google Sign-In works on Play Store downloads.
 3. **Promo Video on Play Store:** Upload `playstore-assets/promo-video/our-nest-playstore-promo-1080p.mp4` to YouTube (Public or Unlisted, monetization off, embedding on) and paste the YouTube URL into **Store Presence → Main store listing → Video**.
 4. **Sensitive Permission Declarations (App Content):**
    - **Background Location (`ACCESS_BACKGROUND_LOCATION`):** Explain core live family map, geofence alerts, and SOS breadcrumbs; reference the in-app Background Location Prominent Disclosure in Onboarding & Privacy Policy.
