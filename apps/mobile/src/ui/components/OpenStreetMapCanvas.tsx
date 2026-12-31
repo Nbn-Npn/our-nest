@@ -274,14 +274,10 @@ export const OpenStreetMapCanvas = React.memo(forwardRef<OpenStreetMapRef, OpenS
       width: 86px;
       height: 86px;
       border-radius: 50%;
-      background: rgba(47, 95, 208, 0.28);
-      animation: userPulse 2s infinite ease-out;
+      background: rgba(47, 95, 208, 0.22);
+      border: 2px solid rgba(47, 95, 208, 0.32);
       pointer-events: none;
       z-index: 0;
-    }
-    @keyframes userPulse {
-      0% { transform: scale(0.8); opacity: 0.95; }
-      100% { transform: scale(1.6); opacity: 0; }
     }
 
     /* Custom Member Marker */

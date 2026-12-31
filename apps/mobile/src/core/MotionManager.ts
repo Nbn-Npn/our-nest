@@ -31,8 +31,8 @@ export class MotionManager {
   }
 
   public async startMotionMonitoring() {
-    // ~3.3 Hz (300ms) keeps JS bridge light while cleanly classifying stationary/walk/run/drive
-    Accelerometer.setUpdateInterval(300);
+    // 2 Hz (500ms) keeps JS bridge ultra-light while cleanly classifying stationary/walk/run/drive
+    Accelerometer.setUpdateInterval(500);
 
     this.accelSubscription = Accelerometer.addListener((data) => {
       const now = Date.now();

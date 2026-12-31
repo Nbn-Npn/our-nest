@@ -2,7 +2,7 @@
   "expo": {
     "name": "Our Nest: Protect & Organize",
     "slug": "our-nest",
-    "version": "1.3.0",
+    "version": "1.3.1",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -33,7 +33,7 @@
         "backgroundColor": "#FFF9EF"
       },
       "package": "com.ournest.pnda",
-      "versionCode": 7,
+      "versionCode": 8,
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",

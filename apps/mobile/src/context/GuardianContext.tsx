@@ -630,27 +630,65 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
         displayName: fbUser.displayName,
       });
       setDeviceId(fbUser.uid);
+
+      // 1. Instant local hydration (~5ms) so app NEVER blocks on Firestore network latency at launch
+      const [cachedProfRaw, savedCircleId] = await Promise.all([
+        AsyncStorage.getItem('@safefamily_user_profile').catch(() => null),
+        AsyncStorage.getItem(`@safefamily_active_circle_id_${fbUser.uid}`).catch(() => null),
+      ]);
+
+      let cachedProf: any = null;
+      if (cachedProfRaw) {
+        try {
+          cachedProf = JSON.parse(cachedProfRaw);
+        } catch {}
+      }
+      const fallbackName =
+        cachedProf?.name || fbUser.displayName || (fbUser.email ? fbUser.email.split('@')[0] : 'Member');
+      const initialProfile: UserProfile = {
+        name: fallbackName,
+        phone: cachedProf?.phone || fbUser.phoneNumber || '',
+        email: cachedProf?.email || fbUser.email || '',
+        role: cachedProf?.role || 'Parent',
+        avatarColor: cachedProf?.avatarColor || '#2F5FD0',
+        initial: cachedProf?.initial || fallbackName.charAt(0).toUpperCase(),
+        statusText: cachedProf?.statusText || 'Active now',
+        avatar_url: cachedProf?.avatar_url || fbUser.photoURL || undefined,
+        birthday: cachedProf?.birthday || undefined,
+      };
+      setUserProfile(initialProfile);
+      userProfileRef.current = initialProfile;
+      if (savedCircleId) {
+        setCircleId((prev) => prev || savedCircleId);
+      }
+
+      // Unblock UI immediately — never hang on slow network / Firestore cold-start
+      setAuthLoading(false);
+
+      // 2. Non-blocking background sync: FCM token, Firestore profile & real-time circle listeners
       NotificationService.initAndRegisterToken(fbUser.uid).catch(() => {});
 
-      // Load real user profile from Firestore (/users/{uid})
-      const cloudProfile = await FirebaseService.getUserProfile(fbUser.uid).catch(() => null);
-      const nextName = cloudProfile?.name || fbUser.displayName || (fbUser.email ? fbUser.email.split('@')[0] : 'Member');
-      const loadedProfile: UserProfile = {
-        name: nextName,
-        phone: cloudProfile?.phone || fbUser.phoneNumber || '',
-        email: cloudProfile?.email || fbUser.email || '',
-        role: cloudProfile?.role || 'Parent',
-        avatarColor: cloudProfile?.avatarColor || '#2F5FD0',
-        initial: cloudProfile?.initial || nextName.charAt(0).toUpperCase(),
-        statusText: cloudProfile?.statusText || 'Active now',
-        avatar_url: cloudProfile?.avatarUrl || fbUser.photoURL || undefined,
-        birthday: cloudProfile?.birthday || undefined,
-      };
-      setUserProfile(loadedProfile);
-      userProfileRef.current = loadedProfile;
-      AsyncStorage.setItem('@safefamily_user_profile', JSON.stringify(loadedProfile)).catch(() => {});
-
-      const savedCircleId = await AsyncStorage.getItem(`@safefamily_active_circle_id_${fbUser.uid}`).catch(() => null);
+      FirebaseService.getUserProfile(fbUser.uid)
+        .then((cloudProfile) => {
+          if (!cloudProfile) return;
+          const nextName =
+            cloudProfile.name || fbUser.displayName || (fbUser.email ? fbUser.email.split('@')[0] : 'Member');
+          const loadedProfile: UserProfile = {
+            name: nextName,
+            phone: cloudProfile.phone || fbUser.phoneNumber || '',
+            email: cloudProfile.email || fbUser.email || '',
+            role: cloudProfile.role || 'Parent',
+            avatarColor: cloudProfile.avatarColor || '#2F5FD0',
+            initial: cloudProfile.initial || nextName.charAt(0).toUpperCase(),
+            statusText: cloudProfile.statusText || 'Active now',
+            avatar_url: cloudProfile.avatarUrl || fbUser.photoURL || undefined,
+            birthday: cloudProfile.birthday || undefined,
+          };
+          setUserProfile(loadedProfile);
+          userProfileRef.current = loadedProfile;
+          AsyncStorage.setItem('@safefamily_user_profile', JSON.stringify(loadedProfile)).catch(() => {});
+        })
+        .catch(() => {});
 
       unsubUserCircles = FirebaseService.listenUserCircles(fbUser.uid, (cloudCircles) => {
         setUserCircles(cloudCircles);
@@ -680,8 +718,6 @@ export const GuardianProvider: React.FC<{ children: ReactNode }> = ({ children }
       unsubMyJoinRequests = FirebaseService.listenUserJoinRequests(fbUser.uid, (reqs) => {
         setMyJoinRequests(reqs);
       });
-
-      setAuthLoading(false);
     });
 
     return () => {

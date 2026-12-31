@@ -2,8 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-
 // Smooth continuous 3-loop OUR NEST thread logo mirroring assets/icon.png
 const THREAD_PATH =
   'M 22 162 ' +
@@ -16,129 +14,88 @@ const THREAD_PATH =
   'C 280 28, 224 34, 228 86 ' +
   'C 234 148, 296 174, 338 160';
 
-const PATH_LENGTH = 1350;
-
 interface AnimatedLogoSplashProps {
   ready: boolean;
   onFinish: () => void;
   showLoadingHint?: boolean;
 }
 
+/**
+ * 100% native-driver GPU-composited splash (zero JS-thread SVG re-rasterization).
+ * Finishes as soon as `ready` becomes true so cold launch stays instant and responsive.
+ */
 export const AnimatedLogoSplash: React.FC<AnimatedLogoSplashProps> = ({
   ready,
   onFinish,
   showLoadingHint = false,
 }) => {
-  const dashOffset = useRef(new Animated.Value(PATH_LENGTH)).current;
-  const logoScale = useRef(new Animated.Value(0.95)).current;
+  const logoScale = useRef(new Animated.Value(0.88)).current;
+  const logoOpacity = useRef(new Animated.Value(0)).current;
   const textOpacity = useRef(new Animated.Value(0)).current;
-  const textTranslateY = useRef(new Animated.Value(12)).current;
+  const textTranslateY = useRef(new Animated.Value(10)).current;
   const screenOpacity = useRef(new Animated.Value(1)).current;
   const readyRef = useRef(ready);
+  const introDoneRef = useRef(false);
   const mountedRef = useRef(true);
   const finishingRef = useRef(false);
   const [stillLoading, setStillLoading] = useState(false);
 
+  const triggerFinish = () => {
+    if (!mountedRef.current || finishingRef.current) return;
+    finishingRef.current = true;
+    Animated.timing(screenOpacity, {
+      toValue: 0,
+      duration: 200,
+      easing: Easing.out(Easing.ease),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished && mountedRef.current) {
+        onFinish();
+      }
+    });
+  };
+
   useEffect(() => {
     readyRef.current = ready;
+    if (ready && introDoneRef.current) {
+      triggerFinish();
+    }
   }, [ready]);
 
   useEffect(() => {
     mountedRef.current = true;
     finishingRef.current = false;
+    introDoneRef.current = false;
 
-    const triggerFinish = () => {
-      if (!mountedRef.current || finishingRef.current) return;
-      finishingRef.current = true;
-      Animated.timing(screenOpacity, {
-        toValue: 0,
-        duration: 320,
-        easing: Easing.inOut(Easing.ease),
-        useNativeDriver: true,
-      }).start(({ finished }) => {
-        if (finished && mountedRef.current) {
-          onFinish();
-        }
-      });
-    };
-
-    const runLoopCycle = () => {
-      if (!mountedRef.current) return;
-      if (readyRef.current) {
-        triggerFinish();
-        return;
+    const hintTimer = setTimeout(() => {
+      if (mountedRef.current && !readyRef.current) {
+        setStillLoading(true);
       }
-      setStillLoading(true);
-      // Visually identical to dashOffset = 0 for strokeDasharray="${PATH_LENGTH} ${PATH_LENGTH}"
-      dashOffset.setValue(PATH_LENGTH * 2);
-
-      Animated.sequence([
-        Animated.parallel([
-          Animated.timing(dashOffset, {
-            toValue: PATH_LENGTH,
-            duration: 850,
-            easing: Easing.inOut(Easing.cubic),
-            useNativeDriver: false,
-          }),
-          Animated.timing(logoScale, {
-            toValue: 1.03,
-            duration: 850,
-            easing: Easing.inOut(Easing.ease),
-            useNativeDriver: true,
-          }),
-        ]),
-        Animated.parallel([
-          Animated.timing(dashOffset, {
-            toValue: 0,
-            duration: 1150,
-            easing: Easing.inOut(Easing.cubic),
-            useNativeDriver: false,
-          }),
-          Animated.timing(logoScale, {
-            toValue: 1,
-            duration: 1150,
-            easing: Easing.inOut(Easing.ease),
-            useNativeDriver: true,
-          }),
-        ]),
-        Animated.delay(200),
-      ]).start(({ finished }) => {
-        if (!finished || !mountedRef.current) return;
-        runLoopCycle();
-      });
-    };
+    }, 900);
 
     Animated.sequence([
       Animated.parallel([
-        Animated.timing(dashOffset, {
-          toValue: 0,
-          duration: 720,
-          easing: Easing.inOut(Easing.cubic),
-          useNativeDriver: false,
-        }),
-        Animated.timing(logoScale, {
-          toValue: 1.03,
-          duration: 720,
+        Animated.timing(logoOpacity, {
+          toValue: 1,
+          duration: 240,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
-      ]),
-      Animated.parallel([
         Animated.spring(logoScale, {
           toValue: 1,
-          friction: 6,
-          tension: 90,
+          friction: 7,
+          tension: 95,
           useNativeDriver: true,
         }),
         Animated.timing(textOpacity, {
           toValue: 1,
-          duration: 240,
+          duration: 260,
           easing: Easing.out(Easing.ease),
           useNativeDriver: true,
         }),
         Animated.timing(textTranslateY, {
           toValue: 0,
-          duration: 240,
+          duration: 260,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
@@ -146,17 +103,19 @@ export const AnimatedLogoSplash: React.FC<AnimatedLogoSplashProps> = ({
       Animated.delay(120),
     ]).start(({ finished }) => {
       if (!finished || !mountedRef.current) return;
+      introDoneRef.current = true;
       if (readyRef.current) {
         triggerFinish();
       } else {
-        runLoopCycle();
+        setStillLoading(true);
       }
     });
 
     return () => {
       mountedRef.current = false;
-      dashOffset.stopAnimation();
+      clearTimeout(hintTimer);
       logoScale.stopAnimation();
+      logoOpacity.stopAnimation();
       textOpacity.stopAnimation();
       textTranslateY.stopAnimation();
       screenOpacity.stopAnimation();
@@ -166,7 +125,7 @@ export const AnimatedLogoSplash: React.FC<AnimatedLogoSplashProps> = ({
   return (
     <Animated.View style={[styles.overlay, { opacity: screenOpacity }]} pointerEvents="auto">
       <View style={styles.centerWrap}>
-        <Animated.View style={{ transform: [{ scale: logoScale }] }}>
+        <Animated.View style={{ opacity: logoOpacity, transform: [{ scale: logoScale }] }}>
           <Svg width={270} height={165} viewBox="0 0 360 220">
             <Defs>
               <LinearGradient id="nestThreadGrad" x1="0%" y1="50%" x2="100%" y2="50%">
@@ -178,25 +137,13 @@ export const AnimatedLogoSplash: React.FC<AnimatedLogoSplashProps> = ({
                 <Stop offset="100%" stopColor="#7B9BFF" />
               </LinearGradient>
             </Defs>
-            {/* Subtle ghost guide path */}
             <Path
-              d={THREAD_PATH}
-              stroke="#F3EADF"
-              strokeWidth={22}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              fill="none"
-            />
-            {/* Animated weaving thread path */}
-            <AnimatedPath
               d={THREAD_PATH}
               stroke="url(#nestThreadGrad)"
               strokeWidth={22}
               strokeLinecap="round"
               strokeLinejoin="round"
               fill="none"
-              strokeDasharray={`${PATH_LENGTH} ${PATH_LENGTH}`}
-              strokeDashoffset={dashOffset}
             />
           </Svg>
         </Animated.View>

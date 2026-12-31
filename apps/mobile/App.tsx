@@ -201,16 +201,14 @@ const MainNavigation: React.FC = () => {
     (m) => m.senderId !== deviceId && (m.timestamp || 0) > lastInboxSeenAt
   );
 
-  // Check per-account first-time setup flag whenever the authenticated user changes
+  // Check per-account first-time setup flag immediately as soon as authUser is known
   useEffect(() => {
-    if (authLoading) return;
     if (!authUser?.uid) {
       setShowOnboarding(false);
       setOnboardingChecked(false);
       return;
     }
     let mounted = true;
-    setOnboardingChecked(false);
     AsyncStorage.getItem(`@ournest_setup_done_${authUser.uid}`)
       .then((res) => {
         if (!mounted) return;
@@ -219,13 +217,13 @@ const MainNavigation: React.FC = () => {
       })
       .catch(() => {
         if (!mounted) return;
-        setShowOnboarding(true);
+        setShowOnboarding(false);
         setOnboardingChecked(true);
       });
     return () => {
       mounted = false;
     };
-  }, [authUser?.uid, authLoading]);
+  }, [authUser?.uid]);
 
   const [fontsLoaded] = useFonts({
     'Fredoka-Regular': require('./assets/fonts/Fredoka-Regular.ttf'),
@@ -314,6 +312,16 @@ const MainNavigation: React.FC = () => {
   }, [deviceId]);
 
   const isAppReady = fontsLoaded && !authLoading && (!authUser || onboardingChecked);
+
+  // Do not mount heavy MapScreen WebView behind the splash before auth/onboarding gates resolve
+  if (!splashDone && !isAppReady) {
+    return (
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: '#FFF9EF' }]}>
+        <StatusBar style="dark" />
+        <AnimatedLogoSplash ready={false} showLoadingHint={true} onFinish={() => setSplashDone(true)} />
+      </SafeAreaView>
+    );
+  }
 
   // Auth, First-Time Setup (Profile + Role + Nest + 7 Permission Pages) & Nest Setup Gates
   if (splashDone && (authLoading || (authUser && !onboardingChecked))) {
