@@ -67,11 +67,27 @@
           }
         },
         {
+          "client_id": "970547700503-fv718nhuqfsp94032v83gvdr4v0akvh9.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ournest.pnda",
+            "certificate_hash": "ba6b6bf9e03f3322faa6ed9d18f17cdbb7ccff81"
+          }
+        },
+        {
           "client_id": "970547700503-i99pfbao5lbqd91i9piog1pi6730oquu.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.ournest.pnda",
             "certificate_hash": "19bfbcef630dbda6139a136baf88e30ceb03029e"
+          }
+        },
+        {
+          "client_id": "970547700503-ivba5v587tofc0jjr035k1d8cps222ea.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ournest.pnda",
+            "certificate_hash": "918999fa002b8ed9ede6f7ba9f18e7d8b21ec8aa"
           }
         },
         {
