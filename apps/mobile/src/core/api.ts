@@ -1,10 +1,8 @@
 import { Platform } from 'react-native';
 
-// Prefer direct Wi-Fi LAN IP so physical devices on the same Wi-Fi communicate directly out of the box,
-// with localhost:8080 fallback for ADB reverse tunnel.
-export const DEFAULT_API_HOST = Platform.OS === 'android' ? 'http://192.168.110.152:8080' : 'http://localhost:8080';
-export const DEFAULT_WS_HOST = Platform.OS === 'android' ? 'ws://192.168.110.152:8080' : 'ws://localhost:8080';
-// Legacy local LAN prototype backend is disabled by default in production; Firebase is the active cloud backend.
+// Optional legacy local API override (disabled in production; Firebase is the active cloud backend).
+export const DEFAULT_API_HOST = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8080';
+export const DEFAULT_WS_HOST = process.env.EXPO_PUBLIC_WS_URL || 'ws://localhost:8080';
 export const LEGACY_LAN_API_ENABLED = process.env.EXPO_PUBLIC_ENABLE_LEGACY_API === 'true';
 
 let currentApiUrl = DEFAULT_API_HOST;
@@ -49,19 +47,6 @@ async function request<T>(endpoint: string, options: RequestInit = {}, timeoutMs
     }
     return data as T;
   } catch (err: any) {
-    // If request to Wi-Fi IP failed on Android, attempt localhost fallback (for adb reverse)
-    if (currentApiUrl.includes('192.168.')) {
-      try {
-        const fallbackUrl = `http://localhost:8080${endpoint}`;
-        const res = await fetchWithTimeout(fallbackUrl, options, timeoutMs);
-        const data = await res.json();
-        if (res.ok) {
-          currentApiUrl = 'http://localhost:8080';
-          currentWsUrl = 'ws://localhost:8080';
-          return data as T;
-        }
-      } catch {}
-    }
     console.warn(`[API] Error on ${endpoint}:`, err.message);
     throw err;
   }

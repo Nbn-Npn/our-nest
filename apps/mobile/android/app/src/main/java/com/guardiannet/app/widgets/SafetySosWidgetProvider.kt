@@ -26,9 +26,9 @@ class SafetySosWidgetProvider : AppWidgetProvider() {
       views.setTextViewText(R.id.widget_safety_status, safetyStatus)
       views.setTextViewText(R.id.widget_weather_pill, weatherLabel)
 
-      views.setOnClickPendingIntent(R.id.widget_safety_root, WidgetStorage.deepLinkPendingIntent(context, "com.guardiannet.app://map", 100))
-      views.setOnClickPendingIntent(R.id.widget_btn_sos, WidgetStorage.deepLinkPendingIntent(context, "com.guardiannet.app://sos", 101))
-      views.setOnClickPendingIntent(R.id.widget_btn_guard, WidgetStorage.deepLinkPendingIntent(context, "com.guardiannet.app://walkhome", 102))
+      views.setOnClickPendingIntent(R.id.widget_safety_root, WidgetStorage.deepLinkPendingIntent(context, "ournest://map", 100))
+      views.setOnClickPendingIntent(R.id.widget_btn_sos, WidgetStorage.deepLinkPendingIntent(context, "ournest://sos", 101))
+      views.setOnClickPendingIntent(R.id.widget_btn_guard, WidgetStorage.deepLinkPendingIntent(context, "ournest://walkhome", 102))
 
       appWidgetManager.updateAppWidget(widgetId, views)
     }

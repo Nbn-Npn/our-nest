@@ -43,8 +43,8 @@ class TasksWidgetProvider : AppWidgetProvider() {
         }
       }
 
-      views.setOnClickPendingIntent(R.id.widget_tasks_root, WidgetStorage.deepLinkPendingIntent(context, "com.guardiannet.app://tasks", 200))
-      views.setOnClickPendingIntent(R.id.widget_tasks_add, WidgetStorage.deepLinkPendingIntent(context, "com.guardiannet.app://tasks", 201))
+      views.setOnClickPendingIntent(R.id.widget_tasks_root, WidgetStorage.deepLinkPendingIntent(context, "ournest://tasks", 200))
+      views.setOnClickPendingIntent(R.id.widget_tasks_add, WidgetStorage.deepLinkPendingIntent(context, "ournest://tasks", 201))
 
       appWidgetManager.updateAppWidget(widgetId, views)
     }

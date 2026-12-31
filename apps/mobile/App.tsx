@@ -17,6 +17,8 @@ import { TopNavBar } from './src/ui/components/TopNavBar';
 import { CircleSelectorModal } from './src/ui/components/CircleSelectorModal';
 import { AppDialogProvider, useAppDialog } from './src/ui/components/AppDialog';
 import { AnimatedLogoSplash } from './src/ui/components/AnimatedLogoSplash';
+import { AppErrorBoundary } from './src/ui/components/AppErrorBoundary';
+import * as Network from 'expo-network';
 import { OnboardingFlow } from './src/ui/screens/onboarding/OnboardingFlow';
 import { AuthScreen } from './src/ui/screens/AuthScreen';
 import { CircleSetupScreen } from './src/ui/screens/CircleSetupScreen';
@@ -111,6 +113,23 @@ const MainNavigation: React.FC = () => {
   const [onboardingChecked, setOnboardingChecked] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
   const [isGlobalWalkHomeOpen, setIsGlobalWalkHomeOpen] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    Network.getNetworkStateAsync()
+      .then((s) => {
+        if (mounted) setIsOffline(s.isConnected === false || s.isInternetReachable === false);
+      })
+      .catch(() => {});
+    const sub = Network.addNetworkStateListener((s) => {
+      if (mounted) setIsOffline(s.isConnected === false || s.isInternetReachable === false);
+    });
+    return () => {
+      mounted = false;
+      try { sub?.remove?.(); } catch {}
+    };
+  }, []);
 
   const [pendingJoinCode, setPendingJoinCode] = useState<{ code: string; name?: string } | null>(null);
 
@@ -419,6 +438,16 @@ const MainNavigation: React.FC = () => {
         />
       )}
 
+      {/* Subtle Offline Status Pill when device has no internet */}
+      {isOffline && !isInboxOpen && !isProfileOpen && !isMemberDetailOpen && (
+        <View style={styles.offlineBanner} pointerEvents="none">
+          <View style={styles.offlineDot} />
+          <Text style={styles.offlineBannerText} numberOfLines={1}>
+            Offline · routes &amp; location cached locally
+          </Text>
+        </View>
+      )}
+
       {/* Global Walk-Home Guard Banner across ALL pages when active */}
       {primaryActiveTimer && !isInboxOpen && !isProfileOpen && !isMemberDetailOpen && (
         <GlobalWalkHomeBanner
@@ -637,11 +666,13 @@ const MainNavigation: React.FC = () => {
 
 export default function App() {
   return (
-    <GuardianProvider>
-      <AppDialogProvider>
-        <MainNavigation />
-      </AppDialogProvider>
-    </GuardianProvider>
+    <AppErrorBoundary>
+      <GuardianProvider>
+        <AppDialogProvider>
+          <MainNavigation />
+        </AppDialogProvider>
+      </GuardianProvider>
+    </AppErrorBoundary>
   );
 }
 
@@ -658,6 +689,33 @@ const styles = StyleSheet.create({
   },
   tabHidden: {
     display: 'none',
+  },
+  offlineBanner: {
+    position: 'absolute',
+    top: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 28) + 64 : 110,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.45)',
+    zIndex: 44,
+    elevation: 6,
+  },
+  offlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#F59E0B',
+  },
+  offlineBannerText: {
+    fontFamily: 'Nunito-Bold',
+    fontSize: 11.5,
+    color: '#F8FAFC',
   },
   globalWalkHomeBanner: {
     position: 'absolute',

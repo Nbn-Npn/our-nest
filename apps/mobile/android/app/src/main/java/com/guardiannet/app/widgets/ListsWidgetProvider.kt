@@ -46,7 +46,7 @@ class ListsWidgetProvider : AppWidgetProvider() {
         }
       }
 
-      views.setOnClickPendingIntent(R.id.widget_lists_root, WidgetStorage.deepLinkPendingIntent(context, "com.guardiannet.app://lists", 300))
+      views.setOnClickPendingIntent(R.id.widget_lists_root, WidgetStorage.deepLinkPendingIntent(context, "ournest://lists", 300))
 
       appWidgetManager.updateAppWidget(widgetId, views)
     }

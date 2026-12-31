@@ -456,10 +456,23 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
         }
       }
 
+      const cleanPlace = (raw: string, fallback: string) => {
+        const s = (raw || '').trim();
+        if (!s) return fallback;
+        // Replace raw "Destination (27.668, 85.369)" or bare coordinates with clean readable label
+        if (/^(Origin|Destination)\s*\(\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+\s*\)$/i.test(s)) {
+          return s.toLowerCase().startsWith('origin') ? 'Starting Point' : 'Recorded Stop';
+        }
+        if (/^-?\d+\.\d+\s*,\s*-?\d+\.\d+$/.test(s)) {
+          return fallback;
+        }
+        return s;
+      };
+
       return {
         ...seg,
-        fromLocation: fromLoc || 'Start',
-        toLocation: toLoc || 'Destination',
+        fromLocation: cleanPlace(fromLoc, 'Start'),
+        toLocation: cleanPlace(toLoc, 'Destination'),
         durationMin,
         time: timeLabel,
         topSpeedMph,
@@ -1413,19 +1426,14 @@ const MemberDetailModalInner: React.FC<Omit<MemberDetailModalProps, 'member'> & 
                         <ModeLineIcon mode={seg.mode} size={16} color={modeStroke} />
                       </View>
 
-                      <View style={styles.eventFromToWrap}>
-                        <Text style={styles.eventLocText} numberOfLines={1}>
-                          {seg.fromLocation}
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={styles.eventLocText} numberOfLines={2}>
+                          {seg.fromLocation} {'→'} {seg.toLocation}
                         </Text>
-                        <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="#64748B" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
-                          <Path d="M5 12h14M13 6l6 6-6 6" />
-                        </Svg>
-                        <Text style={styles.eventLocText} numberOfLines={1}>
-                          {seg.toLocation}
+                        <Text style={styles.eventTimeLabel} numberOfLines={1}>
+                          {seg.time}
                         </Text>
                       </View>
-
-                      <Text style={styles.eventTimeLabel} numberOfLines={1}>{seg.time}</Text>
                     </View>
 
                     <MiniRouteMapPreview
